@@ -83,6 +83,11 @@ export interface IClustersResponse {
 	status_code: number
 	success: boolean
 	data: IClusterClientItem[]
+	is_session_invalid?: boolean
+	error?: {
+		title: string
+		detail: string
+	}
 }
 
 export interface IClusterNodeListResponse extends IBaseResponse {

@@ -92,7 +92,7 @@ export const useAppStore = defineStore(
 	},
 	{
 		persist: {
-			omit: ['isDarkMode'],
+			omit: ['isDarkMode', 'availableClusters'],
 			afterHydrate: ({ store }) => {
 				store.isDarkMode = false
 			}

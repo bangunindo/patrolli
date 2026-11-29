@@ -8,6 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 import authApi from '@/app/api/auth.api'
 import appHelper from '@/app/helpers/app.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
+import { useAppStore } from '@/stores/app.store'
 import { useAuthStore } from '@/stores/auth.store'
 import type { ILoginBody } from '@@/shared/types/auth.type'
 import type { IOidcPublicConfig } from '@@/shared/types/oidc.type'
@@ -18,6 +19,7 @@ definePageMeta({
 	requiresAuth: false
 })
 
+const appStore = useAppStore()
 const authStore = useAuthStore()
 
 const formLoading = ref<boolean>(false)
@@ -60,7 +62,10 @@ const oidcConfig = computed<IOidcPublicConfig>(() => {
 	return res?.success && res.data ? res.data : defaultOidcConfig
 })
 
-onMounted(() => {
+onMounted(async () => {
+	if (appStore.availableClusters.length === 0) {
+		await authStore.refreshUserClusters()
+	}
 	const defaultCluster = appHelper.getDefaultClusterValue()
 	if (defaultCluster) {
 		selectedCluster.value = defaultCluster
