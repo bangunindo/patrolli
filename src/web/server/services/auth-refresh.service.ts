@@ -2,13 +2,14 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { H3Event } from 'h3'
+import { type H3Event, setResponseHeader } from 'h3'
 import {
 	clearAuthCookies,
 	extractTokenPayload,
 	getAuthCookies,
 	type IAuthTokens,
 	isJwtExpired,
+	resolveRemainingAccessTokenSeconds,
 	setAuthCookies
 } from '@@/server/utils/auth-cookies'
 import {
@@ -30,6 +31,7 @@ interface IRefreshParams {
 	clusterHeader?: string | null
 	reqHeaders?: Record<string, any>
 	query?: Record<string, any>
+	emitExpiryHeader?: boolean
 }
 
 interface IRefreshResult {
@@ -220,6 +222,12 @@ export async function performTokenRefresh(
 					? (result.resolvedClusterUrl ?? params.clusterHeader)
 					: undefined
 			setAuthCookies(event, result.tokens, params.authProvider, activeClusterUrl)
+			if (params.emitExpiryHeader !== false) {
+				const remainingSeconds = resolveRemainingAccessTokenSeconds(result.tokens)
+				if (remainingSeconds !== undefined) {
+					setResponseHeader(event, 'x-auth-expires-in', String(remainingSeconds))
+				}
+			}
 			event.context ??= {}
 			if (result.tokens.access_token) {
 				event.context._refreshedAccessToken = result.tokens.access_token

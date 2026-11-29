@@ -13,11 +13,11 @@ export function extractAuthRefreshParams(event: H3Event, body?: any) {
 
 	const refreshToken = getCookie(event, 'refresh_token') || body?.refresh_token || null
 	const authProvider: AuthProvider =
-		normalizeAuthProvider(getCookie(event, 'auth_provider') || body?.auth_provider) || 'local'
+		normalizeAuthProvider(getCookie(event, 'auth_provider')) || 'local'
 
 	const clusterHeader =
-		(reqHeaders['x-cluster-url'] as string | undefined) ||
 		(getCookie(event, 'active_cluster_url') as string | undefined) ||
+		(reqHeaders['x-cluster-url'] as string | undefined) ||
 		(query.cluster as string | undefined) ||
 		null
 

@@ -17,7 +17,7 @@ import {
 	loadSslConfig,
 	resolveTlsConnectOptions
 } from '@@/server/services/ssl.service'
-import { setUserClustersCookie } from '@@/server/utils/auth-cookies'
+import { setAuthCookies } from '@@/server/utils/auth-cookies'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 describe('SSL Configuration & Security Utilities', () => {
@@ -186,7 +186,7 @@ describe('SSL Configuration & Security Utilities', () => {
 		})
 	})
 
-	describe('setUserClustersCookie secure flag consistency', () => {
+	describe('setAuthCookies secure flag consistency', () => {
 		it('should set Secure flag when isRequestSecure returns true even outside production', () => {
 			process.env.NODE_ENV = 'development'
 			process.env.COOKIE_SECURE = 'true'
@@ -197,15 +197,27 @@ describe('SSL Configuration & Security Utilities', () => {
 					req: { headers: {} },
 					res: {
 						getHeader: (k: string) => headersMap.get(k.toLowerCase()),
-						setHeader: (k: string, v: any) => headersMap.set(k.toLowerCase(), v)
+						setHeader: (k: string, v: any) => headersMap.set(k.toLowerCase(), v),
+						removeHeader: (k: string) => headersMap.delete(k.toLowerCase()),
+						appendHeader: (k: string, v: any) => {
+							const key = k.toLowerCase()
+							const existing = headersMap.get(key)
+							if (existing === undefined) {
+								headersMap.set(key, v)
+							} else if (Array.isArray(existing)) {
+								headersMap.set(key, [...existing, ...(Array.isArray(v) ? v : [v])])
+							} else {
+								headersMap.set(key, [existing, ...(Array.isArray(v) ? v : [v])])
+							}
+						}
 					}
 				}
 			} as any
 
-			setUserClustersCookie(mockEvent, [{ key: 'patrolli', name: 'patrolli' }])
+			setAuthCookies(mockEvent, { access_token: 'test-token' }, 'local')
 
 			const setCookieHeader = String(headersMap.get('set-cookie'))
-			expect(setCookieHeader).toContain('user_clusters=')
+			expect(setCookieHeader).toContain('access_token=')
 			expect(setCookieHeader).toContain('Secure')
 		})
 	})
