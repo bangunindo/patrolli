@@ -18,6 +18,7 @@ FROM nginx:1.30-alpine AS production-stage
 LABEL org.opencontainers.image.source="https://github.com/bangunindo/patrolli" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build-stage /app/.vitepress/dist /usr/share/nginx/html
 
 EXPOSE 80
