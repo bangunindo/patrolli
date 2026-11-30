@@ -168,6 +168,7 @@ export interface FieldDescriptor {
 	resolveChildren?: () => FieldDescriptor[]
 	unionDiscriminator?: string
 	unionTagMode?: 'internal' | 'external'
+	unionNoneMode?: 'branch' | 'null' | 'undefined'
 	unionBranches?: Record<string, FieldDescriptor[]>
 	hints?: UiHint
 }

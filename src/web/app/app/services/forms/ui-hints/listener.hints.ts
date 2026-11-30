@@ -7,7 +7,7 @@ import type { UiHint } from '@@/shared/types/dynamic-form.type'
 export const listenerHints: Record<string, UiHint> = {
 	name: { order: 1, placeholder: 'Name of listener' },
 	adm_status: { order: 2, label: 'Status', widget: 'switch' },
-	disable_cluster_forwarding: { order: 3, label: 'Cluster Forwarding', widget: 'switch' },
+	disable_cluster_forwarding: { order: 3, label: 'Disable Cluster Forwarding', widget: 'switch' },
 	worker_count: { order: 4, label: 'Worker Count' },
 	labels: { order: 5, label: 'Labels', widget: 'label', emptyPolicy: 'empty-object' },
 	batch: { order: 6, label: 'Batch Configuration', hideGroup: true },

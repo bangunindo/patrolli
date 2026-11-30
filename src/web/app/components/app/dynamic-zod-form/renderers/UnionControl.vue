@@ -29,6 +29,13 @@ const discriminatorKey = computed(() => {
 
 const isExternalTagged = computed(() => props.descriptor.unionTagMode === 'external')
 
+const noneMode = computed<'branch' | 'null' | 'undefined'>(() => {
+	if (props.descriptor.unionNoneMode) {
+		return props.descriptor.unionNoneMode
+	}
+	return props.descriptor.isNullable ? 'null' : 'undefined'
+})
+
 const rawOptions = computed(() => props.descriptor.options || [])
 const unionBranches = computed(() => props.descriptor.unionBranches || {})
 
@@ -46,6 +53,7 @@ const branchOptions = computed(() => {
 })
 
 const isOptionalObjectUnion = computed(() => {
+	if (noneMode.value === 'branch') return false
 	if (branchOptions.value.length !== 2) return false
 	const hasNone = branchOptions.value.some((o) => o.value === 'none')
 	const nonNull = branchOptions.value.filter((o) => o.value !== 'none')
@@ -76,7 +84,7 @@ const currentBranchValue = computed(() => {
 			return String(data.type)
 		}
 		for (const opt of branchOptions.value) {
-			if (opt.value !== 'none' && opt.value in data) {
+			if ((opt.value !== 'none' || noneMode.value === 'branch') && opt.value in data) {
 				return opt.value
 			}
 		}
@@ -89,7 +97,7 @@ const activeBranchFields = computed<FieldDescriptor[]>(() => {
 	const branchKey = isOptionalObjectUnion.value
 		? singleObjectBranchKey.value
 		: currentBranchValue.value
-	if (!branchKey || branchKey === 'none') return []
+	if (!branchKey || (branchKey === 'none' && noneMode.value !== 'branch')) return []
 	return unionBranches.value[branchKey] || []
 })
 
@@ -126,7 +134,13 @@ const buildBranchInitialValue = (branchKey: string): Record<string, any> => {
 const onBranchChange = (newVal: any) => {
 	if (!newVal) return
 	if (newVal === 'none') {
-		setValue(null)
+		if (noneMode.value === 'branch') {
+			setValue(buildBranchInitialValue('none'))
+		} else if (noneMode.value === 'undefined') {
+			setValue(undefined)
+		} else {
+			setValue(null)
+		}
 		return
 	}
 	setValue(buildBranchInitialValue(newVal))
@@ -154,7 +168,7 @@ const checkboxLabel = computed(() => {
 
 const onCheckboxToggle = (val: boolean) => {
 	if (!val) {
-		setValue(null)
+		setValue(noneMode.value === 'undefined' ? undefined : null)
 		return
 	}
 
@@ -187,12 +201,19 @@ watch(
 		const isEmptyObj =
 			typeof data === 'object' && data !== null && Object.keys(data).length === 0
 		const isUninitialized =
-			data === undefined || isEmptyObj || (data === null && !hasNoneOption)
+			isEmptyObj ||
+			(data === undefined && (!hasNoneOption || noneMode.value !== 'undefined')) ||
+			(data === null && (!hasNoneOption || noneMode.value !== 'null'))
 
 		if (!isUninitialized) return
 
+		if (data === null && hasNoneOption && noneMode.value === 'undefined') {
+			setValue(undefined)
+			return
+		}
+
 		const targetBranch = hint.value.discriminatorDefault || opts[0]?.value
-		if (targetBranch && targetBranch !== 'none') {
+		if (targetBranch && (targetBranch !== 'none' || hasNoneOption)) {
 			onBranchChange(targetBranch)
 		}
 	},
@@ -248,10 +269,7 @@ watch(
 					@update:model-value="onBranchChange"
 				/>
 
-				<div
-					v-if="currentBranchValue !== 'none' && activeBranchFields.length > 0"
-					class="pt-2 flex flex-col gap-3"
-				>
+				<div v-if="activeBranchFields.length > 0" class="pt-2 flex flex-col gap-3">
 					<DynamicFieldRenderer
 						v-for="child in activeBranchFields"
 						:key="`${currentBranchValue}-${buildBranchChildPath(child)}`"
