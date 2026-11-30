@@ -376,6 +376,10 @@ next check. A quiet item logs none, which is how a consumer sees silence while i
 listener could not hand to the processors are charged to their item on the failed send
 (`annotate::charge_dropped`), never on the hot path.
 
+Every per-item event on both streams carries `host` (the name) next to `host_id`. The item does
+not hold it, so the caller hands it in from `cache::host`, and the field is left out when the host
+is not cached (a reload sweep of an item whose host left with it).
+
 Both item streams are exempt from the log throttle (`with_exempt_targets` in `build_throttle`),
 for the log output and for export alike: every event is a fact of its own, so `item_id` in the
 signature would only evict the signatures being tracked, and out of it every item would share

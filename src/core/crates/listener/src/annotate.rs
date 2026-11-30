@@ -305,8 +305,13 @@ pub fn item_listener_annotate(
     // get an entry: a row bound for another node is that node's to count, once it
     // annotates the forwarded copy. That keeps every item's counters on exactly one
     // node, so the stats API concatenates instead of merging.
-    // The item rides along for the events its stats cause.
-    type Tally = (Arc<cache::item::Stats>, Arc<config::item::Item>, u64);
+    // The item and its host's name ride along for the events its stats cause.
+    type Tally = (
+        Arc<cache::item::Stats>,
+        Arc<config::item::Item>,
+        SmolStr,
+        u64,
+    );
     let mut ingest: FxHashMap<Uuid, Tally> = FxHashMap::default();
     let mut dropped = 0u64;
     for (i, annotate) in item_annotates.into_iter().enumerate() {
@@ -320,10 +325,15 @@ pub fn item_listener_annotate(
                 );
                 row_parent_id[i] = Some(pid);
                 if let Some(stats) = &res.stats {
-                    let tally = ingest
-                        .entry(res.resource.item_id)
-                        .or_insert_with(|| (stats.clone(), res.item.clone(), 0));
-                    tally.2 += 1;
+                    let tally = ingest.entry(res.resource.item_id).or_insert_with(|| {
+                        (
+                            stats.clone(),
+                            res.item.clone(),
+                            res.resource.host_name.clone(),
+                            0,
+                        )
+                    });
+                    tally.3 += 1;
                 }
                 // Fill this resource's attributes the first time we see its
                 // parent_id; later records for the same item reuse the same
@@ -387,13 +397,15 @@ pub fn item_listener_annotate(
     // `record_success` and the batcher's `add_dropped`.
     if !ingest.is_empty() {
         let now_ms = patrolli::common::now().timestamp_millis();
-        for (stats, item, rows) in ingest.values() {
+        for (stats, item, host, rows) in ingest.values() {
+            // Empty when the host cache missed at the match.
+            let host = (!host.is_empty()).then_some(host.as_str());
             let ingest = stats.record_ingest(now_ms, *rows);
             if let Some(t) = ingest.transition {
-                t.log(item, None);
+                t.log(item, host, None);
             }
             if ingest.new_bucket {
-                stats.log_ingest(item);
+                stats.log_ingest(item, host);
             }
         }
     }
@@ -1813,7 +1825,10 @@ mod tests {
     #[test]
     fn ingest_is_skipped_when_the_item_has_no_stats_entry() {
         let env = build_env(ListenerItemMatchStrategy::None, None, None, false);
-        env.cache.item.write().remove(env.item_id);
+        env.cache
+            .item
+            .write()
+            .remove(env.item_id, &env.cache.host.read());
 
         let pl = logs_payload(vec![record(vec![])]);
         let res =
@@ -1865,7 +1880,10 @@ mod tests {
             &Error::BufferFull(payload::ProcessorPayload::new(None, pl)),
             &env.cache,
         );
-        env.cache.item.write().remove(env.item_id);
+        env.cache
+            .item
+            .write()
+            .remove(env.item_id, &env.cache.host.read());
         super::charge_dropped(&Error::BufferFull(annotated), &env.cache);
     }
 }

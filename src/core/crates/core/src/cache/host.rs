@@ -69,4 +69,9 @@ impl Host {
     pub fn get(&self, id: &Uuid) -> Option<&Arc<host::Host>> {
         self.data.get(id)
     }
+
+    /// The name of a host, for the events that carry `host` next to `host_id`.
+    pub fn name(&self, id: &Uuid) -> Option<&str> {
+        self.data.get(id).map(|host| host.name.as_str())
+    }
 }
