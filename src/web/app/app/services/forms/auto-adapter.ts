@@ -118,6 +118,26 @@ function extractDiscriminatorValue(
 	return null
 }
 
+function findUnionOptionByDiscriminator(
+	options: z.ZodType[],
+	targetValue: string,
+	preferredKey?: string
+): z.ZodType | undefined {
+	const candidateKeys = preferredKey
+		? [preferredKey, 'type', 'module', 'kind', 'method', 'strategy']
+		: ['type', 'module', 'kind', 'method', 'strategy']
+
+	return options.find((opt) => {
+		const shape = extractObjectShape(opt)
+		for (const k of candidateKeys) {
+			if (k in shape && extractLiteralValue(shape[k]) === targetValue) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 /**
  * Finds the ZodError from the union branch that best matches the input data,
  * handling internal-tagged, external-tagged, and nullable wrapper unions recursively.
@@ -649,55 +669,57 @@ export class AutoFormAdapter {
 					} else if (fieldUnwrapped.typeName === 'union') {
 						// Initialize matching branch: check if discriminatorDefault exists in hints
 						const rawOptions = flattenUnionOptions(fieldUnwrapped.innerType)
-						const hasNull = rawOptions.some(
-							(opt) =>
-								unwrapZodType(opt).typeName === 'null' ||
-								unwrapZodType(opt).typeName === 'undefined'
+						const hasNullBranch = rawOptions.some(
+							(opt) => unwrapZodType(opt).typeName === 'null'
 						)
+						const hasUndefinedBranch = rawOptions.some(
+							(opt) => unwrapZodType(opt).typeName === 'undefined'
+						)
+						const allowsNull = hasNullBranch || fieldUnwrapped.isNullable
+						const allowsEmpty =
+							allowsNull || hasUndefinedBranch || fieldUnwrapped.isOptional
 						const nonNullOptions = rawOptions.filter(
 							(opt) =>
 								unwrapZodType(opt).typeName !== 'null' &&
 								unwrapZodType(opt).typeName !== 'undefined'
 						)
 
-						if (hasNull || fieldUnwrapped.isOptional || fieldUnwrapped.isNullable) {
-							// If a specific default discriminator is requested in hints (other than 'none')
-							if (
-								fieldHint.discriminatorDefault &&
-								fieldHint.discriminatorDefault !== 'none' &&
-								nonNullOptions.length > 0
-							) {
-								const targetOpt = nonNullOptions.find((opt) => {
-									const shape = extractObjectShape(opt)
-									const discVal =
-										extractLiteralValue(shape['type']) ??
-										extractLiteralValue(shape['module']) ??
-										extractLiteralValue(shape['kind'])
-									return discVal === fieldHint.discriminatorDefault
-								})
+						const matchedDefaultOpt =
+							fieldHint.discriminatorDefault && nonNullOptions.length > 0
+								? findUnionOptionByDiscriminator(
+										nonNullOptions,
+										fieldHint.discriminatorDefault,
+										fieldHint.discriminatorField
+									)
+								: undefined
+
+						if (allowsEmpty) {
+							if (matchedDefaultOpt) {
 								draft[key] = this.toDraft(
-									targetOpt || nonNullOptions[0],
+									matchedDefaultOpt,
 									null,
 									hints,
 									fieldPath,
 									root
 								)
-							} else {
+							} else if (
+								fieldHint.discriminatorDefault &&
+								fieldHint.discriminatorDefault !== 'none' &&
+								nonNullOptions.length > 0
+							) {
+								draft[key] = this.toDraft(
+									nonNullOptions[0],
+									null,
+									hints,
+									fieldPath,
+									root
+								)
+							} else if (allowsNull) {
 								draft[key] = null
 							}
 						} else if (nonNullOptions.length > 0) {
-							const targetOpt = fieldHint.discriminatorDefault
-								? nonNullOptions.find((opt) => {
-										const shape = extractObjectShape(opt)
-										const discVal =
-											extractLiteralValue(shape['type']) ??
-											extractLiteralValue(shape['module']) ??
-											extractLiteralValue(shape['kind'])
-										return discVal === fieldHint.discriminatorDefault
-									})
-								: undefined
 							draft[key] = this.toDraft(
-								targetOpt || nonNullOptions[0],
+								matchedDefaultOpt || nonNullOptions[0],
 								null,
 								hints,
 								fieldPath,
@@ -969,16 +991,16 @@ export class AutoFormAdapter {
 			!Array.isArray(val)
 		) {
 			const rawOptions = flattenUnionOptions(unwrapped.innerType)
-			const hasNull = rawOptions.some(
-				(opt) =>
-					unwrapZodType(opt).typeName === 'null' ||
-					unwrapZodType(opt).typeName === 'undefined'
+			const hasNullBranch = rawOptions.some((opt) => unwrapZodType(opt).typeName === 'null')
+			const hasUndefinedBranch = rawOptions.some(
+				(opt) => unwrapZodType(opt).typeName === 'undefined'
 			)
+			const allowsNull = hasNullBranch || unwrapped.isNullable
 			if (
 				Object.keys(val).length === 0 &&
-				(hasNull || unwrapped.isNullable || unwrapped.isOptional)
+				(allowsNull || hasUndefinedBranch || unwrapped.isOptional)
 			) {
-				return null
+				return allowsNull ? null : undefined
 			}
 
 			// Find option matching discriminator value in val
@@ -1024,7 +1046,7 @@ export class AutoFormAdapter {
 						root
 					)
 					if (sanitizedInner === null || sanitizedInner === undefined) {
-						return hasNull || unwrapped.isNullable ? null : undefined
+						return allowsNull ? null : undefined
 					}
 					return sanitizedInner
 				}

@@ -5,19 +5,24 @@
 import { describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { z } from 'zod'
 import {
 	CreateHostItemRequest,
 	CreateListenerRequest,
 	CreateSinkRequest,
-	ItemConfig
+	Http,
+	ItemConfig,
+	Listener
 } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { introspectField, introspectZodSchema } from '@/app/services/forms/zod-introspector'
 import { itemHints } from '@/app/services/forms/ui-hints/item.hints'
 import { listenerHints } from '@/app/services/forms/ui-hints/listener.hints'
 import { sinkHints } from '@/app/services/forms/ui-hints/sink.hints'
 import { AutoFormAdapter } from '@/app/services/forms/auto-adapter'
+import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue'
 import SinkForm from '@/components/configuration/sinks/Form.vue'
 import AppInputSelect from '@/components/app/input/AppInputSelect.vue'
+import AppInputText from '@/components/app/input/AppInputText.vue'
 
 setActivePinia(createPinia())
 
@@ -42,6 +47,7 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 			expect(matchStrategyDesc).toBeDefined()
 			expect(matchStrategyDesc?.widget).toBe('discriminated-union')
 			expect(matchStrategyDesc?.unionDiscriminator).toBe('method')
+			expect(matchStrategyDesc?.unionNoneMode).toBe('branch')
 
 			// Options order follows hints: none, source_ips, endpoint_source_ip, attribute_match
 			const optionValues = matchStrategyDesc?.options?.map((o) => o.value)
@@ -131,6 +137,333 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 					}
 				})
 			}
+		})
+
+		it('should emit { method: "none" } and pass validation when switching match_strategy away from none and back to none', async () => {
+			const wrapper = mount(DynamicZodForm, {
+				props: {
+					schema: CreateHostItemRequest,
+					hints: itemHints,
+					initialData: {
+						name: 'Listener Item',
+						schedule: '30s',
+						timeout_ms: 1000,
+						flags: 0,
+						adm_status: 1,
+						labels: {},
+						config: {
+							type: 'listener',
+							config: {}
+						}
+					}
+				},
+				global: {
+					stubs: {
+						'b-icon': true,
+						'b-button': true,
+						'b-alert': true,
+						'b-switch': true
+					}
+				}
+			})
+
+			await flushPromises()
+
+			const findMatchStrategySelect = () =>
+				wrapper
+					.findAllComponents(AppInputSelect)
+					.find((s) => s.props('label') === 'Match Strategy')
+
+			const matchSelect = findMatchStrategySelect()
+			expect(matchSelect).toBeDefined()
+			expect(matchSelect!.props('modelValue')).toBe('none')
+
+			// Switch away from 'none' to 'source_ips'
+			await matchSelect!.vm.$emit('update:modelValue', 'source_ips')
+			await flushPromises()
+			expect(findMatchStrategySelect()!.props('modelValue')).toBe('source_ips')
+
+			// Switch back to 'none'
+			await findMatchStrategySelect()!.vm.$emit('update:modelValue', 'none')
+			await flushPromises()
+			expect(findMatchStrategySelect()!.props('modelValue')).toBe('none')
+
+			// Validate and submit: must succeed with { method: 'none' } instead of failing with null
+			const vm = wrapper.vm as any
+			vm.validateAndSubmit()
+			await flushPromises()
+
+			expect(wrapper.emitted('error')).toBeUndefined()
+			const submitted = wrapper.emitted('submit')
+			expect(submitted).toBeDefined()
+			expect((submitted![0][0] as any).config).toEqual({
+				type: 'listener',
+				config: {
+					match_strategy: {
+						method: 'none'
+					}
+				}
+			})
+		})
+
+		it('should handle union none modes consistently across explicit branch, optional-only, and nullable unions', async () => {
+			// 1. Explicit 'none' branch (Listener.match_strategy)
+			const listenerDraft = AutoFormAdapter.toDraft(Listener, null, {
+				match_strategy: {
+					discriminatorField: 'method',
+					discriminatorDefault: 'none'
+				}
+			})
+			expect(listenerDraft.match_strategy).toEqual({ method: 'none' })
+			expect(AutoFormAdapter.toRequest(Listener, listenerDraft).success).toBe(true)
+
+			// 2. Optional-only union without null or 'none' branch -> undefined (not null)
+			const OptionalOnlySchema = z.object({
+				strategy: z
+					.union([
+						z.object({ type: z.literal('a'), val: z.string() }),
+						z.object({ type: z.literal('b'), count: z.number() })
+					])
+					.optional()
+			})
+			const optDesc = introspectZodSchema(OptionalOnlySchema)[0]
+			expect(optDesc.unionNoneMode).toBe('undefined')
+
+			const optDraft = AutoFormAdapter.toDraft(OptionalOnlySchema, null)
+			expect(optDraft.strategy).toBeUndefined()
+			expect(
+				AutoFormAdapter.deepSanitize({ strategy: {} }, OptionalOnlySchema).strategy
+			).toBeUndefined()
+
+			const optionalOrderHints = {
+				strategy: {
+					optionsOrder: ['a', 'b', 'none'],
+					discriminatorDefault: 'a'
+				}
+			}
+			const optWrapper = mount(DynamicZodForm, {
+				props: {
+					schema: OptionalOnlySchema,
+					hints: optionalOrderHints,
+					initialData: {}
+				},
+				global: {
+					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
+				}
+			})
+			await flushPromises()
+			expect(optWrapper.findComponent(AppInputSelect).props('modelValue')).toBe('none')
+			await optWrapper.findComponent(AppInputSelect).vm.$emit('update:modelValue', 'a')
+			await flushPromises()
+			expect(optWrapper.findComponent(AppInputSelect).props('modelValue')).toBe('a')
+			await optWrapper.findComponent(AppInputSelect).vm.$emit('update:modelValue', 'none')
+			await flushPromises()
+			expect(optWrapper.findComponent(AppInputSelect).props('modelValue')).toBe('none')
+			;(optWrapper.vm as any).validateAndSubmit()
+			await flushPromises()
+			expect(optWrapper.emitted('error')).toBeUndefined()
+			expect(optWrapper.emitted('submit')?.[0]?.[0]).toEqual({})
+
+			// 3. Nullable union (Http.auth) -> null
+			const httpAuthDesc = introspectZodSchema(Http).find((d) => d.name === 'auth')
+			expect(httpAuthDesc?.unionNoneMode).toBe('null')
+			const httpDraft = AutoFormAdapter.toDraft(Http, { url: 'http://localhost' })
+			expect(httpDraft.auth).toBeNull()
+			expect(AutoFormAdapter.toRequest(Http, httpDraft).success).toBe(true)
+
+			// 4. Explicit 'none' branch with child fields still renders its child fields
+			const NoneBranchWithFieldsSchema = z.object({
+				policy: z.union([
+					z.object({ method: z.literal('none'), reason: z.string() }),
+					z.object({ method: z.literal('strict'), level: z.number() })
+				])
+			})
+			const noneFieldsWrapper = mount(DynamicZodForm, {
+				props: {
+					schema: NoneBranchWithFieldsSchema,
+					initialData: { policy: { method: 'none', reason: 'bypass' } }
+				},
+				global: {
+					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
+				}
+			})
+			await flushPromises()
+			expect(noneFieldsWrapper.text()).toContain('Reason')
+
+			// 5. Dirty null on optional-only union normalizes to undefined even when 'none' is not first
+			const dirtyNullWrapper = mount(DynamicZodForm, {
+				props: {
+					schema: OptionalOnlySchema,
+					hints: optionalOrderHints,
+					initialData: { strategy: null }
+				},
+				global: {
+					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
+				}
+			})
+			await flushPromises()
+			expect(dirtyNullWrapper.findComponent(AppInputSelect).props('modelValue')).toBe('none')
+			;(dirtyNullWrapper.vm as any).validateAndSubmit()
+			await flushPromises()
+			expect(dirtyNullWrapper.emitted('error')).toBeUndefined()
+			expect(dirtyNullWrapper.emitted('submit')?.[0]?.[0]).toEqual({})
+
+			// 6. z.union([..., z.undefined()]) marks field optional (not nullable, not required)
+			const UnionWithUndefinedSchema = z.object({
+				mode: z.union([
+					z.object({ type: z.literal('fast') }),
+					z.object({ type: z.literal('safe') }),
+					z.undefined()
+				])
+			})
+			const undefDesc = introspectZodSchema(UnionWithUndefinedSchema)[0]
+			expect(undefDesc.isNullable).toBe(false)
+			expect(undefDesc.isOptional).toBe(true)
+			expect(undefDesc.required).toBe(false)
+			expect(undefDesc.unionNoneMode).toBe('undefined')
+		})
+
+		it('should normalize uninitialized undefined and empty objects for nullable-only and optional-only unions', async () => {
+			const NullableOnlySchema = z.object({
+				strategy: z.union([
+					z.null(),
+					z.object({ type: z.literal('a'), val: z.string() }),
+					z.object({ type: z.literal('b'), count: z.number() })
+				])
+			})
+
+			// 1. Nullable-only union with missing key (undefined) normalizes to null when targetBranch is 'none'
+			const missingKeyWrapper = mount(DynamicZodForm, {
+				props: {
+					schema: NullableOnlySchema,
+					initialData: {}
+				},
+				global: {
+					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
+				}
+			})
+			await flushPromises()
+			expect(missingKeyWrapper.findComponent(AppInputSelect).props('modelValue')).toBe('none')
+			;(missingKeyWrapper.vm as any).validateAndSubmit()
+			await flushPromises()
+			expect(missingKeyWrapper.emitted('error')).toBeUndefined()
+			expect(missingKeyWrapper.emitted('submit')?.[0]?.[0]).toEqual({ strategy: null })
+
+			// 2. Nullable-only union with dirty empty object ({}) normalizes to null when targetBranch is 'none'
+			const dirtyNullableWrapper = mount(DynamicZodForm, {
+				props: {
+					schema: NullableOnlySchema,
+					initialData: { strategy: {} }
+				},
+				global: {
+					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
+				}
+			})
+			await flushPromises()
+			expect(dirtyNullableWrapper.findComponent(AppInputSelect).props('modelValue')).toBe(
+				'none'
+			)
+			;(dirtyNullableWrapper.vm as any).validateAndSubmit()
+			await flushPromises()
+			expect(dirtyNullableWrapper.emitted('error')).toBeUndefined()
+			expect(dirtyNullableWrapper.emitted('submit')?.[0]?.[0]).toEqual({ strategy: null })
+
+			// 3. Optional-only union with dirty empty object ({}) normalizes to undefined when targetBranch is 'none'
+			const OptionalOnlySchema = z.object({
+				strategy: z
+					.union([
+						z.object({ type: z.literal('a'), val: z.string() }),
+						z.object({ type: z.literal('b'), count: z.number() })
+					])
+					.optional()
+			})
+			const dirtyOptionalWrapper = mount(DynamicZodForm, {
+				props: {
+					schema: OptionalOnlySchema,
+					initialData: { strategy: {} }
+				},
+				global: {
+					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
+				}
+			})
+			await flushPromises()
+			expect(dirtyOptionalWrapper.findComponent(AppInputSelect).props('modelValue')).toBe(
+				'none'
+			)
+			;(dirtyOptionalWrapper.vm as any).validateAndSubmit()
+			await flushPromises()
+			expect(dirtyOptionalWrapper.emitted('error')).toBeUndefined()
+			expect(dirtyOptionalWrapper.emitted('submit')?.[0]?.[0]).toEqual({})
+
+			// 4. Nullable-only union with undefined and non-'none' discriminatorDefault initializes that branch
+			const defaultBranchWrapper = mount(DynamicZodForm, {
+				props: {
+					schema: NullableOnlySchema,
+					hints: {
+						strategy: {
+							discriminatorDefault: 'a'
+						}
+					},
+					initialData: {}
+				},
+				global: {
+					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
+				}
+			})
+			await flushPromises()
+			expect(defaultBranchWrapper.findComponent(AppInputSelect).props('modelValue')).toBe('a')
+		})
+
+		it('should detect and switch an explicit none branch on externally-tagged unions', async () => {
+			const ExternalNoneBranchSchema = z.object({
+				policy: z.union([
+					z.object({ strict: z.object({ level: z.number() }) }),
+					z.object({ none: z.object({ reason: z.string() }) })
+				])
+			})
+
+			const policyDesc = introspectZodSchema(ExternalNoneBranchSchema)[0]
+			expect(policyDesc.unionTagMode).toBe('external')
+			expect(policyDesc.unionNoneMode).toBe('branch')
+
+			const wrapper = mount(DynamicZodForm, {
+				props: {
+					schema: ExternalNoneBranchSchema,
+					initialData: { policy: { none: { reason: 'bypass' } } }
+				},
+				global: {
+					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
+				}
+			})
+			await flushPromises()
+
+			expect(wrapper.findComponent(AppInputSelect).props('modelValue')).toBe('none')
+			expect(wrapper.text()).toContain('Reason')
+			;(wrapper.vm as any).validateAndSubmit()
+			await flushPromises()
+			expect(wrapper.emitted('error')).toBeUndefined()
+			expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+				policy: { none: { reason: 'bypass' } }
+			})
+
+			await wrapper.findComponent(AppInputSelect).vm.$emit('update:modelValue', 'strict')
+			await flushPromises()
+			expect(wrapper.findComponent(AppInputSelect).props('modelValue')).toBe('strict')
+			expect(wrapper.text()).toContain('Level')
+
+			await wrapper.findComponent(AppInputSelect).vm.$emit('update:modelValue', 'none')
+			await flushPromises()
+			expect(wrapper.findComponent(AppInputSelect).props('modelValue')).toBe('none')
+			expect(wrapper.text()).toContain('Reason')
+
+			await wrapper.findComponent(AppInputText).vm.$emit('update:modelValue', 'manual')
+			await flushPromises()
+			;(wrapper.vm as any).validateAndSubmit()
+			await flushPromises()
+			expect(wrapper.emitted('error')).toBeUndefined()
+			expect(wrapper.emitted('submit')?.[1]?.[0]).toEqual({
+				policy: { none: { reason: 'manual' } }
+			})
 		})
 	})
 
