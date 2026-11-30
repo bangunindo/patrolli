@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { watch } from 'vue'
+import { subscribeAuthSync } from '@/app/helpers/auth-sync.helper'
 import { useAuthStore } from '@/stores/auth.store'
 
 export const KEEP_ALIVE_INTERVAL_MS = 8 * 60 * 1000
@@ -68,6 +69,16 @@ export function setupAuthKeepAlive() {
 		}
 	)
 
+	const unsubscribeSync = subscribeAuthSync({
+		onTokenUpdated: (meta) => {
+			authStore.applyRemoteTokenUpdate(meta)
+		},
+		onLogout: () => {
+			clearScheduled()
+			void authStore.handleRemoteLogout()
+		}
+	})
+
 	scheduleNext()
 	document.addEventListener('visibilitychange', handleVisibilityChange)
 
@@ -75,6 +86,7 @@ export function setupAuthKeepAlive() {
 		isDisposed = true
 		clearScheduled()
 		stopWatch()
+		unsubscribeSync()
 		document.removeEventListener('visibilitychange', handleVisibilityChange)
 	}
 }

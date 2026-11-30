@@ -4,7 +4,6 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as clusterService from '@@/server/services/cluster.service'
-import * as clusterAccessService from '@@/server/services/cluster-access.service'
 import * as sslService from '@@/server/services/ssl.service'
 import * as oidcService from '@@/server/modules/oidc/oidc.service'
 import {
@@ -542,9 +541,6 @@ describe('Generic OIDC Module', () => {
 			process.env.OIDC_COOKIE_SECRET = 'shared-cluster-cookie-secret'
 			try {
 				vi.spyOn(clusterService, 'getOidcConfig').mockReturnValue(baseOidcConfig)
-				vi.spyOn(clusterAccessService, 'verifyUserClusterAccess').mockResolvedValue(
-					[] as any
-				)
 				vi.spyOn(oidcService, 'exchangeOidcAuthorizationCode').mockResolvedValue({
 					access_token: 'idp-access-token',
 					id_token: 'idp-id-token',
@@ -614,7 +610,6 @@ describe('Generic OIDC Module', () => {
 
 		it('exchanges code, verifies transaction cookie, and sets oidc session cookies', async () => {
 			vi.spyOn(clusterService, 'getOidcConfig').mockReturnValue(baseOidcConfig)
-			vi.spyOn(clusterAccessService, 'verifyUserClusterAccess').mockResolvedValue([] as any)
 			const exchangeSpy = vi
 				.spyOn(oidcService, 'exchangeOidcAuthorizationCode')
 				.mockResolvedValue({
@@ -646,10 +641,11 @@ describe('Generic OIDC Module', () => {
 			expect(exchangeSpy).toHaveBeenCalledTimes(1)
 
 			const setCookies = event.node.res.getHeader('set-cookie')
-			const cookieStr = Array.isArray(setCookies) ? setCookies.join('\n') : String(setCookies)
+			const cookieList = Array.isArray(setCookies) ? setCookies : [String(setCookies)]
+			const cookieStr = cookieList.join('\n')
 			expect(cookieStr).toContain('access_token=idp-id-token')
 			expect(cookieStr).toContain('refresh_token=idp-refresh-token')
-			expect(cookieStr).toContain('auth_provider=oidc')
+			expect(cookieList.find((c) => c.startsWith('auth_provider=oidc'))).toContain('HttpOnly')
 		})
 	})
 
@@ -932,7 +928,6 @@ describe('Generic OIDC Module', () => {
 				token_source: 'access_token',
 				display_name: 'Keycloak'
 			})
-			vi.spyOn(clusterAccessService, 'verifyUserClusterAccess').mockResolvedValue([] as any)
 			const jwtPayload = Buffer.from(
 				JSON.stringify({
 					preferred_username: 'kc-alice',
@@ -967,6 +962,7 @@ describe('Generic OIDC Module', () => {
 				success: true,
 				data: {
 					expires_in: 300,
+					auth_provider: 'oidc',
 					user: {
 						preferred_username: 'kc-alice',
 						username: 'kc-alice',
@@ -977,10 +973,11 @@ describe('Generic OIDC Module', () => {
 			})
 
 			const setCookies = event.node.res.getHeader('set-cookie')
-			const cookieStr = Array.isArray(setCookies) ? setCookies.join('\n') : String(setCookies)
+			const cookieList = Array.isArray(setCookies) ? setCookies : [String(setCookies)]
+			const cookieStr = cookieList.join('\n')
 			expect(cookieStr).toContain(`access_token=${mockAccessToken}`)
 			expect(cookieStr).toContain('refresh_token=kc-rt-secret')
-			expect(cookieStr).toContain('auth_provider=oidc')
+			expect(cookieList.find((c) => c.startsWith('auth_provider=oidc'))).toContain('HttpOnly')
 		})
 	})
 })

@@ -4,9 +4,8 @@
 
 import { defineEventHandler, setResponseHeader, setResponseStatus } from 'h3'
 import {
+	buildAuthSessionPayload,
 	clearAuthCookies,
-	extractAuthUserFromTokens,
-	extractRemainingTokenSeconds,
 	getAuthCookies,
 	isJwtExpired
 } from '@@/server/utils/auth-cookies'
@@ -22,7 +21,8 @@ export default defineEventHandler(async (event) => {
 		const refreshResult = await performTokenRefresh(event, {
 			refreshToken: cookies.refresh_token,
 			authProvider: cookies.auth_provider || 'local',
-			clusterHeader: cookies.active_cluster_url
+			clusterHeader: cookies.active_cluster_url,
+			emitExpiryHeader: false
 		})
 
 		if (refreshResult.ok && refreshResult.tokens?.access_token) {
@@ -51,15 +51,16 @@ export default defineEventHandler(async (event) => {
 		}
 	}
 
-	const user = extractAuthUserFromTokens(accessToken, idToken)
-	const expiresIn = extractRemainingTokenSeconds(accessToken)
+	const payload = buildAuthSessionPayload(
+		{ access_token: accessToken, id_token: idToken },
+		cookies.auth_provider || 'local'
+	)
 	return {
 		status_code: 200,
 		success: true,
 		data: {
-			user: user || {},
-			auth_provider: cookies.auth_provider || 'local',
-			...(expiresIn !== undefined ? { expires_in: expiresIn } : {})
+			...payload,
+			user: payload.user || {}
 		}
 	}
 })

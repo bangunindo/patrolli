@@ -5,30 +5,14 @@
 import { useAppStore } from '@/stores/app.store'
 import { getActivePinia } from 'pinia'
 import { formatClusterOptions } from '@/app/api/clusters.api'
-import cookieHelper from '@/app/helpers/cookie.helper'
 
 export default {
 	parseClustersFromSource() {
-		if (typeof window !== 'undefined') {
-			try {
-				const cookieVal = cookieHelper.get('user_clusters')
-				if (cookieVal) {
-					const parsed = JSON.parse(cookieVal)
-					const formatted = formatClusterOptions(parsed)
-					if (formatted.length > 0) {
-						return formatted
-					}
-				}
-			} catch (error) {
-				console.error('Failed to parse user_clusters cookie:', error)
-			}
-		}
-
 		const config = typeof window !== 'undefined' ? window.__APP_CONFIG__ : undefined
 		const clusterKeys = config?.API_URLS
 
 		if (!clusterKeys || !Array.isArray(clusterKeys) || clusterKeys.length === 0) {
-			return formatClusterOptions(['node-default'])
+			return []
 		}
 
 		try {

@@ -120,17 +120,110 @@ describe('Nitro Auth Refresh Endpoint (/api/auth/refresh)', () => {
 
 		expect(result).toMatchObject({
 			status_code: 200,
-			success: true
+			success: true,
+			data: {
+				auth_provider: 'local'
+			}
 		})
 		expect((result as any).data?.access_token).toBeUndefined()
 		expect((result as any).data?.refresh_token).toBeUndefined()
 
 		const setCookies = mockEvent.node.res.getHeader('set-cookie')
-		const cookieStr = Array.isArray(setCookies) ? setCookies.join('\n') : String(setCookies)
+		const cookieList = Array.isArray(setCookies) ? setCookies : [String(setCookies)]
+		const cookieStr = cookieList.join('\n')
 		expect(cookieStr).toContain('access_token=new-local-access-token')
 		expect(cookieStr).toContain('refresh_token=new-local-refresh-token')
 		expect(cookieStr).toContain('active_cluster_url=%2Fpatrolli1')
-		expect(cookieStr).toContain('HttpOnly')
+		expect(cookieList.find((c) => c.startsWith('auth_provider=local'))).toContain('HttpOnly')
+		expect(cookieList.find((c) => c.startsWith('active_cluster_url=%2Fpatrolli1'))).toContain(
+			'HttpOnly'
+		)
+	})
+
+	it('should ignore spoofed body.auth_provider and trust only the HttpOnly auth_provider cookie', async () => {
+		const clusters: ICluster[] = [
+			{
+				key: 'patrolli1',
+				name: 'patrolli1',
+				url: 'http://localhost:8080',
+				clientPath: '/patrolli1'
+			}
+		]
+		vi.spyOn(clusterUtils, 'getClustersConfig').mockReturnValue(clusters)
+
+		const forwardSpy = vi.spyOn(clusterUtils, 'forwardToCluster').mockResolvedValue({
+			status: 200,
+			headers: new Headers(),
+			data: {
+				access_token: 'local-at',
+				refresh_token: 'local-rt'
+			}
+		})
+		const oidcSpy = vi.spyOn(oidcService, 'refreshOidcTokens')
+
+		const { default: refreshHandler } = await import('@@/server/api/auth/refresh.post')
+		const mockEvent = createMockEvent(
+			{ auth_provider: 'oidc' },
+			'refresh_token=old-rt; auth_provider=local'
+		)
+		vi.stubGlobal('readBody', vi.fn().mockResolvedValue({ auth_provider: 'oidc' }))
+
+		const result = await refreshHandler(mockEvent as any)
+
+		expect(oidcSpy).not.toHaveBeenCalled()
+		expect(forwardSpy).toHaveBeenCalledTimes(1)
+		expect(result).toMatchObject({
+			status_code: 200,
+			success: true,
+			data: {
+				auth_provider: 'local'
+			}
+		})
+	})
+
+	it('should prioritize HttpOnly active_cluster_url cookie over spoofed x-cluster-url header during refresh', async () => {
+		const clusters: ICluster[] = [
+			{
+				key: 'patrolli1',
+				name: 'patrolli1',
+				url: 'http://localhost:8080',
+				clientPath: '/patrolli1'
+			},
+			{
+				key: 'patrolli2',
+				name: 'patrolli2',
+				url: 'http://localhost:8081',
+				clientPath: '/patrolli2'
+			}
+		]
+		vi.spyOn(clusterUtils, 'getClustersConfig').mockReturnValue(clusters)
+
+		const forwardSpy = vi.spyOn(clusterUtils, 'forwardToCluster').mockResolvedValue({
+			status: 200,
+			headers: new Headers(),
+			data: {
+				access_token: 'local-at',
+				refresh_token: 'local-rt'
+			}
+		})
+
+		const { default: refreshHandler } = await import('@@/server/api/auth/refresh.post')
+		const mockEvent = createMockEvent(
+			{},
+			'refresh_token=old-rt; auth_provider=local; active_cluster_url=%2Fpatrolli1',
+			{ 'x-cluster-url': '/patrolli2' }
+		)
+		vi.stubGlobal('readBody', vi.fn().mockResolvedValue({}))
+
+		const result = await refreshHandler(mockEvent as any)
+
+		expect(result).toMatchObject({ status_code: 200, success: true })
+		expect(forwardSpy).toHaveBeenCalledTimes(1)
+		expect(forwardSpy).toHaveBeenCalledWith(
+			expect.objectContaining({ key: 'patrolli1', url: 'http://localhost:8080' }),
+			'/api/v1/auth/refresh',
+			expect.anything()
+		)
 	})
 
 	it('should refresh token for oidc provider using cookies', async () => {
@@ -213,7 +306,7 @@ describe('Nitro Auth Refresh Endpoint (/api/auth/refresh)', () => {
 		expect(refreshSpy).toHaveBeenCalledTimes(2)
 	})
 
-	it('should execute refresh statelessly without in-memory map and set access_token_exp cookie', async () => {
+	it('should execute refresh statelessly without in-memory map, omit x-auth-expires-in header on explicit refresh, and omit metadata cookies', async () => {
 		vi.spyOn(clusterUtils, 'getOidcConfig').mockReturnValue({
 			issuer: 'http://idp.test/realms/patrolli',
 			client_id: 'patrolli-test',
@@ -250,7 +343,11 @@ describe('Nitro Auth Refresh Endpoint (/api/auth/refresh)', () => {
 			? (ev1.node.res.getHeader('set-cookie') as string[]).join('\n')
 			: String(ev1.node.res.getHeader('set-cookie'))
 		expect(cookieStr).toContain(`access_token=${jwtWithExp}`)
-		expect(cookieStr).toContain(`access_token_exp=${expSecs * 1000}`)
+		expect(cookieStr).not.toContain('access_token_exp=')
+		expect(cookieStr).not.toContain('auth_refreshed_at=')
+		expect(ev1.node.res.getHeader('x-auth-expires-in')).toBeUndefined()
+		expect((r1 as any).data.expires_in).toBeGreaterThan(290)
+		expect((r1 as any).data.expires_in).toBeLessThanOrEqual(300)
 	})
 
 	it('should NOT clear auth cookies when upstream refresh returns 502', async () => {
@@ -783,12 +880,10 @@ describe('Nitro Auth Refresh Endpoint (/api/auth/refresh)', () => {
 
 	it('should set active_cluster_url cookie on local login via handleAuthProxy', async () => {
 		const clusterService = await import('@@/server/services/cluster.service')
-		const clusterAccessService = await import('@@/server/services/cluster-access.service')
 		const { handleAuthProxy } = await import('@@/server/modules/auth/auth.controller')
 		const clusterA = { name: 'A', url: 'http://a', clientPath: '/a', key: 'a' }
 		vi.spyOn(clusterService, 'getClustersConfig').mockReturnValue([clusterA] as any)
 		vi.spyOn(clusterService, 'resolveClusterTargets').mockReturnValue([clusterA] as any)
-		vi.spyOn(clusterAccessService, 'verifyUserClusterAccess').mockResolvedValue([])
 		vi.spyOn(clusterService, 'forwardToCluster').mockResolvedValue({
 			status: 200,
 			headers: new Headers(),
@@ -1012,7 +1107,7 @@ describe('Nitro Auth Refresh Endpoint (/api/auth/refresh)', () => {
 		expect(loginCall?.[0]?.headers?.cookie).toBeUndefined()
 	})
 
-	it('should execute performTokenRefresh statelessly per event and set access_token_exp from expires_in fallback', async () => {
+	it('should execute performTokenRefresh statelessly per event and set x-auth-expires-in header from expires_in fallback', async () => {
 		const clusters: ICluster[] = [
 			{
 				key: 'cluster-a',
@@ -1064,8 +1159,9 @@ describe('Nitro Auth Refresh Endpoint (/api/auth/refresh)', () => {
 		expect(String(event1.node.res.getHeader('set-cookie'))).toContain(
 			'access_token=opaque-stateless-at'
 		)
-		expect(String(event1.node.res.getHeader('set-cookie'))).toContain('access_token_exp=')
-		expect(String(event1.node.res.getHeader('set-cookie'))).toContain('auth_refreshed_at=')
+		expect(String(event1.node.res.getHeader('set-cookie'))).not.toContain('access_token_exp=')
+		expect(String(event1.node.res.getHeader('set-cookie'))).not.toContain('auth_refreshed_at=')
+		expect(event1.node.res.getHeader('x-auth-expires-in')).toBe('600')
 	})
 
 	it('clearAuthCookies clears known auth cookies and dynamic patrolli_*/auth_* cookies while preserving unrelated cookies', async () => {

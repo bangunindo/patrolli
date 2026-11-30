@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import TemplateModalForm from '@/components/configuration/templates/ModalForm.vue'
+import { useAppStore } from '@/stores/app.store'
 import { useTemplatesStore } from '@/stores/templates.store'
 import { FormMode } from '@@/shared/types/app.type'
 import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue'
@@ -83,6 +84,10 @@ describe('Template ModalForm DynamicZodForm Integration', () => {
 	it('should validate and call createTemplate when submitting valid template form', async () => {
 		const pinia = createPinia()
 		setActivePinia(pinia)
+		const appStore = useAppStore()
+		appStore.setAvailableClusters([
+			{ alias: 'patrolli', name: 'patrolli', label: 'patrolli', value: '/patrolli' }
+		])
 		const store = useTemplatesStore()
 		store.templateFormMode = FormMode.ADD
 		store.templateModalShow = true

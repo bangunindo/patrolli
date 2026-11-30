@@ -164,7 +164,7 @@ export async function handleOidcCallback(event: H3Event) {
 			)
 		}
 
-		await establishAuthSession(event, authTokens, 'oidc')
+		establishAuthSession(event, authTokens, 'oidc')
 		return respondOidcHtml(event, 200, renderOidcSuccessHtml())
 	} catch (err: any) {
 		const status = resolveOidcErrorStatus(err)
@@ -242,7 +242,7 @@ export async function handleLegacyKeycloakCallback(event: H3Event) {
 			}
 		}
 
-		const sessionData = await establishAuthSession(event, authTokens, 'oidc')
+		const sessionData = establishAuthSession(event, authTokens, 'oidc')
 		return {
 			status_code: 200,
 			success: true,

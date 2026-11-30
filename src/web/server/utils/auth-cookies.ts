@@ -54,18 +54,18 @@ export function isJwtExpired(token?: string | null, leewaySecs = 30): boolean {
 	return Date.now() >= expMs - leewaySecs * 1000
 }
 
-function resolveAccessTokenExpiresAtMs(tokens?: IAuthTokens): number | null {
-	if (!tokens) return null
-	const jwtExpMs = extractJwtExpirationMs(tokens.access_token)
-	if (jwtExpMs !== null) return jwtExpMs
+export function resolveRemainingAccessTokenSeconds(tokens?: IAuthTokens): number | undefined {
+	if (!tokens) return undefined
+	const jwtRemaining = extractRemainingTokenSeconds(tokens.access_token)
+	if (jwtRemaining !== undefined) return jwtRemaining
 	if (
 		typeof tokens.expires_in === 'number' &&
 		Number.isFinite(tokens.expires_in) &&
 		tokens.expires_in > 0
 	) {
-		return Date.now() + tokens.expires_in * 1000
+		return Math.floor(tokens.expires_in)
 	}
-	return null
+	return undefined
 }
 
 export function extractRemainingTokenSeconds(token?: string | null): number | undefined {
@@ -108,15 +108,13 @@ export function extractAuthUserFromTokens(
 	}
 }
 
-export function buildAuthSessionPayload(tokens?: IAuthTokens) {
+export function buildAuthSessionPayload(tokens?: IAuthTokens, provider?: AuthProvider) {
 	const user = extractAuthUserFromTokens(tokens?.access_token, tokens?.id_token)
-	const expiresIn =
-		tokens?.expires_in !== undefined
-			? tokens.expires_in
-			: extractRemainingTokenSeconds(tokens?.access_token)
+	const expiresIn = resolveRemainingAccessTokenSeconds(tokens)
 	return {
 		...(expiresIn !== undefined ? { expires_in: expiresIn } : {}),
-		...(user ? { user } : {})
+		...(user ? { user } : {}),
+		...(provider ? { auth_provider: provider } : {})
 	}
 }
 
@@ -140,21 +138,6 @@ export function setAuthCookies(
 			httpOnly: true,
 			maxAge: ONE_DAY_SECONDS
 		})
-
-		const expiresAtMs = resolveAccessTokenExpiresAtMs(unwrapped)
-		if (expiresAtMs !== null) {
-			setCookie(event, 'access_token_exp', String(expiresAtMs), {
-				...baseOptions,
-				httpOnly: false,
-				maxAge: ONE_DAY_SECONDS
-			})
-		}
-
-		setCookie(event, 'auth_refreshed_at', String(Date.now()), {
-			...baseOptions,
-			httpOnly: false,
-			maxAge: ONE_DAY_SECONDS
-		})
 	}
 
 	if (unwrapped.refresh_token) {
@@ -175,6 +158,7 @@ export function setAuthCookies(
 
 	setCookie(event, 'auth_provider', provider, {
 		...baseOptions,
+		httpOnly: true,
 		maxAge: SEVEN_DAYS_SECONDS
 	})
 
@@ -186,6 +170,7 @@ export function setAuthCookies(
 	if (activeClusterUrl) {
 		setCookie(event, 'active_cluster_url', activeClusterUrl, {
 			...baseOptions,
+			httpOnly: true,
 			maxAge: SEVEN_DAYS_SECONDS
 		})
 	}
@@ -200,17 +185,6 @@ export function getAuthCookies(event: H3Event) {
 		is_authenticated: getCookie(event, 'is_authenticated') === 'true',
 		active_cluster_url: getCookie(event, 'active_cluster_url') || null
 	}
-}
-
-export function setUserClustersCookie(event: H3Event, clusters: any[]) {
-	const isSecure = isRequestSecure(event)
-	setCookie(event, 'user_clusters', JSON.stringify(clusters || []), {
-		path: '/',
-		sameSite: 'lax',
-		secure: isSecure,
-		httpOnly: false,
-		maxAge: SEVEN_DAYS_SECONDS
-	})
 }
 
 export const OIDC_TX_COOKIE_NAME = 'oidc_tx'

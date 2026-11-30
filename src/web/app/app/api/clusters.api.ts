@@ -31,9 +31,9 @@ export function formatClusterOptions(rawList: unknown): IFormattedClusterOption[
 const clustersApi = {
 	path: '/api/clusters',
 
-	async getClusters(params?: { refresh?: boolean }): Promise<IClusterListResponse | undefined> {
+	async getClusters(): Promise<IClusterListResponse | undefined> {
 		return httpService.get<IClusterListResponse>(this.path, {
-			params
+			suppressErrorStatuses: [401, 502, 503]
 		})
 	}
 }
