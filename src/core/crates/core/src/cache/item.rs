@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::cache::host;
 use crate::common;
 use crate::config::item;
 use anyhow::Result;
@@ -579,13 +580,16 @@ impl Transition {
     /// Identity is on the event rather than a span: callers run outside the item's
     /// span (batch checks, listener annotate), and the exported stream has to be
     /// self-describing. `failure` is the one that caused a move into
-    /// [`ItemState::Retrying`] or [`ItemState::Failing`].
-    pub fn log(self, item: &item::Item, failure: Option<&Failure>) {
+    /// [`ItemState::Retrying`] or [`ItemState::Failing`]. `host` is the name of
+    /// the item's host, which the item itself does not carry: `None` (the field
+    /// is left out) when the host cache does not know it.
+    pub fn log(self, item: &item::Item, host: Option<&str>, failure: Option<&Failure>) {
         info!(
             target: STATE_LOG_TARGET,
             item_id = %item.id,
             item = %item.name,
             host_id = %item.host_id,
+            host,
             item_type = <&'static str>::from(item::ItemKind::from(&item.config)),
             from = %self.from,
             to = %self.to,
@@ -827,7 +831,7 @@ impl Stats {
     /// reasons [`Transition::log`] gives.
     ///
     /// Only the state is read when the target is disabled.
-    pub fn log_check(&self, item: &item::Item) {
+    pub fn log_check(&self, item: &item::Item, host: Option<&str>) {
         // First and `Acquire`, as in `snapshot_at`: a failing state read here
         // has its `Failure` already published.
         let state = ItemState::from(self.state.load(Acquire));
@@ -839,6 +843,7 @@ impl Stats {
             item_id = %item.id,
             item = %item.name,
             host_id = %item.host_id,
+            host,
             item_type = <&'static str>::from(item::ItemKind::from(&item.config)),
             state = %state,
             duration_ms = self.last_duration_ms.load(Relaxed),
@@ -872,12 +877,13 @@ impl Stats {
     /// arrived between them, and an item that stops sending stops logging.
     /// `total_checks` counts matched batches here, as everywhere for a listener
     /// item, and there is no duration, lag, retry or next check to report.
-    pub fn log_ingest(&self, item: &item::Item) {
+    pub fn log_ingest(&self, item: &item::Item, host: Option<&str>) {
         debug!(
             target: CHECK_LOG_TARGET,
             item_id = %item.id,
             item = %item.name,
             host_id = %item.host_id,
+            host,
             item_type = <&'static str>::from(item::ItemKind::from(&item.config)),
             state = %ItemState::from(self.state.load(Acquire)),
             total_checks = self.total_checks.load(Relaxed),
@@ -1175,13 +1181,14 @@ fn publish_next_check(entry: &Entry) {
 /// Same event as [`Transition::log`], with `removed` where the new state goes.
 /// It is a word of the log only, not an [`ItemState`]: nothing can read a removed
 /// item's state.
-fn log_removed(entry: &Entry) {
+fn log_removed(entry: &Entry, hosts: &host::Host) {
     let item = &entry.item;
     info!(
         target: STATE_LOG_TARGET,
         item_id = %item.id,
         item = %item.name,
         host_id = %item.host_id,
+        host = hosts.name(&item.host_id),
         item_type = <&'static str>::from(item::ItemKind::from(&item.config)),
         from = %ItemState::from(entry.stats.state.load(Acquire)),
         to = "removed",
@@ -1243,12 +1250,12 @@ impl Item {
         self.data.is_empty()
     }
 
-    pub fn replace(&mut self, items: Vec<item::Item>) {
+    pub fn replace(&mut self, items: Vec<item::Item>, hosts: &host::Host) {
         self.begin_reload();
         for item in items {
             self.insert(item);
         }
-        self.end_reload();
+        self.end_reload(hosts);
     }
 
     /// Start a full reload. Entries stay alive until [`Item::end_reload`], so an
@@ -1265,7 +1272,10 @@ impl Item {
     ///
     /// Only call this once the load has fully succeeded. Bailing out midway and
     /// sweeping anyway would delete items that simply hadn't been read yet.
-    pub fn end_reload(&mut self) {
+    ///
+    /// `hosts` names the host of each swept item in its `removed` event, as in
+    /// [`Item::remove`].
+    pub fn end_reload(&mut self, hosts: &host::Host) {
         let current = self.generation;
         let stale: Vec<Uuid> = self
             .data
@@ -1276,7 +1286,7 @@ impl Item {
         let removed = stale.len();
         for id in stale {
             if let Some(entry) = self.data.remove(&id) {
-                log_removed(&entry);
+                log_removed(&entry, hosts);
             }
             self.queue.remove(&id);
         }
@@ -1399,11 +1409,11 @@ impl Item {
         }
     }
 
-    pub fn remove(&mut self, id: Uuid) -> Option<Arc<item::Item>> {
+    pub fn remove(&mut self, id: Uuid, hosts: &host::Host) -> Option<Arc<item::Item>> {
         if let Some(entry) = self.data.remove(&id) {
             self.queue.remove(&id);
             self.compact();
-            log_removed(&entry);
+            log_removed(&entry, hosts);
             return Some(entry.item);
         }
         None
@@ -1630,7 +1640,7 @@ mod tests {
         cache.insert(item);
         cache.execute_now(&id).unwrap();
 
-        assert!(cache.remove(id).is_some());
+        assert!(cache.remove(id, &host::Host::new()).is_some());
         // The queue entry is dropped alongside the data entry.
         assert!(cache.pop_due().is_empty());
     }
@@ -2035,7 +2045,7 @@ mod tests {
 
         cache.begin_reload();
         cache.insert(kept);
-        cache.end_reload();
+        cache.end_reload(&host::Host::new());
 
         assert!(cache.get(&kept_id).is_some());
         assert!(cache.get(&gone_id).is_none());
@@ -2626,14 +2636,24 @@ mod tests {
             .unwrap()
             .record_success(1_000, StdDuration::ZERO, 1);
 
+        // The host of `swept` is not cached: its event goes without the name.
+        let mut hosts = host::Host::new();
+        hosts.insert(crate::config::host::Host {
+            id: deleted.host_id,
+            name: "edge-1".into(),
+            timezone: None,
+        });
+
         let events = events_on(STATE_LOG_TARGET, || {
-            cache.remove(deleted.id);
-            cache.remove(deleted.id);
+            cache.remove(deleted.id, &hosts);
+            cache.remove(deleted.id, &hosts);
             cache.begin_reload();
             cache.insert(kept.clone());
-            cache.end_reload();
+            cache.end_reload(&hosts);
         });
         assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0]["fields"]["host"], "edge-1");
+        assert!(events[1]["fields"].get("host").is_none());
         for (event, item, from) in [
             (&events[0], &deleted, "ok"),
             (&events[1], &swept, "never_ran"),
@@ -2784,13 +2804,13 @@ mod tests {
                 to: ItemState::Ok,
                 silent_ms: Some(150_000),
             }
-            .log(&item, None);
+            .log(&item, None, None);
             Transition {
                 from: ItemState::NeverRan,
                 to: ItemState::Ok,
                 silent_ms: None,
             }
-            .log(&item, None);
+            .log(&item, None, None);
         });
         assert_eq!(events[0]["fields"]["from"], "stale");
         assert_eq!(events[0]["fields"]["silent_ms"], 150_000);
@@ -2819,7 +2839,7 @@ mod tests {
             stats.record_ingest(1_000, 3);
             stats.record_ingest(2_000, 4);
             stats.add_dropped(2);
-            stats.log_ingest(&item);
+            stats.log_ingest(&item, Some("edge-1"));
         });
         assert_eq!(events.len(), 1, "{events:?}");
         let event = &events[0];
@@ -2828,6 +2848,7 @@ mod tests {
         assert_eq!(f["message"], "item received");
         assert_eq!(f["item_id"], item.id.to_string());
         assert_eq!(f["host_id"], item.host_id.to_string());
+        assert_eq!(f["host"], "edge-1");
         assert_eq!(f["item_type"], "listener");
         assert_eq!(f["state"], "ok");
         assert_eq!(f["total_checks"], 2);
@@ -2924,13 +2945,13 @@ mod tests {
                 to: ItemState::Ok,
                 silent_ms: None,
             }
-            .log(&item, None);
+            .log(&item, None, None);
             Transition {
                 from: ItemState::Ok,
                 to: ItemState::Failing,
                 silent_ms: None,
             }
-            .log(&item, Some(&cause));
+            .log(&item, Some("edge-1"), Some(&cause));
         });
         assert_eq!(events.len(), 2);
         for event in &events {
@@ -2944,6 +2965,8 @@ mod tests {
         }
         assert_eq!(events[0]["fields"]["from"], "never_ran");
         assert_eq!(events[0]["fields"]["to"], "ok");
+        assert!(events[0]["fields"].get("host").is_none());
+        assert_eq!(events[1]["fields"]["host"], "edge-1");
         assert!(events[0]["fields"].get("failure_kind").is_none());
         assert!(events[0]["fields"].get("reason").is_none());
         assert_eq!(events[1]["fields"]["from"], "ok");
@@ -2992,7 +3015,7 @@ mod tests {
             stats.record_success(1_000, StdDuration::from_millis(216), 157);
             stats.add_dropped(2);
             stats.set_next_check(9_000, 99_000);
-            stats.log_check(&item);
+            stats.log_check(&item, Some("edge-1"));
 
             stats.record_attempt(2_000, StdDuration::from_millis(5));
             stats.record_failure(
@@ -3003,7 +3026,7 @@ mod tests {
                 12,
             );
             stats.set_next_check(0, 0);
-            stats.log_check(&item);
+            stats.log_check(&item, Some("edge-1"));
         });
         assert_eq!(events.len(), 2);
         for event in &events {
@@ -3014,6 +3037,7 @@ mod tests {
             assert_eq!(fields["item_id"], item.id.to_string());
             assert_eq!(fields["item"], "test");
             assert_eq!(fields["host_id"], item.host_id.to_string());
+            assert_eq!(fields["host"], "edge-1");
             assert_eq!(fields["item_type"], "dummy");
             assert_eq!(fields["total_dropped"], 2);
             assert_eq!(fields["since_unix_ms"], stats.since_ms);
@@ -3030,7 +3054,7 @@ mod tests {
         let events = events_on(CHECK_LOG_TARGET, || {
             never.record_attempt(3_000, StdDuration::ZERO);
             never.record_success(3_000, StdDuration::ZERO, 0);
-            never.log_check(&item);
+            never.log_check(&item, None);
         });
         let fields = &events[0]["fields"];
         assert_eq!(fields["last_success_unix_ms"], 3_000);
@@ -3040,7 +3064,7 @@ mod tests {
             listener_item.config = Config::Listener(Default::default());
             let listened = Stats::default();
             listened.record_ingest(4_000, 2);
-            listened.log_ingest(&listener_item);
+            listened.log_ingest(&listener_item, None);
             assert!(listened.since_ms > 4_000, "stamped from the wall clock");
         });
         let fields = &events[0]["fields"];

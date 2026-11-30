@@ -578,6 +578,69 @@ mod tests {
         assert_eq!(bodies, ["included", "debug include"]);
     }
 
+    /// The item streams are named by their own targets, which are not module
+    /// paths, and the events here are the real ones, not stand-ins.
+    #[tokio::test]
+    async fn the_item_streams_export_when_included_by_target() {
+        use patrolli::cache::item::{
+            CHECK_LOG_TARGET, ItemState, STATE_LOG_TARGET, Stats, Transition,
+        };
+        use patrolli::config::item::{Config, Item};
+
+        let h = Harness::new(InternalLogs {
+            include: vec![
+                LogModule {
+                    name: STATE_LOG_TARGET.into(),
+                    level: Level::Info,
+                },
+                LogModule {
+                    name: CHECK_LOG_TARGET.into(),
+                    level: Level::Debug,
+                },
+            ],
+            ..Default::default()
+        })
+        .await;
+        let worker = h.spawn().await;
+        let item = Item::new(
+            Uuid::now_v7(),
+            "cpu".into(),
+            Uuid::now_v7(),
+            Config::Listener(Default::default()),
+        );
+        Transition {
+            from: ItemState::NeverRan,
+            to: ItemState::Ok,
+            silent_ms: None,
+        }
+        .log(&item, Some("edge-1"), None);
+        Stats::default().log_check(&item, Some("edge-1"));
+        tracing::info!(target: "patrolli::other", "not included");
+        stop(worker).await;
+
+        let records = all_records(&h.payloads());
+        let bodies: Vec<_> = records.iter().filter_map(body).collect();
+        assert_eq!(bodies, ["item state changed", "item checked"]);
+        let state = &records[0];
+        assert_eq!(
+            attr(state, CODE_NAMESPACE),
+            Some(&str_attr(STATE_LOG_TARGET))
+        );
+        assert_eq!(attr(state, "item"), Some(&str_attr("cpu")));
+        assert_eq!(attr(state, "host"), Some(&str_attr("edge-1")));
+        assert_eq!(
+            attr(state, "host_id"),
+            Some(&str_attr(&item.host_id.to_string()))
+        );
+        assert_eq!(attr(state, "from"), Some(&str_attr("never_ran")));
+        assert_eq!(attr(state, "to"), Some(&str_attr("ok")));
+        assert_eq!(
+            attr(&records[1], CODE_NAMESPACE),
+            Some(&str_attr(CHECK_LOG_TARGET))
+        );
+        assert_eq!(attr(&records[1], "host"), Some(&str_attr("edge-1")));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn batches_flush_on_size_and_on_timeout() {
         let h = Harness::with_batch(

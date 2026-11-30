@@ -512,7 +512,12 @@ impl WorkerGroup {
         let id = conf.id;
         let worker_count = conf.worker_count;
         if let Some(existing) = listeners.get(&id) {
-            if existing.conf.config != conf.config || existing.conf.batch != conf.batch {
+            // The name is on the workers' spans and in the listener's metrics,
+            // both fixed when it is built: a rename restarts it too.
+            if existing.conf.config != conf.config
+                || existing.conf.batch != conf.batch
+                || existing.conf.name != conf.name
+            {
                 debug!(listener_id = %id, listener = %conf.name, "listener config changed, restarting");
                 existing.close(Deadline::NONE).await;
                 // a bgp listener edited into another type leaves its routes
@@ -893,6 +898,39 @@ mod tests {
 
     /// `send_batch` against a forwarder that hands every payload back: what
     /// becomes of the rows of another node's host is up to their item.
+    mod rename {
+        use crate::{WorkerGroup, test_util};
+        use patrolli::{cache, config};
+        use uuid::Uuid;
+
+        fn conf(id: Uuid, name: &str) -> config::listener::Listener {
+            let mut conf: config::listener::Listener = serde_yaml_ng::from_str(&format!(
+                "type: dummy\nid: {id}\nname: {name}\nworker_count: 0\n\
+                 config:\n  speed: 1\n  messages_per_batch: 1\n"
+            ))
+            .unwrap();
+            conf.validate().unwrap();
+            conf
+        }
+
+        /// A rename alone reaches the running listener: its workers' spans
+        /// and its metrics carry the name, so the listener is restarted.
+        #[tokio::test]
+        async fn a_rename_restarts_the_listener_under_its_new_name() {
+            let (_admin, sender, _rx) = test_util::processor_topic(16).await;
+            let group = WorkerGroup::new(sender, None, cache::Cache::new(), None);
+            let id = Uuid::now_v7();
+
+            group.add(conf(id, "before")).await.unwrap();
+            assert_eq!(group.metrics().await[0].name, "before");
+
+            group.add(conf(id, "after")).await.unwrap();
+            assert_eq!(group.listeners.read().await[&id].conf.name, "after");
+            assert_eq!(group.metrics().await[0].name, "after");
+            group.close_listener(id).await.unwrap();
+        }
+    }
+
     mod unforwarded {
         use super::super::{InternalMetrics, SendBatch, send_batch};
         use crate::test_util::processor_topic;
