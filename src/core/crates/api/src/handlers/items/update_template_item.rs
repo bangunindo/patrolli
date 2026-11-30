@@ -26,7 +26,9 @@ use uuid::Uuid;
 
 /// A root template item owns its values, so name, schedule, timeout_ms and
 /// config are mandatory. A template item linked from another template inherits
-/// them, so they are optional there and only need to be set to override.
+/// them, so they are optional there and only need to be set to override. retry
+/// is optional on both: null is the defaults on a root template item, and the
+/// linked item's on the other.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UpdateTemplateItemRequest {
     #[schema(default = 0)]
@@ -45,9 +47,10 @@ pub struct UpdateTemplateItemRequest {
 }
 
 impl UpdateTemplateItemRequest {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&mut self) -> anyhow::Result<()> {
         // On its own: the item below is only built when a config is given.
-        if let Some(mut retry) = self.retry {
+        // In place: what is stored and answered is the normalized retry.
+        if let Some(retry) = &mut self.retry {
             retry.validate()?;
         }
 
@@ -108,7 +111,8 @@ impl UpdateTemplateItemRequest {
 /// endpoint association. An item linked from another template inherits name,
 /// schedule, timeout_ms and config: leave them null to keep inheriting, or set
 /// them to override. On a template item that is not linked to a template they
-/// are mandatory. A config cannot change the item type, not even on a template
+/// are mandatory. retry is inherited as well, and is never mandatory: null on
+/// a template item that is not linked takes the defaults. A config cannot change the item type, not even on a template
 /// item that is not linked to a template, since the items derived from it keep
 /// their own type.
 #[utoipa::path(
@@ -132,7 +136,7 @@ impl UpdateTemplateItemRequest {
 pub async fn update_template_item(
     State(state): State<Arc<AppState>>,
     Path(item_id): Path<Uuid>,
-    Json(payload): Json<UpdateTemplateItemRequest>,
+    Json(mut payload): Json<UpdateTemplateItemRequest>,
 ) -> Result<ResponseData<UpdateTemplateItemRequest>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

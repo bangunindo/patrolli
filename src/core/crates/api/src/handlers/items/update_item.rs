@@ -46,7 +46,7 @@ pub struct UpdateItemRequest {
 }
 
 impl UpdateItemRequest {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&mut self) -> anyhow::Result<()> {
         let mut item = Item::new(
             Uuid::now_v7(), // placeholder
             self.name.clone().unwrap_or("dummy".into()).to_smolstr(),
@@ -61,6 +61,11 @@ impl UpdateItemRequest {
         .with_timeout(Duration::from_millis(self.timeout_ms.unwrap_or(0) as u64))
         .with_retry(self.retry.unwrap_or_default());
         item.validate()?;
+        // What is stored and answered is the normalized retry. Null stays
+        // null: it is the defaults, or the template item's.
+        if self.retry.is_some() {
+            self.retry = Some(item.retry);
+        }
 
         if let Some(name) = &self.name
             && name.trim().is_empty()
@@ -128,7 +133,7 @@ impl UpdateItemRequest {
 pub async fn update_item(
     State(state): State<Arc<AppState>>,
     Path(item_id): Path<Uuid>,
-    Json(payload): Json<UpdateItemRequest>,
+    Json(mut payload): Json<UpdateItemRequest>,
 ) -> Result<ResponseData<UpdateItemRequest>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

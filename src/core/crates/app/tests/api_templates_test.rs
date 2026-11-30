@@ -298,7 +298,11 @@ async fn an_applied_item_inherits_the_template_item_retry() {
             "schedule": "60",
             "timeout_ms": 1000,
             "retry": retry,
-            "config": {"type": "icmp", "config": {}},
+            // A dummy item needs no endpoint, so the derived item can be
+            // updated as it is.
+            "config": {"type": "dummy", "config": {
+                "payload": {"row": {"body": {"String": "hello"}, "attrs": []}},
+            }},
             "labels": {},
         })
     };
@@ -359,23 +363,55 @@ async fn an_applied_item_inherits_the_template_item_retry() {
     assert_eq!(read["resolved_retry"]["clamp_to_schedule"], false);
     assert_eq!(read["resolved_retry"]["initial_interval"], 30000);
 
-    client
-        .execute(
-            "UPDATE items SET retry = '{\"max_retries\": 0}'::jsonb WHERE item_id = $1",
-            &[&derived],
+    // Its own retry, through the API: stored and answered normalized.
+    let applied_item = |retry: Value| {
+        json!({
+            "flags": 0,
+            "adm_status": 1,
+            "retry": retry,
+            "labels": {},
+        })
+    };
+    let (status, body) = send(
+        h.request(
+            Method::PUT,
+            &format!("/api/v1/items/{derived}/applied-template"),
+            &user,
         )
-        .await
-        .unwrap();
+        .json(&applied_item(json!({
+            "initial_interval": 0,
+            "multiplier": 0,
+            "max_retries": 0,
+        }))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let read = item(&h, &user, derived).await;
-    assert_eq!(read["resolved_retry"], json!({"max_retries": 0}));
+    for retry in [
+        &body["data"]["retry"],
+        &read["retry"],
+        &read["resolved_retry"],
+    ] {
+        assert_eq!(retry["initial_interval"], 30000, "{retry}");
+        assert_eq!(retry["multiplier"], 1.0, "{retry}");
+        assert_eq!(retry["max_retries"], 0, "{retry}");
+    }
 
-    client
-        .execute(
-            "UPDATE items SET retry = NULL WHERE item_id = $1",
-            &[&derived],
+    // Null inherits the template item's again.
+    let (status, body) = send(
+        h.request(
+            Method::PUT,
+            &format!("/api/v1/items/{derived}/applied-template"),
+            &user,
         )
-        .await
-        .unwrap();
+        .json(&applied_item(Value::Null)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let read = item(&h, &user, derived).await;
+    assert_eq!(read["retry"], Value::Null);
+    assert_eq!(read["resolved_retry"]["max_retries"], 5);
+
     let (status, body) = send(
         h.request(Method::POST, "/api/v1/templates/unapply", &user)
             .json(&json!({"unapply_list": [

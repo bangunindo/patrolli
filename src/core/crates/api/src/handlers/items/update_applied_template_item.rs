@@ -26,7 +26,7 @@ use smol_str::ToSmolStr;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-/// An applied template item inherits name, schedule, timeout_ms and config from
+/// An applied template item inherits name, schedule, timeout_ms, retry and config from
 /// the template item it is derived from. Any of those fields that is provided
 /// overrides the inherited value, and any field left null keeps inheriting.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -49,9 +49,10 @@ pub struct UpdateAppliedTemplateItemRequest {
 }
 
 impl UpdateAppliedTemplateItemRequest {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&mut self) -> anyhow::Result<()> {
         // On its own: the item below is only built when a config is given.
-        if let Some(mut retry) = self.retry {
+        // In place: what is stored and answered is the normalized retry.
+        if let Some(retry) = &mut self.retry {
             retry.validate()?;
         }
 
@@ -84,7 +85,7 @@ impl UpdateAppliedTemplateItemRequest {
 /// Update an applied template item by ID
 ///
 /// Only accepts items on a host that are derived from a template item. name,
-/// schedule, timeout_ms and config are optional: leave them null to keep
+/// schedule, timeout_ms, retry and config are optional: leave them null to keep
 /// inheriting the template item's value, or set them to override it. A config
 /// override cannot change the item type.
 #[utoipa::path(
@@ -108,7 +109,7 @@ impl UpdateAppliedTemplateItemRequest {
 pub async fn update_applied_template_item(
     State(state): State<Arc<AppState>>,
     Path(item_id): Path<Uuid>,
-    Json(payload): Json<UpdateAppliedTemplateItemRequest>,
+    Json(mut payload): Json<UpdateAppliedTemplateItemRequest>,
 ) -> Result<ResponseData<UpdateAppliedTemplateItemRequest>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

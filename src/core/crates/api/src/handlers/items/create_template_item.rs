@@ -44,7 +44,7 @@ pub struct CreateTemplateItemRequest {
 }
 
 impl CreateTemplateItemRequest {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&mut self) -> anyhow::Result<()> {
         let mut item = Item::new(
             Uuid::now_v7(), // placeholder
             self.name.to_smolstr(),
@@ -55,6 +55,11 @@ impl CreateTemplateItemRequest {
         .with_timeout(Duration::from_millis(self.timeout_ms as u64))
         .with_retry(self.retry.unwrap_or_default());
         item.validate()?;
+        // What is stored and answered is the normalized retry. Null stays
+        // null: it is the defaults, or the template item's.
+        if self.retry.is_some() {
+            self.retry = Some(item.retry);
+        }
 
         if self.name.trim().is_empty() {
             anyhow::bail!("Item name cannot be empty");
@@ -104,7 +109,7 @@ pub struct CreateTemplateItemResponse {
 pub async fn create_template_item(
     State(state): State<Arc<AppState>>,
     Path(template_id): Path<Uuid>,
-    Json(payload): Json<CreateTemplateItemRequest>,
+    Json(mut payload): Json<CreateTemplateItemRequest>,
 ) -> Result<ResponseData<CreateTemplateItemResponse>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

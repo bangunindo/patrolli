@@ -167,8 +167,8 @@ enum Next {
     /// No retry for this failure: the next scheduled check.
     Scheduled,
     /// A retry was left, but `clamp_to_schedule` found it at or after the
-    /// next scheduled check, which is this instant.
-    Clamped(Instant),
+    /// next scheduled check.
+    Clamped,
     /// `max_retries` used up: the next scheduled check.
     Exhausted,
 }
@@ -485,7 +485,7 @@ impl Worker {
                     // Shutdown, as in the `Cancelled` arm: requeued untouched,
                     // nothing recorded.
                     debug!("monitor record dropped during shutdown");
-                    pending.extend(item.units().iter().map(|unit| unit.monitor));
+                    pending.extend(item.units().iter().map(|unit| (unit.monitor, None)));
                 }
                 recorded = handed_over;
 
@@ -509,7 +509,7 @@ impl Worker {
                     }
                     let mut monitor = unit.monitor;
                     monitor.retries = 0;
-                    pending.push(monitor);
+                    pending.push((monitor, None));
                 }
             }
             Attempt::Failed(e) => {
@@ -531,14 +531,14 @@ impl Worker {
                 // writing a failure here would put a red dot on healthy items and
                 // punch a hole in their activity maps.
                 debug!("monitor check cancelled during shutdown");
-                pending.extend(item.units().iter().map(|unit| unit.monitor));
+                pending.extend(item.units().iter().map(|unit| (unit.monitor, None)));
             }
         }
 
         {
             let mut item_cache = self.config_cache.item.write();
-            for monitor in pending {
-                item_cache.requeue(monitor);
+            for (monitor, retry_at) in pending {
+                item_cache.requeue(monitor, retry_at);
             }
         }
         // After the requeue, which is what publishes the next check.
@@ -555,6 +555,11 @@ impl Worker {
     /// rows the check had sent downstream before it failed, `spread` where in
     /// its jitter the wait falls (one draw per check, see
     /// [`item::Retry::random_spread`]).
+    ///
+    /// Returns the monitor to requeue and, for a retry, its instant. The
+    /// instant is handed over on its own because a short wait can be over by
+    /// the time the requeue runs, where a due monitor would read as one left
+    /// for its schedule.
     fn fail_unit(
         &self,
         unit: &cache::item::Entry,
@@ -563,7 +568,7 @@ impl Worker {
         elapsed: Duration,
         shipped: u64,
         spread: f64,
-    ) -> item::ItemMonitor {
+    ) -> (item::ItemMonitor, Option<Instant>) {
         let retry = &unit.item.retry;
         let mut monitor = unit.monitor;
         let next = if !e.retryable() {
@@ -579,24 +584,24 @@ impl Worker {
             let mut scheduled = monitor;
             scheduled.update_next_check(&unit.item.schedule);
             if retry.clamp_to_schedule && at >= scheduled.next_check {
-                Next::Clamped(scheduled.next_check)
+                Next::Clamped
             } else {
                 Next::Retry(at)
             }
         };
 
         match next {
-            Next::Retry(at) => {
+            Next::Retry(_) => {
                 debug!(item_id = %unit.item.id, error = %e, "monitor item failed");
                 monitor.retries += 1;
-                monitor.next_check = at;
             }
-            // Left due, so the requeue puts it on its schedule.
+            // Its next check is the requeue's to set, from the schedule the
+            // cache holds by then.
             Next::Scheduled => {
                 warn!(item_id = %unit.item.id, error = %e, "monitor item failed");
                 monitor.retries = 0;
             }
-            Next::Clamped(scheduled) => {
+            Next::Clamped => {
                 warn!(
                     item_id = %unit.item.id,
                     error = %e,
@@ -604,7 +609,6 @@ impl Worker {
                     "monitor item failed"
                 );
                 monitor.retries = 0;
-                monitor.next_check = scheduled;
             }
             Next::Exhausted => {
                 debug!(item_id = %unit.item.id, error = %e, "monitor item failed");
@@ -629,7 +633,11 @@ impl Worker {
         ) {
             t.log(&unit.item, Some(failure));
         }
-        monitor
+        let retry_at = match next {
+            Next::Retry(at) => Some(at),
+            Next::Scheduled | Next::Clamped | Next::Exhausted => None,
+        };
+        (monitor, retry_at)
     }
 
     #[tracing::instrument(skip_all, fields(worker = self.idx))]
@@ -1451,14 +1459,16 @@ mod tests {
     }
 
     /// Fail `unit` with a retryable error, as `process_item` would, and carry
-    /// the decision over to its next attempt. Returns how long it waits.
-    fn fail(h: &Harness, unit: &mut cache::item::Entry, spread: f64) -> StdDuration {
+    /// the decision over to its next attempt. Returns how long it waits for
+    /// its retry, `None` when it is left for its schedule.
+    fn fail(h: &Harness, unit: &mut cache::item::Entry, spread: f64) -> Option<StdDuration> {
         let e = Error::timeout("no answer");
         let before = Instant::now();
-        unit.monitor = h
-            .worker
-            .fail_unit(unit, &e, &e.to_failure(), StdDuration::ZERO, 0, spread);
-        unit.monitor.next_check.saturating_duration_since(before)
+        let (monitor, retry_at) =
+            h.worker
+                .fail_unit(unit, &e, &e.to_failure(), StdDuration::ZERO, 0, spread);
+        unit.monitor = monitor;
+        retry_at.map(|at| at.saturating_duration_since(before))
     }
 
     fn retry_dropped(h: &Harness) -> u64 {
@@ -1481,7 +1491,7 @@ mod tests {
         let mut unit = retrying_unit(&h, Schedule::Never, item::Retry::default());
 
         for retries in 1..=2 {
-            let wait = fail(&h, &mut unit, 0.0);
+            let wait = fail(&h, &mut unit, 0.0).expect("a retry");
             assert!(about(wait, 30), "{wait:?}");
             assert_eq!(unit.monitor.retries, retries);
             let snap = unit.stats.snapshot();
@@ -1490,10 +1500,8 @@ mod tests {
         }
         assert_eq!(retry_dropped(&h), 0);
 
-        let due = unit.monitor.next_check;
-        fail(&h, &mut unit, 0.0);
+        assert_eq!(fail(&h, &mut unit, 0.0), None, "left for the requeue");
         assert_eq!(unit.monitor.retries, 0);
-        assert_eq!(unit.monitor.next_check, due, "left for the requeue");
         assert_eq!(unit.stats.snapshot().state, cache::item::ItemState::Failing);
         assert_eq!(retry_dropped(&h), 1);
     }
@@ -1507,7 +1515,7 @@ mod tests {
         };
         let mut unit = retrying_unit(&h, Schedule::Never, retry);
 
-        fail(&h, &mut unit, 0.0);
+        assert_eq!(fail(&h, &mut unit, 0.0), None);
 
         assert_eq!(unit.monitor.retries, 0);
         assert_eq!(unit.stats.snapshot().state, cache::item::ItemState::Failing);
@@ -1531,7 +1539,7 @@ mod tests {
         let mut unit = retrying_unit(&h, Schedule::Never, retry);
 
         for secs in [10, 30, 60] {
-            let wait = fail(&h, &mut unit, 0.0);
+            let wait = fail(&h, &mut unit, 0.0).expect("a retry");
             assert!(about(wait, secs), "{wait:?} for {secs}s");
         }
     }
@@ -1541,13 +1549,17 @@ mod tests {
     #[tokio::test]
     async fn a_retry_past_the_schedule_is_clamped() {
         let h = harness();
-        let every = StdDuration::from_secs(10);
-        let mut unit = retrying_unit(&h, Schedule::Interval(every), item::Retry::default());
+        let mut unit = retrying_unit(
+            &h,
+            Schedule::Interval(StdDuration::from_secs(10)),
+            item::Retry::default(),
+        );
 
-        let wait = fail(&h, &mut unit, 0.0);
-
-        assert!(wait <= every, "{wait:?}");
-        assert!(!unit.monitor.is_due(), "already on its next slot");
+        assert_eq!(
+            fail(&h, &mut unit, 0.0),
+            None,
+            "left for the requeue, which puts it on its next slot"
+        );
         assert_eq!(unit.monitor.retries, 0);
         assert_eq!(unit.stats.snapshot().state, cache::item::ItemState::Failing);
         assert_eq!(retry_dropped(&h), 0);
@@ -1562,7 +1574,7 @@ mod tests {
         };
         let mut unit = retrying_unit(&h, Schedule::Interval(StdDuration::from_secs(10)), retry);
 
-        let wait = fail(&h, &mut unit, 0.0);
+        let wait = fail(&h, &mut unit, 0.0).expect("a retry");
 
         assert!(about(wait, 30), "{wait:?}");
         assert_eq!(unit.monitor.retries, 1);
@@ -1585,7 +1597,7 @@ mod tests {
         // clamped in the last millisecond before a slot.
         let mut unit = retrying_unit(&h, Schedule::Interval(StdDuration::from_hours(1)), retry);
 
-        fail(&h, &mut unit, 0.0);
+        assert!(fail(&h, &mut unit, 0.0).is_some());
 
         assert_eq!(unit.monitor.retries, 1);
         assert_eq!(
@@ -1606,11 +1618,12 @@ mod tests {
         let mut a = retrying_unit(&h, Schedule::Never, retry);
         let mut b = retrying_unit(&h, Schedule::Never, retry);
 
-        let (short_a, short_b) = (fail(&h, &mut a, -1.0), fail(&h, &mut b, -1.0));
+        let short_a = fail(&h, &mut a, -1.0).expect("a retry");
+        let short_b = fail(&h, &mut b, -1.0).expect("a retry");
         assert!(about(short_a, 15), "{short_a:?}");
         assert!(short_a.abs_diff(short_b) < StdDuration::from_millis(50));
 
-        let long = fail(&h, &mut a, 1.0);
+        let long = fail(&h, &mut a, 1.0).expect("a retry");
         assert!(about(long, 45), "{long:?}");
     }
 

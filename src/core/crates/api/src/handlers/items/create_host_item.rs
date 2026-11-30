@@ -35,8 +35,7 @@ pub struct CreateHostItemRequest {
     pub name: String,
     pub schedule: String,
     pub timeout_ms: i32,
-    /// How a failed check is retried. Null takes the defaults, or, on an item
-    /// derived from a template item, inherits the template item's.
+    /// How a failed check is retried. Null takes the defaults.
     #[serde(default)]
     pub retry: Option<Retry>,
     pub config: Config,
@@ -44,7 +43,7 @@ pub struct CreateHostItemRequest {
 }
 
 impl CreateHostItemRequest {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&mut self) -> anyhow::Result<()> {
         let mut item = Item::new(
             Uuid::now_v7(), // placeholder
             self.name.to_smolstr(),
@@ -57,6 +56,11 @@ impl CreateHostItemRequest {
         .with_timeout(Duration::from_millis(self.timeout_ms as u64))
         .with_retry(self.retry.unwrap_or_default());
         item.validate()?;
+        // What is stored and answered is the normalized retry. Null stays
+        // null: it is the defaults, or the template item's.
+        if self.retry.is_some() {
+            self.retry = Some(item.retry);
+        }
 
         if self.name.trim().is_empty() {
             anyhow::bail!("Item name cannot be empty");
@@ -110,8 +114,7 @@ pub struct CreateHostItemResponse {
     pub schedule: String,
     #[schema(default = 0)]
     pub timeout_ms: i32,
-    /// How a failed check is retried. Null takes the defaults, or, on an item
-    /// derived from a template item, inherits the template item's.
+    /// How a failed check is retried. Null takes the defaults.
     #[serde(default)]
     pub retry: Option<Retry>,
     pub config: Config,
@@ -143,7 +146,7 @@ pub struct CreateHostItemResponse {
 pub async fn create_host_item(
     State(state): State<Arc<AppState>>,
     Path(host_id): Path<Uuid>,
-    Json(payload): Json<CreateHostItemRequest>,
+    Json(mut payload): Json<CreateHostItemRequest>,
 ) -> Result<ResponseData<CreateHostItemResponse>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

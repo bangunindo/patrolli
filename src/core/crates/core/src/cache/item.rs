@@ -1447,16 +1447,23 @@ impl Item {
     }
 
     /// Return an item to the queue after a check, and publish when its next one
-    /// is due.
-    pub fn requeue(&mut self, mut monitor: item::ItemMonitor) {
+    /// is due: at `retry_at` for a retry, off its schedule, otherwise on the
+    /// schedule the cache holds now.
+    ///
+    /// The retry instant is an argument of its own, not `monitor.next_check`:
+    /// a short wait can be over by the time the worker gets here, and a due
+    /// monitor would then read as one left for its schedule. A `retry_at`
+    /// already past is kept, the retry is due at once.
+    pub fn requeue(&mut self, mut monitor: item::ItemMonitor, retry_at: Option<Instant>) {
         let id = monitor.id;
         let Some(entry) = self.data.get_mut(&id) else {
             trace!(item_id = %id, "requeue of removed item ignored");
             return;
         };
 
-        if monitor.is_due() {
-            monitor.update_next_check(&entry.item.schedule);
+        match retry_at {
+            Some(at) => monitor.next_check = at,
+            None => monitor.update_next_check(&entry.item.schedule),
         }
         entry.monitor = monitor;
         if entry.item.schedulable() {
@@ -1608,10 +1615,9 @@ mod tests {
         let monitor = popped[0].monitor;
         assert!(cache.pop_due().is_empty());
 
-        // Requeue with the (now-past) monitor — it's "due", so the cache
-        // refreshes next_check from the schedule (Never => far future)
+        // A requeue puts the item on its schedule (Never => far future)
         // before pushing it back onto the queue.
-        cache.requeue(monitor);
+        cache.requeue(monitor, None);
         assert!(cache.pop_due().is_empty());
         assert!(cache.get(&id).is_some());
     }
@@ -1660,7 +1666,7 @@ mod tests {
         let mut monitor = cache.pop_due()[0].monitor;
         assert_eq!(monitor.retries, 0);
         monitor.retries = 2;
-        cache.requeue(monitor);
+        cache.requeue(monitor, None);
 
         cache.execute_now(&id).unwrap();
         assert_eq!(cache.pop_due()[0].monitor.retries, 2);
@@ -1676,7 +1682,7 @@ mod tests {
 
         let due = cache.pop_due().pop().unwrap();
         due.stats.record_success(1_000, StdDuration::ZERO, 1);
-        cache.requeue(due.monitor);
+        cache.requeue(due.monitor, None);
 
         let stats = cache.stats(&id).unwrap();
         let next = stats
@@ -1817,7 +1823,7 @@ mod tests {
         cache.insert(item);
         assert!(cache.queue.get(&id).is_none());
 
-        cache.requeue(due.monitor);
+        cache.requeue(due.monitor, None);
         let (_, Reverse(queued)) = cache.queue.get(&id).expect("requeued");
         assert!(queued.saturating_duration_since(Instant::now()) <= StdDuration::from_secs(3600));
     }
@@ -1848,12 +1854,33 @@ mod tests {
         let mut monitor = cache.pop_due()[0].monitor;
         let retry_at = Instant::now() + StdDuration::from_secs(30);
         monitor.retries = 1;
-        monitor.next_check = retry_at;
-        cache.requeue(monitor);
+        cache.requeue(monitor, Some(retry_at));
 
         item.schedule = Schedule::Interval(StdDuration::from_secs(3600));
         cache.insert(item);
         assert_eq!(*cache.queue.get(&id).unwrap().1, Reverse(retry_at));
+    }
+
+    /// A retry whose wait ran out before the worker got the cache lock is
+    /// still a retry, not the item's next scheduled check.
+    #[test]
+    fn requeue_keeps_an_already_due_retry_instant() {
+        let mut cache = Item::new();
+        let item = dummy_item(Schedule::Never);
+        let id = item.id;
+        cache.insert(item);
+        cache.execute_now(&id).unwrap();
+
+        let mut monitor = cache.pop_due()[0].monitor;
+        monitor.retries = 1;
+        let past = Instant::now()
+            .checked_sub(StdDuration::from_millis(1))
+            .unwrap();
+        cache.requeue(monitor, Some(past));
+
+        let due = cache.pop_due();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].monitor.retries, 1);
     }
 
     /// An endpoint edit cascades an item upsert to every item on that endpoint, so
@@ -1921,7 +1948,7 @@ mod tests {
         );
 
         // Once the worker hands it back, it is schedulable again.
-        cache.requeue(popped[0].monitor);
+        cache.requeue(popped[0].monitor, None);
         cache.execute_now(&id).expect("requeued item reschedules");
         assert_eq!(cache.pop_due().len(), 1);
     }
