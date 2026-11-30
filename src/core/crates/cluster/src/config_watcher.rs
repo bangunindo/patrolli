@@ -364,6 +364,7 @@ impl ConfigWatcher {
                 query::ItemColumn::ResolvedSchedule,
                 query::ItemColumn::ListenerId,
                 query::ItemColumn::ResolvedTimeoutMs,
+                query::ItemColumn::ResolvedRetry,
                 query::ItemColumn::ResolvedOutputs,
                 query::ItemColumn::ResolvedConfigEmbed,
             ])
@@ -418,6 +419,7 @@ impl ConfigWatcher {
                 query::ItemColumn::ResolvedSchedule,
                 query::ItemColumn::ListenerId,
                 query::ItemColumn::ResolvedTimeoutMs,
+                query::ItemColumn::ResolvedRetry,
                 query::ItemColumn::ResolvedOutputs,
                 query::ItemColumn::ResolvedConfigEmbed,
             ])
@@ -1584,18 +1586,31 @@ fn item_from_row(row: &Row, id: Uuid, name: &str) -> Result<Item> {
     let mut item = Item::new(
         id,
         name.to_smolstr(),
-        row.try_get(query::ItemColumn::EndpointId.as_str())
-            .context("failed to get endpoint_id")?,
         row.try_get(query::ItemColumn::HostId.as_str())
             .context("failed to get host_id")?,
-        schedule,
+        config,
+    )
+    .with_endpoint_id(
+        row.try_get(query::ItemColumn::EndpointId.as_str())
+            .context("failed to get endpoint_id")?,
+    )
+    .with_listener_id(
         row.try_get(query::ItemColumn::ListenerId.as_str())
             .context("failed to get listener_id")?,
-        Duration::from_millis(timeout as u64),
+    )
+    .with_schedule(schedule)
+    .with_timeout(Duration::from_millis(timeout as u64))
+    .with_processors(
         row.try_get(query::ItemColumn::ResolvedOutputs.as_str())
             .context("failed to get outputs")?,
-        config,
     );
+    // NULL all the way up the template chain is the defaults.
+    let retry: Option<serde_json::Value> = row
+        .try_get(query::ItemColumn::ResolvedRetry.as_str())
+        .context("failed to get retry")?;
+    if let Some(retry) = retry {
+        item.retry = serde_json::from_value(retry).context("failed to deserialize item retry")?;
+    }
     item.validate()?;
     Ok(item)
 }

@@ -939,18 +939,17 @@ mod tests {
             let item = config::item::Item::new(
                 Uuid::now_v7(),
                 "listener-item".into(),
-                None,
                 Uuid::now_v7(),
-                config::item::Schedule::Never,
-                Some(listener_id),
-                Duration::from_secs(1),
-                vec![processor_id],
                 config::item::Config::Listener(config::item::Listener {
                     match_strategy: config::item::ListenerItemMatchStrategy::None,
                     expect_every: None,
                     unforwarded,
                 }),
-            );
+            )
+            .with_listener_id(Some(listener_id))
+            .with_schedule(config::item::Schedule::Never)
+            .with_timeout(Duration::from_secs(1))
+            .with_processors(vec![processor_id]);
             // as on a node that does not monitor the host: the listener cache
             // alone knows the item
             let conf_cache = cache::Cache::new();

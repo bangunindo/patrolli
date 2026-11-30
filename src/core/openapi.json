@@ -1361,7 +1361,7 @@
           "items"
         ],
         "summary": "Update an applied template item by ID",
-        "description": "Only accepts items on a host that are derived from a template item. name,\nschedule, timeout_ms and config are optional: leave them null to keep\ninheriting the template item's value, or set them to override it. A config\noverride cannot change the item type.",
+        "description": "Only accepts items on a host that are derived from a template item. name,\nschedule, timeout_ms, retry and config are optional: leave them null to keep\ninheriting the template item's value, or set them to override it. A config\noverride cannot change the item type.",
         "operationId": "update_applied_template_item",
         "parameters": [
           {
@@ -1519,7 +1519,7 @@
           "items"
         ],
         "summary": "Update a template item by ID",
-        "description": "Only accepts items that belong to a template, they have no listener or\nendpoint association. An item linked from another template inherits name,\nschedule, timeout_ms and config: leave them null to keep inheriting, or set\nthem to override. On a template item that is not linked to a template they\nare mandatory. A config cannot change the item type, not even on a template\nitem that is not linked to a template, since the items derived from it keep\ntheir own type.",
+        "description": "Only accepts items that belong to a template, they have no listener or\nendpoint association. An item linked from another template inherits name,\nschedule, timeout_ms and config: leave them null to keep inheriting, or set\nthem to override. On a template item that is not linked to a template they\nare mandatory. retry is inherited as well, and is never mandatory: null on\na template item that is not linked takes the defaults. A config cannot change the item type, not even on a template\nitem that is not linked to a template, since the items derived from it keep\ntheir own type.",
         "operationId": "update_template_item",
         "parameters": [
           {
@@ -5749,6 +5749,17 @@
           "name": {
             "type": "string"
           },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "schedule": {
             "type": "string"
           },
@@ -5805,6 +5816,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "schedule": {
             "type": "string"
@@ -6206,6 +6228,17 @@
           "name": {
             "type": "string"
           },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "schedule": {
             "type": "string"
           },
@@ -6249,6 +6282,17 @@
           "labels": {},
           "name": {
             "type": "string"
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "schedule": {
             "type": "string"
@@ -8088,6 +8132,51 @@
           "last_updated"
         ]
       },
+      "ItemRetry": {
+        "type": "object",
+        "description": "How a monitor item retries a check that failed in a way worth retrying:\nup to `max_retries` more attempts, the first `initial_interval` after the\nfailure, each wait growing by `multiplier` up to `max_interval`.\n\nThe defaults are two retries 30 seconds apart.",
+        "properties": {
+          "clamp_to_schedule": {
+            "type": "boolean",
+            "description": "Give a retry up when it would run at or after the item's next\nscheduled check: the item reads as failing and that scheduled check is\nits next attempt. With `false` the retry is taken anyway, and the item\nis off its schedule for as long as it retries.",
+            "default": true
+          },
+          "initial_interval": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds between a failed check and its first retry. Omitted or 0\ntakes the default of 30000.",
+            "default": 30000,
+            "minimum": 0
+          },
+          "jitter": {
+            "type": "number",
+            "format": "double",
+            "description": "How far each wait is randomized, as a ratio of it either way: 0.2\nspreads it over ±20%. At least 0, below 1.",
+            "default": 0.0
+          },
+          "max_interval": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds; the longest wait between two attempts. 0 (the default)\nis no cap.",
+            "default": 0,
+            "minimum": 0
+          },
+          "max_retries": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Retries after the first failed attempt, at most 255. 0 never retries:\na failed check waits for its next scheduled one.",
+            "default": 2,
+            "minimum": 0
+          },
+          "multiplier": {
+            "type": "number",
+            "format": "double",
+            "description": "Growth of the wait from one retry to the next, at least 1. Omitted or 0\ntakes the default of 1, a fixed interval.",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": false
+      },
       "ItemSchema": {
         "type": "object",
         "required": [
@@ -8216,6 +8305,17 @@
               "format": "uuid"
             }
           },
+          "resolved_retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "What applies after template inheritance; null is the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resolved_schedule": {
             "type": [
               "string",
@@ -8228,6 +8328,17 @@
               "null"
             ],
             "format": "int32"
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "What this item sets itself: null takes the defaults, or inherits."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "root_item_id": {
             "type": "string",
@@ -8937,6 +9048,17 @@
               "format": "uuid"
             }
           },
+          "resolved_retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "What applies after template inheritance; null is the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resolved_schedule": {
             "type": [
               "string",
@@ -8949,6 +9071,17 @@
               "null"
             ],
             "format": "int32"
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "What this item sets itself: null takes the defaults, or inherits."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "root_item_id": {
             "type": "string",
@@ -11109,6 +11242,17 @@
               "name": {
                 "type": "string"
               },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "schedule": {
                 "type": "string"
               },
@@ -11433,6 +11577,17 @@
               "labels": {},
               "name": {
                 "type": "string"
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "schedule": {
                 "type": "string"
@@ -12079,6 +12234,17 @@
                   "format": "uuid"
                 }
               },
+              "resolved_retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "What applies after template inheritance; null is the defaults."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "resolved_schedule": {
                 "type": [
                   "string",
@@ -12091,6 +12257,17 @@
                   "null"
                 ],
                 "format": "int32"
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "What this item sets itself: null takes the defaults, or inherits."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "root_item_id": {
                 "type": "string",
@@ -12702,7 +12879,7 @@
         "properties": {
           "data": {
             "type": "object",
-            "description": "An applied template item inherits name, schedule, timeout_ms and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.",
+            "description": "An applied template item inherits name, schedule, timeout_ms, retry and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.",
             "required": [
               "flags",
               "adm_status",
@@ -12748,6 +12925,17 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "schedule": {
@@ -12881,6 +13069,17 @@
               "name": {
                 "type": "string"
               },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "schedule": {
                 "type": "string"
               },
@@ -13005,6 +13204,17 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "schedule": {
@@ -13250,7 +13460,7 @@
         "properties": {
           "data": {
             "type": "object",
-            "description": "A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override.",
+            "description": "A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override. retry\nis optional on both: null is the defaults on a root template item, and the\nlinked item's on the other.",
             "required": [
               "flags",
               "adm_status",
@@ -13282,6 +13492,17 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "schedule": {
@@ -14447,7 +14668,7 @@
       },
       "UpdateAppliedTemplateItemRequest": {
         "type": "object",
-        "description": "An applied template item inherits name, schedule, timeout_ms and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.",
+        "description": "An applied template item inherits name, schedule, timeout_ms, retry and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.",
         "required": [
           "flags",
           "adm_status",
@@ -14493,6 +14714,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "schedule": {
@@ -14614,6 +14846,17 @@
           "name": {
             "type": "string"
           },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "schedule": {
             "type": "string"
           },
@@ -14718,6 +14961,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "schedule": {
@@ -15091,7 +15345,7 @@
       },
       "UpdateTemplateItemRequest": {
         "type": "object",
-        "description": "A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override.",
+        "description": "A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override. retry\nis optional on both: null is the defaults on a root template item, and the\nlinked item's on the other.",
         "required": [
           "flags",
           "adm_status",
@@ -15123,6 +15377,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "schedule": {

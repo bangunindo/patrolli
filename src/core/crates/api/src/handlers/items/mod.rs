@@ -43,7 +43,7 @@ use crate::response::ResponseError;
 use crate::state::AppState;
 use patrolli::cache::item::StatsSnapshot;
 use patrolli::config::endpoint::EndpointKind;
-use patrolli::config::item::{Config, ItemKind};
+use patrolli::config::item::{Config, ItemKind, Retry};
 use patrolli::db::schema::HostEndpoints;
 use patrolli::payload::{KvPair, ValueOwned};
 use patrolli_proto::v1::ItemStatsRequest;
@@ -276,4 +276,10 @@ pub(crate) async fn collect_item_stats(
         }
     }
     out
+}
+
+/// An item's `retry` as its `items.retry` column: NULL when it sets none, so
+/// it reads as the defaults, or as the template item's on a derived item.
+pub(crate) fn retry_value(retry: Option<Retry>) -> serde_json::Result<Option<serde_json::Value>> {
+    retry.map(serde_json::to_value).transpose()
 }

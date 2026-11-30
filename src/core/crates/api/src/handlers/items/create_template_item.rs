@@ -12,7 +12,7 @@ use axum::{
     http::StatusCode,
 };
 use deadpool_postgres::Transaction;
-use patrolli::config::item::{Config, Item, ItemKind, Schedule};
+use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostTemplates, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -35,24 +35,31 @@ pub struct CreateTemplateItemRequest {
     pub schedule: String,
     #[schema(default = 0)]
     pub timeout_ms: i32,
+    /// How a failed check is retried. Null takes the defaults, or, on an item
+    /// derived from a template item, inherits the template item's.
+    #[serde(default)]
+    pub retry: Option<Retry>,
     pub config: Config,
     pub labels: serde_json::Value,
 }
 
 impl CreateTemplateItemRequest {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&mut self) -> anyhow::Result<()> {
         let mut item = Item::new(
             Uuid::now_v7(), // placeholder
             self.name.to_smolstr(),
-            None,
             Uuid::now_v7(), // placeholder
-            Schedule::from_str(&self.schedule)?,
-            None,
-            Duration::from_millis(self.timeout_ms as u64),
-            vec![],
             self.config.clone(),
-        );
+        )
+        .with_schedule(Schedule::from_str(&self.schedule)?)
+        .with_timeout(Duration::from_millis(self.timeout_ms as u64))
+        .with_retry(self.retry.unwrap_or_default());
         item.validate()?;
+        // What is stored and answered is the normalized retry. Null stays
+        // null: it is the defaults, or the template item's.
+        if self.retry.is_some() {
+            self.retry = Some(item.retry);
+        }
 
         if self.name.trim().is_empty() {
             anyhow::bail!("Item name cannot be empty");
@@ -73,6 +80,10 @@ pub struct CreateTemplateItemResponse {
     pub schedule: String,
     #[schema(default = 0)]
     pub timeout_ms: i32,
+    /// How a failed check is retried. Null takes the defaults, or, on an item
+    /// derived from a template item, inherits the template item's.
+    #[serde(default)]
+    pub retry: Option<Retry>,
     pub config: Config,
     pub labels: serde_json::Value,
 }
@@ -98,7 +109,7 @@ pub struct CreateTemplateItemResponse {
 pub async fn create_template_item(
     State(state): State<Arc<AppState>>,
     Path(template_id): Path<Uuid>,
-    Json(payload): Json<CreateTemplateItemRequest>,
+    Json(mut payload): Json<CreateTemplateItemRequest>,
 ) -> Result<ResponseData<CreateTemplateItemResponse>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 
@@ -224,6 +235,7 @@ pub async fn create_template_item(
             Items::Name,
             Items::Schedule,
             Items::TimeoutMs,
+            Items::Retry,
             Items::LastUpdated,
             Items::Config,
             Items::Labels,
@@ -237,6 +249,9 @@ pub async fn create_template_item(
             payload.name.clone().into(),
             payload.schedule.clone().into(),
             payload.timeout_ms.into(),
+            crate::handlers::items::retry_value(payload.retry)
+                .ctx("serialize retry")?
+                .into(),
             now.into(),
             payload
                 .config
@@ -273,6 +288,7 @@ pub async fn create_template_item(
         name: payload.name,
         schedule: payload.schedule,
         timeout_ms: payload.timeout_ms,
+        retry: payload.retry,
         config: payload.config.clone(),
         labels: payload.labels,
     };

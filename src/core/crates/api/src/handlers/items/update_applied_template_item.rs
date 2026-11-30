@@ -17,7 +17,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use patrolli::config::item::{Config, Item, Schedule};
+use patrolli::config::item::{Config, Item, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -26,7 +26,7 @@ use smol_str::ToSmolStr;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-/// An applied template item inherits name, schedule, timeout_ms and config from
+/// An applied template item inherits name, schedule, timeout_ms, retry and config from
 /// the template item it is derived from. Any of those fields that is provided
 /// overrides the inherited value, and any field left null keeps inheriting.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -40,12 +40,22 @@ pub struct UpdateAppliedTemplateItemRequest {
     pub name: Option<String>,
     pub schedule: Option<String>,
     pub timeout_ms: Option<i32>,
+    /// How a failed check is retried. Null takes the defaults, or, on an item
+    /// derived from a template item, inherits the template item's.
+    #[serde(default)]
+    pub retry: Option<Retry>,
     pub config: Option<Config>,
     pub labels: serde_json::Value,
 }
 
 impl UpdateAppliedTemplateItemRequest {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&mut self) -> anyhow::Result<()> {
+        // On its own: the item below is only built when a config is given.
+        // In place: what is stored and answered is the normalized retry.
+        if let Some(retry) = &mut self.retry {
+            retry.validate()?;
+        }
+
         if let Some(name) = &self.name
             && name.trim().is_empty()
         {
@@ -58,14 +68,13 @@ impl UpdateAppliedTemplateItemRequest {
             let mut item = Item::new(
                 Uuid::now_v7(), // placeholder
                 self.name.clone().unwrap_or_default().to_smolstr(),
-                self.endpoint_id,
                 Uuid::now_v7(), // placeholder
-                schedule,
-                self.listener_id,
-                Duration::from_millis(self.timeout_ms.unwrap_or(0) as u64),
-                vec![],
                 config.clone(),
-            );
+            )
+            .with_endpoint_id(self.endpoint_id)
+            .with_listener_id(self.listener_id)
+            .with_schedule(schedule)
+            .with_timeout(Duration::from_millis(self.timeout_ms.unwrap_or(0) as u64));
             item.validate()?;
         }
 
@@ -76,7 +85,7 @@ impl UpdateAppliedTemplateItemRequest {
 /// Update an applied template item by ID
 ///
 /// Only accepts items on a host that are derived from a template item. name,
-/// schedule, timeout_ms and config are optional: leave them null to keep
+/// schedule, timeout_ms, retry and config are optional: leave them null to keep
 /// inheriting the template item's value, or set them to override it. A config
 /// override cannot change the item type.
 #[utoipa::path(
@@ -100,7 +109,7 @@ impl UpdateAppliedTemplateItemRequest {
 pub async fn update_applied_template_item(
     State(state): State<Arc<AppState>>,
     Path(item_id): Path<Uuid>,
-    Json(payload): Json<UpdateAppliedTemplateItemRequest>,
+    Json(mut payload): Json<UpdateAppliedTemplateItemRequest>,
 ) -> Result<ResponseData<UpdateAppliedTemplateItemRequest>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 
@@ -167,6 +176,10 @@ pub async fn update_applied_template_item(
         .value(Items::Name, payload.name.clone())
         .value(Items::Schedule, payload.schedule.clone())
         .value(Items::TimeoutMs, payload.timeout_ms)
+        .value(
+            Items::Retry,
+            crate::handlers::items::retry_value(payload.retry).ctx("serialize retry")?,
+        )
         .value(Items::LastUpdated, now)
         .value(
             Items::Config,

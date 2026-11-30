@@ -278,7 +278,7 @@ pub async fn apply_template(
         INSERT INTO items (
             item_id, host_template_id, template_item_id,
             listener_id, endpoint_id, type, flags, adm_status,
-            name, schedule, timeout_ms, config, labels, last_updated
+            name, schedule, timeout_ms, retry, config, labels, last_updated
         )
         SELECT
             patrolli_uuidv7() AS item_id,
@@ -290,6 +290,7 @@ pub async fn apply_template(
             NULL::text AS name,
             NULL::text AS schedule,
             NULL::int4 AS timeout_ms,
+            NULL::jsonb AS retry,
             NULL::jsonb AS config,
             NULL::jsonb AS labels,
             now() AS last_updated

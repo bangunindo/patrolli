@@ -133,6 +133,12 @@ monitor::WorkerGroup   (snmp, snmp_walk, prometheus_scrape,         │
   (OPL for now, keyed by language) on otel-arrow's query engine — each processor worker keeps its own
   lazily planned engine per processor, see `processor::transform`). The enrichment processors share
   their input side (`attr_input`) and their write-back (`attr_write::{Writes, apply}`).
+- **Monitor retries** are per item (`config::item::Retry`, the item's `retry:`, column
+  `items.retry`, inherited whole from the template item; NULL = defaults: two retries 30s apart).
+  `monitor::Worker::fail_unit` decides: a retryable failure waits `Retry::delay` off the schedule,
+  unless `clamp_to_schedule` (default on) finds that at or after the next scheduled check, which
+  then is the next attempt. The jitter is drawn once per check, so a failed SNMP batch comes back
+  as one batch.
 - **Caches** (`cache::*`) are the hot, in-memory view of configuration that the data path reads:
   `item`, `endpoint`, `listener`, `host`, `processor`, `lookup_table`, `dns`. `cache::get_cache()` returns
   the process-wide singletons (each module holds a `LazyLock`); `Cache::new()` builds an isolated one
@@ -166,6 +172,18 @@ monitor::WorkerGroup   (snmp, snmp_walk, prometheus_scrape,         │
   node is deleted only once it owns no hosts. Sticky hosts are invisible to the balancer and never
   moved: a dead node still owning one keeps its `cluster_nodes` row (inactive, logs purged every
   tick) until it or its standby returns.
+- `cluster::link_monitor` records whether this node can reach each peer's inter-node gRPC port,
+  in `cluster_node_links` (one row per directed link, written by the source): a node whose
+  port is closed still heartbeats, so only its peers can say it. Every
+  `inter_node.link_check.interval` a main node probes every peer with `Hello`
+  (`InterComm::probe_links`), each over a connection made for that probe, never the peer's
+  shared `Channel`, which can outlive a firewall change. The probe classifies the failure
+  (`db::schema::LinkStatus`; `ok` and `version_skew` mean the link works) and sets the
+  `forwarder.peer.reachable` gauge. The monitor reads its rows each round and writes only
+  those that differ, so a row is only as fresh as its source's heartbeat, and
+  `state_since` moves only with the status. Rows go by cascade with either node. A task of
+  its own, never part of the heartbeat: a probe of a dropped port waits its whole timeout.
+  Standbys neither probe nor are probed.
 - `cluster::config_watcher` polls the database (`watcher_interval`) and diffs it into the caches and
   worker groups, adding/removing listeners, monitors and sinks in place. It aborts with
   `NodeLockLost` if the node's lock goes away mid-transaction.

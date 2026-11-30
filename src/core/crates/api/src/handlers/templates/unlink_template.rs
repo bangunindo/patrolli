@@ -141,7 +141,7 @@ pub async fn unlink_template(
                 WHERE ht.template_id = $2::uuid AND ht.host_id IS NULL
             ),
             a_inherited_items AS (
-                SELECT i.item_id, i.template_item_id, i.name, i.schedule, i.timeout_ms, i.config, i.labels
+                SELECT i.item_id, i.template_item_id, i.name, i.schedule, i.timeout_ms, i.retry, i.config, i.labels
                 FROM items i
                 JOIN a_ht ON i.host_template_id = a_ht.host_template_id
                 WHERE i.template_item_id IN (SELECT item_id FROM b_items)
@@ -153,6 +153,7 @@ pub async fn unlink_template(
                     COALESCE(aii.name, i.name) AS resolved_name,
                     COALESCE(aii.schedule, i.schedule) AS resolved_schedule,
                     COALESCE(aii.timeout_ms, i.timeout_ms) AS resolved_timeout_ms,
+                    COALESCE(aii.retry, i.retry) AS resolved_retry,
                     COALESCE(aii.config, i.config) AS resolved_config,
                     COALESCE(aii.labels, i.labels) AS resolved_labels,
                     0 AS depth
@@ -167,6 +168,7 @@ pub async fn unlink_template(
                     COALESCE(r.resolved_name, i.name),
                     COALESCE(r.resolved_schedule, i.schedule),
                     COALESCE(r.resolved_timeout_ms, i.timeout_ms),
+                    COALESCE(r.resolved_retry, i.retry),
                     COALESCE(r.resolved_config, i.config),
                     COALESCE(r.resolved_labels, i.labels),
                     r.depth + 1
@@ -176,7 +178,7 @@ pub async fn unlink_template(
             ),
             final_resolved AS (
                 SELECT DISTINCT ON (item_id)
-                    item_id, resolved_name, resolved_schedule, resolved_timeout_ms, resolved_config, resolved_labels
+                    item_id, resolved_name, resolved_schedule, resolved_timeout_ms, resolved_retry, resolved_config, resolved_labels
                 FROM resolution
                 ORDER BY item_id, depth DESC
             )
@@ -185,6 +187,7 @@ pub async fn unlink_template(
                 name = fr.resolved_name,
                 schedule = fr.resolved_schedule,
                 timeout_ms = fr.resolved_timeout_ms,
+                retry = fr.resolved_retry,
                 config = fr.resolved_config,
                 labels = fr.resolved_labels
             FROM final_resolved fr

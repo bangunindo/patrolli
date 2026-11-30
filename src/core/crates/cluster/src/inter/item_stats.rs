@@ -713,17 +713,14 @@ mod tests {
         Item::new(
             Uuid::now_v7(),
             "test".into(),
-            None,
             Uuid::now_v7(),
-            Schedule::Never,
-            None,
-            std::time::Duration::from_secs(1),
-            vec![],
             Config::Dummy(Dummy {
                 payload: DummyPayload::default(),
                 count: 1,
             }),
         )
+        .with_schedule(Schedule::Never)
+        .with_timeout(std::time::Duration::from_secs(1))
     }
 
     /// Empty ids are "nothing", not "everything": a node can hold millions of

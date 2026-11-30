@@ -39,6 +39,12 @@
       "id": "state-timeline",
       "name": "State timeline",
       "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "table",
+      "name": "Table",
+      "version": ""
     }
   ],
   "annotations": {
@@ -57,7 +63,7 @@
       }
     ]
   },
-  "description": "Patrolli internal Prometheus metrics. Rates account for counter resets; range totals use increase(). Select the Prometheus data source during import, then filter by job and instance. Configure the data source scrape interval to match Prometheus. Missing or unused components show No data; cluster forwarding is exported only in cluster mode.",
+  "description": "Patrolli internal Prometheus metrics. Rates account for counter resets; range totals use increase(). Select the Prometheus data source during import, then filter by job and instance. Panels aggregate over the selected jobs and instances; the Nodes row breaks health down per node, and the capacity panels show the fullest node. Configure the data source scrape interval to match Prometheus. Missing or unused components show No data; cluster forwarding is exported only in cluster mode.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -85,6 +91,138 @@
       "panels": []
     },
     {
+      "id": 82,
+      "type": "stat",
+      "title": "Nodes reporting",
+      "description": "Selected instances whose metrics endpoint is being scraped. A node that stops being scraped leaves this count and the Node health table.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "min": 0,
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "count (count by (job, instance) (patrolli_internal_metrics_snapshot_age_seconds{job=~\"${job}\",instance=~\"${instance}\"}))",
+          "legendFormat": "Nodes",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 87,
+      "type": "stat",
+      "title": "Peer links down",
+      "description": "Directed inter-node gRPC links whose last link check failed, over the selected nodes: one per (node, peer it cannot reach). Cluster mode only; the Node health table and the Cluster forwarding row say which.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "min": 0,
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum (1 - patrolli_forwarder_peer_reachable{job=~\"${job}\",instance=~\"${instance}\"})",
+          "legendFormat": "Links down",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ]
+    },
+    {
       "id": 2,
       "type": "stat",
       "title": "Sink records sent / s",
@@ -95,8 +233,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 0,
+        "w": 4,
+        "x": 8,
         "y": 1
       },
       "fieldConfig": {
@@ -159,8 +297,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 4,
+        "x": 12,
         "y": 1
       },
       "fieldConfig": {
@@ -223,8 +361,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
+        "w": 4,
+        "x": 16,
         "y": 1
       },
       "fieldConfig": {
@@ -287,8 +425,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 18,
+        "w": 4,
+        "x": 20,
         "y": 1
       },
       "fieldConfig": {
@@ -615,6 +753,821 @@
       ]
     },
     {
+      "id": 83,
+      "type": "row",
+      "title": "Nodes",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "panels": []
+    },
+    {
+      "id": 84,
+      "type": "table",
+      "title": "Node health",
+      "description": "One row per selected node, values as of the end of the time range; sort by any column to bring the worst node to the top, and click an instance to filter the whole dashboard to it. Snapshot age: oldest internal metrics snapshot. Errors: listener and monitor items, processor records (errored and unrouted) and sink records together. Dropped: channel messages over the selected range. Fullest channel: the node's most used memory or disk channel. Pending retry: records its sinks hold for another attempt. Peers unreachable: peers whose inter-node gRPC port this node's last link check could not reach (cluster mode). An empty cell means the node does not export that metric (no disk channel, local mode).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true,
+            "inspect": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Instance"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 180
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Filter the dashboard to this node",
+                    "url": "/d/${__dashboard.uid}?var-job=${__data.fields.Job}&var-instance=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Snapshot age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 30
+                    },
+                    {
+                      "color": "red",
+                      "value": 120
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Processed / s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sink sent / s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errors / s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1e-09
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Dropped · range"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1e-09
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fullest memory channel"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 70
+                    },
+                    {
+                      "color": "red",
+                      "value": 90
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fullest disk channel"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 70
+                    },
+                    {
+                      "color": "red",
+                      "value": 90
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pending retry"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DB pool use"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 0.7
+                    },
+                    {
+                      "color": "red",
+                      "value": 0.9
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Peers unreachable"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        },
+        "sortBy": [
+          {
+            "displayName": "Instance",
+            "desc": false
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (patrolli_internal_metrics_snapshot_age_seconds{job=~\"${job}\",instance=~\"${instance}\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (job, instance) (rate(patrolli_processor_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "",
+          "refId": "B",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (job, instance) (rate(patrolli_sink_records_sent_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "",
+          "refId": "C",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (job, instance) (label_replace(sum by (job, instance) (rate(patrolli_listener_items_errored_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval])), \"component\", \"listener\", \"\", \"\") or label_replace(sum by (job, instance) (rate(patrolli_monitor_items_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])), \"component\", \"monitor\", \"\", \"\") or label_replace(sum by (job, instance) (rate(patrolli_processor_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])), \"component\", \"processor\", \"\", \"\") or label_replace(sum by (job, instance) (rate(patrolli_processor_records_unrouted_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])), \"component\", \"unrouted\", \"\", \"\") or label_replace(sum by (job, instance) (rate(patrolli_sink_records_errored_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval])), \"component\", \"sink\", \"\", \"\"))",
+          "legendFormat": "",
+          "refId": "D",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (job, instance) (increase(patrolli_channel_messages_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__range]))",
+          "legendFormat": "",
+          "refId": "E",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (100 * (sum by (job, instance, channel_group, channel) (patrolli_channel_queue_length{job=~\"${job}\",instance=~\"${instance}\"})) / ((sum by (job, instance, channel_group, channel) (patrolli_channel_queue_capacity{job=~\"${job}\",instance=~\"${instance}\"})) > 0))",
+          "legendFormat": "",
+          "refId": "F",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (100 * (sum by (job, instance, channel_group, channel) (patrolli_channel_disk_usage_bytes{job=~\"${job}\",instance=~\"${instance}\"})) / ((sum by (job, instance, channel_group, channel) (patrolli_channel_disk_limit_bytes{job=~\"${job}\",instance=~\"${instance}\"})) > 0))",
+          "legendFormat": "",
+          "refId": "G",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (job, instance) (patrolli_sink_records_pending_retry{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"})",
+          "legendFormat": "",
+          "refId": "H",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "(sum by (job, instance) (patrolli_db_pool_size{job=~\"${job}\",instance=~\"${instance}\"}) - sum by (job, instance) (patrolli_db_pool_available{job=~\"${job}\",instance=~\"${instance}\"})) / (sum by (job, instance) (patrolli_db_pool_max_size{job=~\"${job}\",instance=~\"${instance}\"}) > 0)",
+          "legendFormat": "",
+          "refId": "I",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (job, instance) (1 - patrolli_forwarder_peer_reachable{job=~\"${job}\",instance=~\"${instance}\"})",
+          "legendFormat": "",
+          "refId": "J",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "job": 0,
+              "instance": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5,
+              "Value #E": 6,
+              "Value #F": 7,
+              "Value #G": 8,
+              "Value #H": 9,
+              "Value #I": 10,
+              "Value #J": 11
+            },
+            "renameByName": {
+              "job": "Job",
+              "instance": "Instance",
+              "Value #A": "Snapshot age",
+              "Value #B": "Processed / s",
+              "Value #C": "Sink sent / s",
+              "Value #D": "Errors / s",
+              "Value #E": "Dropped · range",
+              "Value #F": "Fullest memory channel",
+              "Value #G": "Fullest disk channel",
+              "Value #H": "Pending retry",
+              "Value #I": "DB pool use",
+              "Value #J": "Peers unreachable"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 85,
+      "type": "timeseries",
+      "title": "Records processed by node",
+      "description": "Processor records per second on each selected node: how the load is spread, and which node stopped or took over. One series per node; the legend is sorted by the latest value.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "min": 0,
+          "unit": "ops",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (job, instance) (rate(patrolli_processor_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 86,
+      "type": "timeseries",
+      "title": "Fullest channel by node",
+      "description": "Capacity used by the most used channel of each selected node, memory (queued batches / capacity) or disk (bytes / limit). A node whose line climbs is falling behind; the channel panels below show which channel.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 23
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "min": 0,
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max by (job, instance) (100 * (sum by (job, instance, channel_group, channel) (patrolli_channel_queue_length{job=~\"${job}\",instance=~\"${instance}\"})) / ((sum by (job, instance, channel_group, channel) (patrolli_channel_queue_capacity{job=~\"${job}\",instance=~\"${instance}\"})) > 0) or 100 * (sum by (job, instance, channel_group, channel) (patrolli_channel_disk_usage_bytes{job=~\"${job}\",instance=~\"${instance}\"})) / ((sum by (job, instance, channel_group, channel) (patrolli_channel_disk_limit_bytes{job=~\"${job}\",instance=~\"${instance}\"})) > 0))",
+          "legendFormat": "{{instance}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
       "id": 8,
       "type": "row",
       "title": "Channels and backpressure",
@@ -623,7 +1576,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 32
       },
       "panels": []
     },
@@ -640,7 +1593,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 14
+        "y": 33
       },
       "fieldConfig": {
         "defaults": {
@@ -714,8 +1667,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, channel_group, channel) (rate(patrolli_channel_messages_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{channel_group}} / {{channel}} · Sent",
+          "expr": "sum by (channel_group, channel) (rate(patrolli_channel_messages_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{channel_group}} / {{channel}} · Sent",
           "refId": "A",
           "range": true,
           "instant": false
@@ -726,8 +1679,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, channel_group, channel) (rate(patrolli_channel_messages_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{channel_group}} / {{channel}} · Dropped",
+          "expr": "sum by (channel_group, channel) (rate(patrolli_channel_messages_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{channel_group}} / {{channel}} · Dropped",
           "refId": "B",
           "range": true,
           "instant": false
@@ -738,8 +1691,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, channel_group, channel) (rate(patrolli_channel_messages_lost_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{channel_group}} / {{channel}} · Lost",
+          "expr": "sum by (channel_group, channel) (rate(patrolli_channel_messages_lost_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{channel_group}} / {{channel}} · Lost",
           "refId": "C",
           "range": true,
           "instant": false
@@ -759,7 +1712,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 14
+        "y": 33
       },
       "fieldConfig": {
         "defaults": {
@@ -833,8 +1786,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, channel_group, channel) (rate(patrolli_channel_batches_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{channel_group}} / {{channel}} · Sent",
+          "expr": "sum by (channel_group, channel) (rate(patrolli_channel_batches_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{channel_group}} / {{channel}} · Sent",
           "refId": "A",
           "range": true,
           "instant": false
@@ -845,8 +1798,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, channel_group, channel) (rate(patrolli_channel_batches_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{channel_group}} / {{channel}} · Dropped",
+          "expr": "sum by (channel_group, channel) (rate(patrolli_channel_batches_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{channel_group}} / {{channel}} · Dropped",
           "refId": "B",
           "range": true,
           "instant": false
@@ -857,8 +1810,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, channel_group, channel) (rate(patrolli_channel_batches_lost_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{channel_group}} / {{channel}} · Lost",
+          "expr": "sum by (channel_group, channel) (rate(patrolli_channel_batches_lost_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{channel_group}} / {{channel}} · Lost",
           "refId": "C",
           "range": true,
           "instant": false
@@ -868,8 +1821,8 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "Memory channel capacity used",
-      "description": "Queued batches / configured batch capacity. Zero-capacity and disk channels are omitted.",
+      "title": "Memory channel capacity used · fullest node",
+      "description": "Queued batches / configured batch capacity. Zero-capacity and disk channels are omitted. Shows the fullest node, so one saturated node is not averaged away by the others; the Node health table names it.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -878,7 +1831,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 22
+        "y": 41
       },
       "fieldConfig": {
         "defaults": {
@@ -952,8 +1905,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "100 * (sum by (job, instance, channel_group, channel) (patrolli_channel_queue_length{job=~\"${job}\",instance=~\"${instance}\"})) / ((sum by (job, instance, channel_group, channel) (patrolli_channel_queue_capacity{job=~\"${job}\",instance=~\"${instance}\"})) > 0)",
-          "legendFormat": "{{job}} / {{instance}} · {{channel_group}} / {{channel}}",
+          "expr": "max by (channel_group, channel) (100 * (sum by (job, instance, channel_group, channel) (patrolli_channel_queue_length{job=~\"${job}\",instance=~\"${instance}\"})) / ((sum by (job, instance, channel_group, channel) (patrolli_channel_queue_capacity{job=~\"${job}\",instance=~\"${instance}\"})) > 0))",
+          "legendFormat": "{{channel_group}} / {{channel}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -963,8 +1916,8 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Disk channel capacity used",
-      "description": "Disk bytes used / configured disk limit. Zero-limit and memory channels are omitted.",
+      "title": "Disk channel capacity used · fullest node",
+      "description": "Disk bytes used / configured disk limit. Zero-limit and memory channels are omitted. Shows the fullest node, so one saturated node is not averaged away by the others; the Node health table names it.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -973,7 +1926,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 22
+        "y": 41
       },
       "fieldConfig": {
         "defaults": {
@@ -1047,8 +2000,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "100 * (sum by (job, instance, channel_group, channel) (patrolli_channel_disk_usage_bytes{job=~\"${job}\",instance=~\"${instance}\"})) / ((sum by (job, instance, channel_group, channel) (patrolli_channel_disk_limit_bytes{job=~\"${job}\",instance=~\"${instance}\"})) > 0)",
-          "legendFormat": "{{job}} / {{instance}} · {{channel_group}} / {{channel}}",
+          "expr": "max by (channel_group, channel) (100 * (sum by (job, instance, channel_group, channel) (patrolli_channel_disk_usage_bytes{job=~\"${job}\",instance=~\"${instance}\"})) / ((sum by (job, instance, channel_group, channel) (patrolli_channel_disk_limit_bytes{job=~\"${job}\",instance=~\"${instance}\"})) > 0))",
+          "legendFormat": "{{channel_group}} / {{channel}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1068,7 +2021,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 30
+        "y": 49
       },
       "fieldConfig": {
         "defaults": {
@@ -1142,8 +2095,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, channel_group, channel) (rate(patrolli_channel_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{channel_group}} / {{channel}}",
+          "expr": "sum by (channel_group, channel) (rate(patrolli_channel_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{channel_group}} / {{channel}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1163,7 +2116,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 30
+        "y": 49
       },
       "fieldConfig": {
         "defaults": {
@@ -1237,8 +2190,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (job, instance, snapshot) (patrolli_internal_metrics_snapshot_age_seconds{job=~\"${job}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · {{snapshot}}",
+          "expr": "max by (snapshot) (patrolli_internal_metrics_snapshot_age_seconds{job=~\"${job}\",instance=~\"${instance}\"})",
+          "legendFormat": "{{snapshot}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1254,7 +2207,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 57
       },
       "panels": []
     },
@@ -1262,7 +2215,7 @@
       "id": 44,
       "type": "timeseries",
       "title": "Listener time spent · stacked",
-      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each job, instance and component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks.",
+      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1271,7 +2224,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 39
+        "y": 58
       },
       "fieldConfig": {
         "defaults": {
@@ -1391,8 +2344,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_engine_time_spent_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Engine",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_engine_time_spent_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Engine",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1403,8 +2356,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_send_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Send wait",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_send_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Send wait",
           "refId": "B",
           "range": true,
           "instant": false
@@ -1415,8 +2368,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_receive_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Receive wait",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_receive_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Receive wait",
           "refId": "C",
           "range": true,
           "instant": false
@@ -1427,7 +2380,7 @@
       "id": 45,
       "type": "timeseries",
       "title": "Monitor time spent · stacked",
-      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each job, instance and component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks. Monitor engine time includes checks and batch construction; send time is recorded by a separate batch worker.",
+      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks. Monitor engine time includes checks and batch construction; send time is recorded by a separate batch worker.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1436,7 +2389,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 39
+        "y": 58
       },
       "fieldConfig": {
         "defaults": {
@@ -1556,8 +2509,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_monitor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · monitor · Engine",
+          "expr": "sum (rate(patrolli_monitor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "monitor · Engine",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1568,8 +2521,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_monitor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · monitor · Send wait",
+          "expr": "sum (rate(patrolli_monitor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "monitor · Send wait",
           "refId": "B",
           "range": true,
           "instant": false
@@ -1580,8 +2533,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_monitor_receive_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · monitor · Receive wait",
+          "expr": "sum (rate(patrolli_monitor_receive_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "monitor · Receive wait",
           "refId": "C",
           "range": true,
           "instant": false
@@ -1592,7 +2545,7 @@
       "id": 46,
       "type": "timeseries",
       "title": "Processor time spent · stacked",
-      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each job, instance and component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks.",
+      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1601,7 +2554,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 47
+        "y": 66
       },
       "fieldConfig": {
         "defaults": {
@@ -1721,8 +2674,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_processor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · processor · Engine",
+          "expr": "sum (rate(patrolli_processor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "processor · Engine",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1733,8 +2686,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_processor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · processor · Send wait",
+          "expr": "sum (rate(patrolli_processor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "processor · Send wait",
           "refId": "B",
           "range": true,
           "instant": false
@@ -1745,8 +2698,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_processor_receive_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · processor · Receive wait",
+          "expr": "sum (rate(patrolli_processor_receive_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "processor · Receive wait",
           "refId": "C",
           "range": true,
           "instant": false
@@ -1757,7 +2710,7 @@
       "id": 47,
       "type": "timeseries",
       "title": "Sink time spent · stacked",
-      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each job, instance and component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks. Sink send wait includes destination I/O and flushing.",
+      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks. Sink send wait includes destination I/O and flushing.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1766,7 +2719,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 47
+        "y": 66
       },
       "fieldConfig": {
         "defaults": {
@@ -1886,8 +2839,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_engine_time_spent_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · Engine",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_engine_time_spent_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · Engine",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1898,8 +2851,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_send_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · Send wait",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_send_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · Send wait",
           "refId": "B",
           "range": true,
           "instant": false
@@ -1910,8 +2863,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_receive_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · Receive wait",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_receive_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · Receive wait",
           "refId": "C",
           "range": true,
           "instant": false
@@ -1922,7 +2875,7 @@
       "id": 48,
       "type": "timeseries",
       "title": "Processor node time spent · stacked",
-      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each job, instance and component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks. Processor nodes expose engine and send timing only; there is no receive-wait counter. These timings are also included in the processor totals.",
+      "description": "Rate of cumulative timing counters in seconds per second, summed over workers. Green = engine work; red = time sending output (including downstream waits); blue = waiting for input or the next batch tick. Sustained send wait can indicate downstream backpressure; receive wait usually means input starvation or idle time. All selected components are stacked together; use the legend and tooltip to identify each component. Values can exceed 1 s/s and are not CPU utilization or a complete wall-clock budget. Total time is not stacked because it includes the phases. Compare send-wait share and channel capacity/drops to locate bottlenecks. Processor nodes expose engine and send timing only; there is no receive-wait counter. These timings are also included in the processor totals.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1931,7 +2884,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 55
+        "y": 74
       },
       "fieldConfig": {
         "defaults": {
@@ -2036,8 +2989,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, node_id) (rate(patrolli_processor_node_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · node {{node_id}} · Engine",
+          "expr": "sum by (node_id) (rate(patrolli_processor_node_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "node {{node_id}} · Engine",
           "refId": "A",
           "range": true,
           "instant": false
@@ -2048,8 +3001,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, node_id) (rate(patrolli_processor_node_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · node {{node_id}} · Send wait",
+          "expr": "sum by (node_id) (rate(patrolli_processor_node_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "node {{node_id}} · Send wait",
           "refId": "B",
           "range": true,
           "instant": false
@@ -2060,7 +3013,7 @@
       "id": 49,
       "type": "timeseries",
       "title": "Send-wait share by component",
-      "description": "Send-wait rate / (engine + send-wait + receive-wait rates), calculated separately for each job, instance and component. Processor nodes use engine + send wait because they have no receive-wait counter. A high share identifies components spending most recorded time sending downstream; compare channel capacity, drops and throughput to confirm backpressure. Sink send time includes destination I/O and flushing. This is a share of instrumented time, not CPU utilization or worker capacity. A zero timing denominator is omitted. Processor node and processor series overlap in scope and are not stacked.",
+      "description": "Send-wait rate / (engine + send-wait + receive-wait rates), calculated separately for each component. Processor nodes use engine + send wait because they have no receive-wait counter. A high share identifies components spending most recorded time sending downstream; compare channel capacity, drops and throughput to confirm backpressure. Sink send time includes destination I/O and flushing. This is a share of instrumented time, not CPU utilization or worker capacity. A zero timing denominator is omitted. Processor node and processor series overlap in scope and are not stacked.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -2069,7 +3022,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 55
+        "y": 74
       },
       "fieldConfig": {
         "defaults": {
@@ -2144,8 +3097,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "100 * (sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_send_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_engine_time_spent_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_send_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_receive_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · listener",
+          "expr": "100 * (sum by (listener_id, listener_name) (rate(patrolli_listener_send_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum by (listener_id, listener_name) (rate(patrolli_listener_engine_time_spent_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (listener_id, listener_name) (rate(patrolli_listener_send_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (listener_id, listener_name) (rate(patrolli_listener_receive_wait_time_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · listener",
           "refId": "A",
           "range": true,
           "instant": false
@@ -2156,8 +3109,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "100 * (sum by (job, instance) (rate(patrolli_monitor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum by (job, instance) (rate(patrolli_monitor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (job, instance) (rate(patrolli_monitor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (job, instance) (rate(patrolli_monitor_receive_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
-          "legendFormat": "{{job}} / {{instance}} · monitor",
+          "expr": "100 * (sum (rate(patrolli_monitor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum (rate(patrolli_monitor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum (rate(patrolli_monitor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum (rate(patrolli_monitor_receive_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
+          "legendFormat": "monitor",
           "refId": "B",
           "range": true,
           "instant": false
@@ -2168,8 +3121,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "100 * (sum by (job, instance) (rate(patrolli_processor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum by (job, instance) (rate(patrolli_processor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (job, instance) (rate(patrolli_processor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (job, instance) (rate(patrolli_processor_receive_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
-          "legendFormat": "{{job}} / {{instance}} · processor",
+          "expr": "100 * (sum (rate(patrolli_processor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum (rate(patrolli_processor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum (rate(patrolli_processor_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum (rate(patrolli_processor_receive_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
+          "legendFormat": "processor",
           "refId": "C",
           "range": true,
           "instant": false
@@ -2180,8 +3133,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "100 * (sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_send_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_engine_time_spent_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_send_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_receive_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · sink",
+          "expr": "100 * (sum by (sink_id, sink_name) (rate(patrolli_sink_send_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum by (sink_id, sink_name) (rate(patrolli_sink_engine_time_spent_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (sink_id, sink_name) (rate(patrolli_sink_send_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (sink_id, sink_name) (rate(patrolli_sink_receive_wait_time_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · sink",
           "refId": "D",
           "range": true,
           "instant": false
@@ -2192,8 +3145,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "100 * (sum by (job, instance, node_id) (rate(patrolli_processor_node_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum by (job, instance, node_id) (rate(patrolli_processor_node_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (job, instance, node_id) (rate(patrolli_processor_node_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
-          "legendFormat": "{{job}} / {{instance}} · node {{node_id}}",
+          "expr": "100 * (sum by (node_id) (rate(patrolli_processor_node_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / (((sum by (node_id) (rate(patrolli_processor_node_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) + (sum by (node_id) (rate(patrolli_processor_node_send_wait_time_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])))) > 0)",
+          "legendFormat": "node {{node_id}}",
           "refId": "E",
           "range": true,
           "instant": false
@@ -2209,7 +3162,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 63
+        "y": 82
       },
       "panels": []
     },
@@ -2226,7 +3179,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 64
+        "y": 83
       },
       "fieldConfig": {
         "defaults": {
@@ -2300,8 +3253,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_items_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Received",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_items_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Received",
           "refId": "A",
           "range": true,
           "instant": false
@@ -2312,8 +3265,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_items_succeeded_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Succeeded",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_items_succeeded_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Succeeded",
           "refId": "B",
           "range": true,
           "instant": false
@@ -2324,8 +3277,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_items_dropped_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Dropped",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_items_dropped_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Dropped",
           "refId": "C",
           "range": true,
           "instant": false
@@ -2336,8 +3289,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_items_errored_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Errored",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_items_errored_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Errored",
           "refId": "D",
           "range": true,
           "instant": false
@@ -2357,7 +3310,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 64
+        "y": 83
       },
       "fieldConfig": {
         "defaults": {
@@ -2431,8 +3384,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bytes_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Received",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bytes_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Received",
           "refId": "A",
           "range": true,
           "instant": false
@@ -2443,8 +3396,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bytes_succeeded_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Succeeded",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bytes_succeeded_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Succeeded",
           "refId": "B",
           "range": true,
           "instant": false
@@ -2455,8 +3408,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bytes_dropped_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Dropped",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bytes_dropped_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Dropped",
           "refId": "C",
           "range": true,
           "instant": false
@@ -2467,8 +3420,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bytes_errored_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Errored",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bytes_errored_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Errored",
           "refId": "D",
           "range": true,
           "instant": false
@@ -2488,7 +3441,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 72
+        "y": 91
       },
       "fieldConfig": {
         "defaults": {
@@ -2562,8 +3515,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_records_sent_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Sent",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_records_sent_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Sent",
           "refId": "A",
           "range": true,
           "instant": false
@@ -2574,8 +3527,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_records_forwarded_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Forwarded",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_records_forwarded_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Forwarded",
           "refId": "B",
           "range": true,
           "instant": false
@@ -2586,8 +3539,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_records_forward_failed_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Forward failed",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_records_forward_failed_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Forward failed",
           "refId": "C",
           "range": true,
           "instant": false
@@ -2598,8 +3551,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_records_annotate_failed_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Annotation failed",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_records_annotate_failed_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Annotation failed",
           "refId": "D",
           "range": true,
           "instant": false
@@ -2610,8 +3563,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_records_dropped_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Dropped",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_records_dropped_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Dropped",
           "refId": "E",
           "range": true,
           "instant": false
@@ -2622,8 +3575,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_records_errored_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Errored",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_records_errored_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · Errored",
           "refId": "F",
           "range": true,
           "instant": false
@@ -2643,7 +3596,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 72
+        "y": 91
       },
       "fieldConfig": {
         "defaults": {
@@ -2717,8 +3670,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_monitor_items_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · Processed",
+          "expr": "sum (rate(patrolli_monitor_items_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "Processed",
           "refId": "A",
           "range": true,
           "instant": false
@@ -2729,8 +3682,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_monitor_items_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · Dropped",
+          "expr": "sum (rate(patrolli_monitor_items_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "Dropped",
           "refId": "B",
           "range": true,
           "instant": false
@@ -2741,8 +3694,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_monitor_items_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · Errored",
+          "expr": "sum (rate(patrolli_monitor_items_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "Errored",
           "refId": "C",
           "range": true,
           "instant": false
@@ -2753,8 +3706,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_monitor_items_retry_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · Retry dropped",
+          "expr": "sum (rate(patrolli_monitor_items_retry_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "Retry dropped",
           "refId": "D",
           "range": true,
           "instant": false
@@ -2770,7 +3723,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 80
+        "y": 99
       },
       "panels": [
         {
@@ -2786,7 +3739,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 81
+            "y": 100
           },
           "fieldConfig": {
             "defaults": {
@@ -2860,8 +3813,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max by (job, instance, listener_id, listener_name) (patrolli_listener_bgp_routers_live{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"})",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}})",
+              "expr": "sum by (listener_id, listener_name) (patrolli_listener_bgp_routers_live{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"})",
+              "legendFormat": "{{listener_name}} ({{listener_id}})",
               "refId": "A",
               "range": true,
               "instant": false
@@ -2881,7 +3834,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 81
+            "y": 100
           },
           "fieldConfig": {
             "defaults": {
@@ -2948,8 +3901,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max by (job, instance, listener_id, listener_name) (patrolli_listener_bgp_route_table{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"})",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}})",
+              "expr": "max by (listener_id, listener_name) (patrolli_listener_bgp_route_table{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"})",
+              "legendFormat": "{{listener_name}} ({{listener_id}})",
               "refId": "A",
               "range": true,
               "instant": false
@@ -2969,7 +3922,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 89
+            "y": 108
           },
           "fieldConfig": {
             "defaults": {
@@ -3043,8 +3996,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name, protocol, type) (rate(patrolli_listener_bgp_messages_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · {{protocol}} {{type}}",
+              "expr": "sum by (listener_id, listener_name, protocol, type) (rate(patrolli_listener_bgp_messages_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · {{protocol}} {{type}}",
               "refId": "A",
               "range": true,
               "instant": false
@@ -3064,7 +4017,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 89
+            "y": 108
           },
           "fieldConfig": {
             "defaults": {
@@ -3138,8 +4091,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_routes_announced_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Announced",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_routes_announced_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Announced",
               "refId": "A",
               "range": true,
               "instant": false
@@ -3150,8 +4103,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_routes_withdrawn_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Withdrawn",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_routes_withdrawn_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Withdrawn",
               "refId": "B",
               "range": true,
               "instant": false
@@ -3162,8 +4115,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_rows_swept_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Swept",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_rows_swept_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Swept",
               "refId": "C",
               "range": true,
               "instant": false
@@ -3174,8 +4127,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_routes_rejected_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Rejected",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_routes_rejected_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Rejected",
               "refId": "D",
               "range": true,
               "instant": false
@@ -3186,8 +4139,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_unknown_withdraws_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Unknown withdraw",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_unknown_withdraws_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Unknown withdraw",
               "refId": "E",
               "range": true,
               "instant": false
@@ -3198,8 +4151,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_treat_as_withdraw_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Treat-as-withdraw",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_treat_as_withdraw_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Treat-as-withdraw",
               "refId": "F",
               "range": true,
               "instant": false
@@ -3219,7 +4172,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 97
+            "y": 116
           },
           "fieldConfig": {
             "defaults": {
@@ -3293,8 +4246,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name, protocol) (increase(patrolli_listener_bgp_sessions_opened_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · {{protocol}} opened",
+              "expr": "sum by (listener_id, listener_name, protocol) (increase(patrolli_listener_bgp_sessions_opened_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · {{protocol}} opened",
               "refId": "A",
               "range": true,
               "instant": false
@@ -3305,8 +4258,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name, protocol) (increase(patrolli_listener_bgp_sessions_superseded_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · {{protocol}} superseded",
+              "expr": "sum by (listener_id, listener_name, protocol) (increase(patrolli_listener_bgp_sessions_superseded_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · {{protocol}} superseded",
               "refId": "B",
               "range": true,
               "instant": false
@@ -3317,8 +4270,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name, protocol) (increase(patrolli_listener_bgp_sessions_refused_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · {{protocol}} refused",
+              "expr": "sum by (listener_id, listener_name, protocol) (increase(patrolli_listener_bgp_sessions_refused_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · {{protocol}} refused",
               "refId": "C",
               "range": true,
               "instant": false
@@ -3338,7 +4291,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 97
+            "y": 116
           },
           "fieldConfig": {
             "defaults": {
@@ -3412,8 +4365,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name, protocol, reason) (increase(patrolli_listener_bgp_sessions_closed_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · {{protocol}} {{reason}}",
+              "expr": "sum by (listener_id, listener_name, protocol, reason) (increase(patrolli_listener_bgp_sessions_closed_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · {{protocol}} {{reason}}",
               "refId": "A",
               "range": true,
               "instant": false
@@ -3433,7 +4386,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 105
+            "y": 124
           },
           "fieldConfig": {
             "defaults": {
@@ -3507,8 +4460,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name, code) (increase(patrolli_listener_bgp_notifications_sent_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Sent {{code}}",
+              "expr": "sum by (listener_id, listener_name, code) (increase(patrolli_listener_bgp_notifications_sent_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Sent {{code}}",
               "refId": "A",
               "range": true,
               "instant": false
@@ -3519,8 +4472,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name, code) (increase(patrolli_listener_bgp_notifications_received_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Received {{code}}",
+              "expr": "sum by (listener_id, listener_name, code) (increase(patrolli_listener_bgp_notifications_received_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Received {{code}}",
               "refId": "B",
               "range": true,
               "instant": false
@@ -3540,7 +4493,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 105
+            "y": 124
           },
           "fieldConfig": {
             "defaults": {
@@ -3614,8 +4567,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (increase(patrolli_listener_bgp_end_of_rib_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · End-of-RIB",
+              "expr": "sum by (listener_id, listener_name) (increase(patrolli_listener_bgp_end_of_rib_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · End-of-RIB",
               "refId": "A",
               "range": true,
               "instant": false
@@ -3626,8 +4579,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (increase(patrolli_listener_bgp_keep_expiries_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Keep expired",
+              "expr": "sum by (listener_id, listener_name) (increase(patrolli_listener_bgp_keep_expiries_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Keep expired",
               "refId": "B",
               "range": true,
               "instant": false
@@ -3647,7 +4600,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 113
+            "y": 132
           },
           "fieldConfig": {
             "defaults": {
@@ -3721,8 +4674,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_messages_skipped_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Skipped",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_messages_skipped_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Skipped",
               "refId": "A",
               "range": true,
               "instant": false
@@ -3733,8 +4686,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_adj_rib_messages_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Adj-RIB",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_adj_rib_messages_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Adj-RIB",
               "refId": "B",
               "range": true,
               "instant": false
@@ -3745,8 +4698,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_without_peer_up_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Before Peer Up",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_without_peer_up_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Before Peer Up",
               "refId": "C",
               "range": true,
               "instant": false
@@ -3757,8 +4710,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_vrf_filtered_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · VRF filtered",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_vrf_filtered_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · VRF filtered",
               "refId": "D",
               "range": true,
               "instant": false
@@ -3769,8 +4722,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_bgp_events_dropped_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · Events dropped",
+              "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_bgp_events_dropped_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · Events dropped",
               "refId": "E",
               "range": true,
               "instant": false
@@ -3790,7 +4743,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 113
+            "y": 132
           },
           "fieldConfig": {
             "defaults": {
@@ -3864,8 +4817,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, listener_id, listener_name, afi, safi) (rate(patrolli_listener_bgp_ignored_families_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · AFI {{afi}} SAFI {{safi}}",
+              "expr": "sum by (listener_id, listener_name, afi, safi) (rate(patrolli_listener_bgp_ignored_families_total{job=~\"${job}\",instance=~\"${instance}\",listener_id=~\"${listener}\"}[$__rate_interval]))",
+              "legendFormat": "{{listener_name}} ({{listener_id}}) · AFI {{afi}} SAFI {{safi}}",
               "refId": "A",
               "range": true,
               "instant": false
@@ -3883,7 +4836,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 81
+        "y": 100
       },
       "panels": []
     },
@@ -3900,7 +4853,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 82
+        "y": 101
       },
       "fieldConfig": {
         "defaults": {
@@ -3974,8 +4927,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_processor_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · Processed",
+          "expr": "sum (rate(patrolli_processor_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "Processed",
           "refId": "A",
           "range": true,
           "instant": false
@@ -3986,8 +4939,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_processor_records_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · Sent",
+          "expr": "sum (rate(patrolli_processor_records_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "Sent",
           "refId": "B",
           "range": true,
           "instant": false
@@ -3998,8 +4951,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_processor_records_filtered_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · Filtered",
+          "expr": "sum (rate(patrolli_processor_records_filtered_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "Filtered",
           "refId": "C",
           "range": true,
           "instant": false
@@ -4010,8 +4963,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_processor_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · Errored",
+          "expr": "sum (rate(patrolli_processor_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "Errored",
           "refId": "D",
           "range": true,
           "instant": false
@@ -4022,8 +4975,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_processor_records_unrouted_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · Unrouted",
+          "expr": "sum (rate(patrolli_processor_records_unrouted_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "Unrouted",
           "refId": "E",
           "range": true,
           "instant": false
@@ -4043,7 +4996,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 82
+        "y": 101
       },
       "fieldConfig": {
         "defaults": {
@@ -4117,8 +5070,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_records_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · Received",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_records_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · Received",
           "refId": "A",
           "range": true,
           "instant": false
@@ -4129,8 +5082,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_records_sent_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · Sent",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_records_sent_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · Sent",
           "refId": "B",
           "range": true,
           "instant": false
@@ -4141,8 +5094,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_records_filtered_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · Filtered",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_records_filtered_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · Filtered",
           "refId": "C",
           "range": true,
           "instant": false
@@ -4153,8 +5106,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_records_errored_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · Errored",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_records_errored_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · Errored",
           "refId": "D",
           "range": true,
           "instant": false
@@ -4174,7 +5127,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 90
+        "y": 109
       },
       "fieldConfig": {
         "defaults": {
@@ -4248,8 +5201,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, node_id) (rate(patrolli_processor_node_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{node_id}} · Processed",
+          "expr": "sum by (node_id) (rate(patrolli_processor_node_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{node_id}} · Processed",
           "refId": "A",
           "range": true,
           "instant": false
@@ -4260,8 +5213,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, node_id) (rate(patrolli_processor_node_records_filtered_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{node_id}} · Filtered",
+          "expr": "sum by (node_id) (rate(patrolli_processor_node_records_filtered_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{node_id}} · Filtered",
           "refId": "B",
           "range": true,
           "instant": false
@@ -4272,8 +5225,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, node_id) (rate(patrolli_processor_node_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{node_id}} · Errored",
+          "expr": "sum by (node_id) (rate(patrolli_processor_node_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{node_id}} · Errored",
           "refId": "C",
           "range": true,
           "instant": false
@@ -4293,7 +5246,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 90
+        "y": 109
       },
       "fieldConfig": {
         "defaults": {
@@ -4367,8 +5320,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, source_id, target_id, target_kind) (rate(patrolli_processor_edge_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{source_id}} → {{target_kind}} {{target_id}}",
+          "expr": "sum by (source_id, target_id, target_kind) (rate(patrolli_processor_edge_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{source_id}} → {{target_kind}} {{target_id}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -4388,7 +5341,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 98
+        "y": 117
       },
       "fieldConfig": {
         "defaults": {
@@ -4462,8 +5415,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (rate(patrolli_listener_engine_time_spent_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · listener",
+          "expr": "sum by (listener_id, listener_name) (rate(patrolli_listener_engine_time_spent_seconds_total{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · listener",
           "refId": "A",
           "range": true,
           "instant": false
@@ -4474,8 +5427,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_monitor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · monitor",
+          "expr": "sum (rate(patrolli_monitor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "monitor",
           "refId": "B",
           "range": true,
           "instant": false
@@ -4486,8 +5439,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (rate(patrolli_processor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · processor",
+          "expr": "sum (rate(patrolli_processor_engine_time_spent_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "processor",
           "refId": "C",
           "range": true,
           "instant": false
@@ -4498,8 +5451,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_engine_time_spent_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · sink",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_engine_time_spent_seconds_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · sink",
           "refId": "D",
           "range": true,
           "instant": false
@@ -4519,7 +5472,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 98
+        "y": 117
       },
       "fieldConfig": {
         "defaults": {
@@ -4593,8 +5546,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, listener_id, listener_name) (patrolli_listener_workers{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · {{listener_name}} ({{listener_id}}) · listener",
+          "expr": "sum by (listener_id, listener_name) (patrolli_listener_workers{job=~\"${job}\",listener_id=~\"${listener}\",instance=~\"${instance}\"})",
+          "legendFormat": "{{listener_name}} ({{listener_id}}) · listener",
           "refId": "A",
           "range": true,
           "instant": false
@@ -4605,8 +5558,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (patrolli_monitor_workers{job=~\"${job}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · monitor",
+          "expr": "sum (patrolli_monitor_workers{job=~\"${job}\",instance=~\"${instance}\"})",
+          "legendFormat": "monitor",
           "refId": "B",
           "range": true,
           "instant": false
@@ -4617,8 +5570,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance) (patrolli_processor_workers{job=~\"${job}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · processor",
+          "expr": "sum (patrolli_processor_workers{job=~\"${job}\",instance=~\"${instance}\"})",
+          "legendFormat": "processor",
           "refId": "C",
           "range": true,
           "instant": false
@@ -4629,8 +5582,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (patrolli_sink_workers{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · sink",
+          "expr": "sum by (sink_id, sink_name) (patrolli_sink_workers{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"})",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · sink",
           "refId": "D",
           "range": true,
           "instant": false
@@ -4646,7 +5599,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 106
+        "y": 125
       },
       "panels": []
     },
@@ -4663,7 +5616,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 107
+        "y": 126
       },
       "fieldConfig": {
         "defaults": {
@@ -4737,8 +5690,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_records_retried_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · Retried",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_records_retried_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · Retried",
           "refId": "A",
           "range": true,
           "instant": false
@@ -4749,8 +5702,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, sink_id, sink_name) (rate(patrolli_sink_records_errored_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · Errored",
+          "expr": "sum by (sink_id, sink_name) (rate(patrolli_sink_records_errored_total{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · Errored",
           "refId": "B",
           "range": true,
           "instant": false
@@ -4770,7 +5723,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 107
+        "y": 126
       },
       "fieldConfig": {
         "defaults": {
@@ -4844,8 +5797,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (job, instance, sink_id, sink_name) (patrolli_sink_records_pending_retry{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}})",
+          "expr": "sum by (sink_id, sink_name) (patrolli_sink_records_pending_retry{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"})",
+          "legendFormat": "{{sink_name}} ({{sink_id}})",
           "refId": "A",
           "range": true,
           "instant": false
@@ -4865,7 +5818,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 115
+        "y": 134
       },
       "fieldConfig": {
         "defaults": {
@@ -4932,8 +5885,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "min by (job, instance, sink_id, sink_name, endpoint) (patrolli_sink_endpoint_up{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · {{sink_name}} ({{sink_id}}) · {{endpoint}}",
+          "expr": "min by (sink_id, sink_name, endpoint) (patrolli_sink_endpoint_up{job=~\"${job}\",sink_id=~\"${sink}\",instance=~\"${instance}\"})",
+          "legendFormat": "{{sink_name}} ({{sink_id}}) · {{endpoint}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -4949,7 +5902,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 123
+        "y": 142
       },
       "panels": []
     },
@@ -4966,7 +5919,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 124
+        "y": 143
       },
       "fieldConfig": {
         "defaults": {
@@ -5040,8 +5993,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{node_id}} · Hit",
+          "expr": "sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{node_id}} · Hit",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5052,8 +6005,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_missed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{node_id}} · Missed",
+          "expr": "sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_missed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{node_id}} · Missed",
           "refId": "B",
           "range": true,
           "instant": false
@@ -5064,8 +6017,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{node_id}} · Key error",
+          "expr": "sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{node_id}} · Key error",
           "refId": "C",
           "range": true,
           "instant": false
@@ -5085,7 +6038,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 124
+        "y": 143
       },
       "fieldConfig": {
         "defaults": {
@@ -5159,8 +6112,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "100 * (sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / ((sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) > 0)",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{node_id}}",
+          "expr": "100 * (sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / ((sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_lookups_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) > 0)",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{node_id}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5180,7 +6133,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 132
+        "y": 151
       },
       "fieldConfig": {
         "defaults": {
@@ -5254,8 +6207,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_writes_inserted_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{node_id}} · Inserted",
+          "expr": "sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_writes_inserted_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{node_id}} · Inserted",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5266,8 +6219,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_writes_updated_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{node_id}} · Updated",
+          "expr": "sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_writes_updated_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{node_id}} · Updated",
           "refId": "B",
           "range": true,
           "instant": false
@@ -5278,8 +6231,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_writes_rejected_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{node_id}} · Rejected",
+          "expr": "sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_writes_rejected_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{node_id}} · Rejected",
           "refId": "C",
           "range": true,
           "instant": false
@@ -5290,8 +6243,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_writes_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{node_id}} · Row error",
+          "expr": "sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_writes_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{node_id}} · Row error",
           "refId": "D",
           "range": true,
           "instant": false
@@ -5302,8 +6255,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_removes_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{node_id}} · Removed",
+          "expr": "sum by (table_id, table_name, node_id) (rate(patrolli_lookup_table_processor_removes_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{node_id}} · Removed",
           "refId": "E",
           "range": true,
           "instant": false
@@ -5314,7 +6267,7 @@
       "id": 31,
       "type": "timeseries",
       "title": "Lookup table rows",
-      "description": "Current rows and mutable table caps. Immutable tables do not export a row cap.",
+      "description": "Current rows and mutable table caps. Immutable tables do not export a row cap. Every node holds its own copy of a table, so each series is the largest copy among the selected nodes, not their sum.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -5323,7 +6276,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 132
+        "y": 151
       },
       "fieldConfig": {
         "defaults": {
@@ -5397,8 +6350,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name) (patrolli_lookup_table_rows{job=~\"${job}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · rows",
+          "expr": "max by (table_id, table_name) (patrolli_lookup_table_rows{job=~\"${job}\",instance=~\"${instance}\"})",
+          "legendFormat": "{{table_name}} ({{table_id}}) · rows",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5409,8 +6362,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name) (patrolli_lookup_table_max_rows{job=~\"${job}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · row cap",
+          "expr": "max by (table_id, table_name) (patrolli_lookup_table_max_rows{job=~\"${job}\",instance=~\"${instance}\"})",
+          "legendFormat": "{{table_name}} ({{table_id}}) · row cap",
           "refId": "B",
           "range": true,
           "instant": false
@@ -5430,7 +6383,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 140
+        "y": 159
       },
       "fieldConfig": {
         "defaults": {
@@ -5504,8 +6457,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name) (rate(patrolli_lookup_table_loads_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · Installed",
+          "expr": "sum by (table_id, table_name) (rate(patrolli_lookup_table_loads_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · Installed",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5516,8 +6469,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name) (rate(patrolli_lookup_table_load_failures_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · Failed",
+          "expr": "sum by (table_id, table_name) (rate(patrolli_lookup_table_load_failures_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · Failed",
           "refId": "B",
           "range": true,
           "instant": false
@@ -5537,7 +6490,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 140
+        "y": 159
       },
       "fieldConfig": {
         "defaults": {
@@ -5611,8 +6564,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name, reason) (rate(patrolli_lookup_table_rows_skipped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · {{reason}}",
+          "expr": "sum by (table_id, table_name, reason) (rate(patrolli_lookup_table_rows_skipped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · {{reason}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5632,7 +6585,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 148
+        "y": 167
       },
       "fieldConfig": {
         "defaults": {
@@ -5706,8 +6659,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name) (rate(patrolli_lookup_table_rows_rejected_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · Row-cap rejected",
+          "expr": "sum by (table_id, table_name) (rate(patrolli_lookup_table_rows_rejected_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · Row-cap rejected",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5718,8 +6671,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name) (rate(patrolli_lookup_table_rows_expired_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · TTL expired",
+          "expr": "sum by (table_id, table_name) (rate(patrolli_lookup_table_rows_expired_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · TTL expired",
           "refId": "B",
           "range": true,
           "instant": false
@@ -5730,8 +6683,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, instance, table_id, table_name) (rate(patrolli_lookup_table_strings_released_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}}) · Strings released",
+          "expr": "sum by (table_id, table_name) (rate(patrolli_lookup_table_strings_released_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+          "legendFormat": "{{table_name}} ({{table_id}}) · Strings released",
           "refId": "C",
           "range": true,
           "instant": false
@@ -5751,7 +6704,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 148
+        "y": 167
       },
       "fieldConfig": {
         "defaults": {
@@ -5825,8 +6778,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (job, instance, table_id, table_name) (patrolli_lookup_table_load_error{job=~\"${job}\",instance=~\"${instance}\"})",
-          "legendFormat": "{{job}} / {{instance}} · {{table_name}} ({{table_id}})",
+          "expr": "max by (table_id, table_name) (patrolli_lookup_table_load_error{job=~\"${job}\",instance=~\"${instance}\"})",
+          "legendFormat": "{{table_name}} ({{table_id}})",
           "refId": "A",
           "range": true,
           "instant": false
@@ -5842,7 +6795,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 156
+        "y": 175
       },
       "panels": [
         {
@@ -5858,7 +6811,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 157
+            "y": 176
           },
           "fieldConfig": {
             "defaults": {
@@ -5932,8 +6885,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, record) (rate(patrolli_dns_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{record}} · Hit",
+              "expr": "sum by (record) (rate(patrolli_dns_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{record}} · Hit",
               "refId": "A",
               "range": true,
               "instant": false
@@ -5944,8 +6897,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, record) (rate(patrolli_dns_lookups_stale_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{record}} · Stale",
+              "expr": "sum by (record) (rate(patrolli_dns_lookups_stale_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{record}} · Stale",
               "refId": "B",
               "range": true,
               "instant": false
@@ -5956,8 +6909,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, record) (rate(patrolli_dns_lookups_missed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{record}} · Missed",
+              "expr": "sum by (record) (rate(patrolli_dns_lookups_missed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{record}} · Missed",
               "refId": "C",
               "range": true,
               "instant": false
@@ -5968,8 +6921,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, record) (rate(patrolli_dns_lookups_skipped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{record}} · Skipped",
+              "expr": "sum by (record) (rate(patrolli_dns_lookups_skipped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{record}} · Skipped",
               "refId": "D",
               "range": true,
               "instant": false
@@ -5989,7 +6942,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 157
+            "y": 176
           },
           "fieldConfig": {
             "defaults": {
@@ -6064,8 +7017,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "(sum by (job, instance, record) (rate(patrolli_dns_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) + sum by (job, instance, record) (rate(patrolli_dns_lookups_stale_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / ((sum by (job, instance, record) (rate(patrolli_dns_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) + sum by (job, instance, record) (rate(patrolli_dns_lookups_stale_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) + sum by (job, instance, record) (rate(patrolli_dns_lookups_missed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) > 0)",
-              "legendFormat": "{{job}} / {{instance}} · {{record}}",
+              "expr": "(sum by (record) (rate(patrolli_dns_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) + sum by (record) (rate(patrolli_dns_lookups_stale_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) / ((sum by (record) (rate(patrolli_dns_lookups_hit_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) + sum by (record) (rate(patrolli_dns_lookups_stale_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) + sum by (record) (rate(patrolli_dns_lookups_missed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))) > 0)",
+              "legendFormat": "{{record}}",
               "refId": "A",
               "range": true,
               "instant": false
@@ -6085,7 +7038,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 165
+            "y": 184
           },
           "fieldConfig": {
             "defaults": {
@@ -6159,8 +7112,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, record) (rate(patrolli_dns_resolved_positive_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{record}} · Positive",
+              "expr": "sum by (record) (rate(patrolli_dns_resolved_positive_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{record}} · Positive",
               "refId": "A",
               "range": true,
               "instant": false
@@ -6171,8 +7124,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, record) (rate(patrolli_dns_resolved_negative_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{record}} · Negative",
+              "expr": "sum by (record) (rate(patrolli_dns_resolved_negative_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{record}} · Negative",
               "refId": "B",
               "range": true,
               "instant": false
@@ -6183,8 +7136,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, record) (rate(patrolli_dns_resolved_failed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{record}} · Failed",
+              "expr": "sum by (record) (rate(patrolli_dns_resolved_failed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{record}} · Failed",
               "refId": "C",
               "range": true,
               "instant": false
@@ -6204,7 +7157,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 165
+            "y": 184
           },
           "fieldConfig": {
             "defaults": {
@@ -6278,8 +7231,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_dns_resolve_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) / (sum by (job, instance) (rate(patrolli_dns_resolved_positive_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]) + rate(patrolli_dns_resolved_negative_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]) + rate(patrolli_dns_resolved_failed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) > 0)",
-              "legendFormat": "{{job}} / {{instance}}",
+              "expr": "sum (rate(patrolli_dns_resolve_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) / (sum (rate(patrolli_dns_resolved_positive_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]) + rate(patrolli_dns_resolved_negative_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]) + rate(patrolli_dns_resolved_failed_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) > 0)",
+              "legendFormat": "Resolution time",
               "refId": "A",
               "range": true,
               "instant": false
@@ -6289,8 +7242,8 @@
         {
           "id": 70,
           "type": "timeseries",
-          "title": "DNS queue and in-flight use",
-          "description": "Questions waiting / global.dns.queue_capacity, and questions being resolved / global.dns.max_inflight. A full queue drops new questions.",
+          "title": "DNS queue and in-flight use · fullest node",
+          "description": "Questions waiting / global.dns.queue_capacity, and questions being resolved / global.dns.max_inflight. A full queue drops new questions. Shows the fullest node, so one saturated node is not averaged away by the others; the Node health table names it.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -6299,7 +7252,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 173
+            "y": 192
           },
           "fieldConfig": {
             "defaults": {
@@ -6374,8 +7327,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (patrolli_dns_queue_length{job=~\"${job}\",instance=~\"${instance}\"}) / (sum by (job, instance) (patrolli_dns_queue_capacity{job=~\"${job}\",instance=~\"${instance}\"}) > 0)",
-              "legendFormat": "{{job}} / {{instance}} · queue",
+              "expr": "max (sum by (job, instance) (patrolli_dns_queue_length{job=~\"${job}\",instance=~\"${instance}\"}) / (sum by (job, instance) (patrolli_dns_queue_capacity{job=~\"${job}\",instance=~\"${instance}\"}) > 0))",
+              "legendFormat": "queue",
               "refId": "A",
               "range": true,
               "instant": false
@@ -6386,8 +7339,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (patrolli_dns_inflight{job=~\"${job}\",instance=~\"${instance}\"}) / (sum by (job, instance) (patrolli_dns_max_inflight{job=~\"${job}\",instance=~\"${instance}\"}) > 0)",
-              "legendFormat": "{{job}} / {{instance}} · in flight",
+              "expr": "max (sum by (job, instance) (patrolli_dns_inflight{job=~\"${job}\",instance=~\"${instance}\"}) / (sum by (job, instance) (patrolli_dns_max_inflight{job=~\"${job}\",instance=~\"${instance}\"}) > 0))",
+              "legendFormat": "in flight",
               "refId": "B",
               "range": true,
               "instant": false
@@ -6407,7 +7360,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 173
+            "y": 192
           },
           "fieldConfig": {
             "defaults": {
@@ -6481,8 +7434,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_dns_queue_enqueued_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Enqueued",
+              "expr": "sum (rate(patrolli_dns_queue_enqueued_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Enqueued",
               "refId": "A",
               "range": true,
               "instant": false
@@ -6493,8 +7446,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_dns_queue_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Dropped",
+              "expr": "sum (rate(patrolli_dns_queue_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Dropped",
               "refId": "B",
               "range": true,
               "instant": false
@@ -6504,8 +7457,8 @@
         {
           "id": 72,
           "type": "timeseries",
-          "title": "DNS cache entries",
-          "description": "Answers held, positive, negative and failed together, against global.dns.max_entries (dashed).",
+          "title": "DNS cache entries · fullest node",
+          "description": "Answers held, positive, negative and failed together, against global.dns.max_entries (dashed). The cache is per node: both series are the largest among the selected nodes, not their sum.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -6514,7 +7467,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 181
+            "y": 200
           },
           "fieldConfig": {
             "defaults": {
@@ -6569,7 +7522,7 @@
               {
                 "matcher": {
                   "id": "byRegexp",
-                  "options": ".*· capacity$"
+                  "options": "^capacity$"
                 },
                 "properties": [
                   {
@@ -6607,8 +7560,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (patrolli_dns_cache_entries{job=~\"${job}\",instance=~\"${instance}\"})",
-              "legendFormat": "{{job}} / {{instance}} · entries",
+              "expr": "max (patrolli_dns_cache_entries{job=~\"${job}\",instance=~\"${instance}\"})",
+              "legendFormat": "entries",
               "refId": "A",
               "range": true,
               "instant": false
@@ -6619,8 +7572,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (patrolli_dns_cache_max_entries{job=~\"${job}\",instance=~\"${instance}\"})",
-              "legendFormat": "{{job}} / {{instance}} · capacity",
+              "expr": "max (patrolli_dns_cache_max_entries{job=~\"${job}\",instance=~\"${instance}\"})",
+              "legendFormat": "capacity",
               "refId": "B",
               "range": true,
               "instant": false
@@ -6640,7 +7593,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 181
+            "y": 200
           },
           "fieldConfig": {
             "defaults": {
@@ -6714,8 +7667,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, forwarder) (rate(patrolli_dns_forwarder_requests_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{forwarder}} · Requests",
+              "expr": "sum by (forwarder) (rate(patrolli_dns_forwarder_requests_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{forwarder}} · Requests",
               "refId": "A",
               "range": true,
               "instant": false
@@ -6726,8 +7679,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, forwarder) (rate(patrolli_dns_forwarder_failures_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{forwarder}} · Failures",
+              "expr": "sum by (forwarder) (rate(patrolli_dns_forwarder_failures_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{forwarder}} · Failures",
               "refId": "B",
               "range": true,
               "instant": false
@@ -6738,8 +7691,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_dns_forwarder_fallbacks_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Recursor fallbacks",
+              "expr": "sum (rate(patrolli_dns_forwarder_fallbacks_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Recursor fallbacks",
               "refId": "C",
               "range": true,
               "instant": false
@@ -6759,7 +7712,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 189
+            "y": 208
           },
           "fieldConfig": {
             "defaults": {
@@ -6826,8 +7779,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "max by (job, instance, forwarder) (patrolli_dns_forwarder_cooling_down{job=~\"${job}\",instance=~\"${instance}\"})",
-              "legendFormat": "{{job}} / {{instance}} · {{forwarder}}",
+              "expr": "max by (forwarder) (patrolli_dns_forwarder_cooling_down{job=~\"${job}\",instance=~\"${instance}\"})",
+              "legendFormat": "{{forwarder}}",
               "refId": "A",
               "range": true,
               "instant": false
@@ -6845,9 +7798,97 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 157
+        "y": 176
       },
       "panels": [
+        {
+          "id": 88,
+          "type": "state-timeline",
+          "title": "Peer gRPC link · by peer",
+          "description": "Whether the selected nodes' last link check reached each peer's inter-node gRPC port, one row per peer node id. Unreachable means at least one selected node cannot reach it: a row that is red alone points at that peer's port, every row red at the node doing the probing (the Node health table counts unreachable peers per node, and the instance filter narrows it to one source). A version-skewed peer counts as reachable. No data for a peer not probed yet; standbys neither probe nor are probed.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 177
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Unreachable",
+                      "color": "red",
+                      "index": 0
+                    },
+                    "1": {
+                      "text": "Reachable",
+                      "color": "green",
+                      "index": 1
+                    }
+                  }
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "custom": {
+                "fillOpacity": 70,
+                "lineWidth": 0,
+                "spanNulls": false
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "alignValue": "left",
+            "mergeValues": true,
+            "rowHeight": 0.9,
+            "showValue": "never",
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "editorMode": "code",
+              "expr": "min by (peer_id) (patrolli_forwarder_peer_reachable{job=~\"${job}\",instance=~\"${instance}\"})",
+              "legendFormat": "{{peer_id}}",
+              "refId": "A",
+              "range": true,
+              "instant": false
+            }
+          ]
+        },
         {
           "id": 37,
           "type": "timeseries",
@@ -6861,7 +7902,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 158
+            "y": 185
           },
           "fieldConfig": {
             "defaults": {
@@ -6935,8 +7976,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_forwarder_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Processed",
+              "expr": "sum (rate(patrolli_forwarder_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Processed",
               "refId": "A",
               "range": true,
               "instant": false
@@ -6947,8 +7988,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_forwarder_records_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Sent",
+              "expr": "sum (rate(patrolli_forwarder_records_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Sent",
               "refId": "B",
               "range": true,
               "instant": false
@@ -6959,8 +8000,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_forwarder_records_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Dropped",
+              "expr": "sum (rate(patrolli_forwarder_records_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Dropped",
               "refId": "C",
               "range": true,
               "instant": false
@@ -6971,8 +8012,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_forwarder_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Errored",
+              "expr": "sum (rate(patrolli_forwarder_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Errored",
               "refId": "D",
               "range": true,
               "instant": false
@@ -6992,7 +8033,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 158
+            "y": 185
           },
           "fieldConfig": {
             "defaults": {
@@ -7066,8 +8107,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, peer_id) (rate(patrolli_forwarder_peer_records_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{peer_id}} · Sent",
+              "expr": "sum by (peer_id) (rate(patrolli_forwarder_peer_records_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{peer_id}} · Sent",
               "refId": "A",
               "range": true,
               "instant": false
@@ -7078,8 +8119,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, peer_id) (rate(patrolli_forwarder_peer_records_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{peer_id}} · Dropped",
+              "expr": "sum by (peer_id) (rate(patrolli_forwarder_peer_records_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{peer_id}} · Dropped",
               "refId": "B",
               "range": true,
               "instant": false
@@ -7090,8 +8131,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, peer_id) (rate(patrolli_forwarder_peer_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{peer_id}} · Errored",
+              "expr": "sum by (peer_id) (rate(patrolli_forwarder_peer_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{peer_id}} · Errored",
               "refId": "C",
               "range": true,
               "instant": false
@@ -7111,7 +8152,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 166
+            "y": 193
           },
           "fieldConfig": {
             "defaults": {
@@ -7185,8 +8226,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, peer_id) (rate(patrolli_forwarder_peer_bytes_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{peer_id}} · Sent",
+              "expr": "sum by (peer_id) (rate(patrolli_forwarder_peer_bytes_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{peer_id}} · Sent",
               "refId": "A",
               "range": true,
               "instant": false
@@ -7197,8 +8238,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, peer_id) (rate(patrolli_forwarder_peer_bytes_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{peer_id}} · Dropped",
+              "expr": "sum by (peer_id) (rate(patrolli_forwarder_peer_bytes_dropped_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{peer_id}} · Dropped",
               "refId": "B",
               "range": true,
               "instant": false
@@ -7209,8 +8250,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, peer_id) (rate(patrolli_forwarder_peer_bytes_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · {{peer_id}} · Errored",
+              "expr": "sum by (peer_id) (rate(patrolli_forwarder_peer_bytes_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "{{peer_id}} · Errored",
               "refId": "C",
               "range": true,
               "instant": false
@@ -7230,7 +8271,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 166
+            "y": 193
           },
           "fieldConfig": {
             "defaults": {
@@ -7304,8 +8345,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance, peer_id) (patrolli_forwarder_peer_connections{job=~\"${job}\",instance=~\"${instance}\"})",
-              "legendFormat": "{{job}} / {{instance}} · {{peer_id}}",
+              "expr": "sum by (peer_id) (patrolli_forwarder_peer_connections{job=~\"${job}\",instance=~\"${instance}\"})",
+              "legendFormat": "{{peer_id}}",
               "refId": "A",
               "range": true,
               "instant": false
@@ -7325,7 +8366,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 174
+            "y": 201
           },
           "fieldConfig": {
             "defaults": {
@@ -7399,8 +8440,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_forwarder_server_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Processed",
+              "expr": "sum (rate(patrolli_forwarder_server_records_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Processed",
               "refId": "A",
               "range": true,
               "instant": false
@@ -7411,8 +8452,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_forwarder_server_records_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Sent",
+              "expr": "sum (rate(patrolli_forwarder_server_records_sent_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Sent",
               "refId": "B",
               "range": true,
               "instant": false
@@ -7423,8 +8464,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_forwarder_server_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Errored",
+              "expr": "sum (rate(patrolli_forwarder_server_records_errored_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Errored",
               "refId": "C",
               "range": true,
               "instant": false
@@ -7444,7 +8485,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 174
+            "y": 201
           },
           "fieldConfig": {
             "defaults": {
@@ -7518,8 +8559,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_forwarder_server_bytes_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}}",
+              "expr": "sum (rate(patrolli_forwarder_server_bytes_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Processed",
               "refId": "A",
               "range": true,
               "instant": false
@@ -7537,7 +8578,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 158
+        "y": 177
       },
       "panels": [
         {
@@ -7553,7 +8594,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 159
+            "y": 178
           },
           "fieldConfig": {
             "defaults": {
@@ -7627,8 +8668,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (patrolli_db_pool_size{job=~\"${job}\",instance=~\"${instance}\"}) - sum by (job, instance) (patrolli_db_pool_available{job=~\"${job}\",instance=~\"${instance}\"})",
-              "legendFormat": "{{job}} / {{instance}} · In use",
+              "expr": "sum (patrolli_db_pool_size{job=~\"${job}\",instance=~\"${instance}\"}) - sum (patrolli_db_pool_available{job=~\"${job}\",instance=~\"${instance}\"})",
+              "legendFormat": "In use",
               "refId": "A",
               "range": true,
               "instant": false
@@ -7639,8 +8680,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (patrolli_db_pool_available{job=~\"${job}\",instance=~\"${instance}\"})",
-              "legendFormat": "{{job}} / {{instance}} · Idle",
+              "expr": "sum (patrolli_db_pool_available{job=~\"${job}\",instance=~\"${instance}\"})",
+              "legendFormat": "Idle",
               "refId": "B",
               "range": true,
               "instant": false
@@ -7651,8 +8692,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (patrolli_db_pool_max_size{job=~\"${job}\",instance=~\"${instance}\"})",
-              "legendFormat": "{{job}} / {{instance}} · Max",
+              "expr": "sum (patrolli_db_pool_max_size{job=~\"${job}\",instance=~\"${instance}\"})",
+              "legendFormat": "Max",
               "refId": "C",
               "range": true,
               "instant": false
@@ -7663,7 +8704,7 @@
           "id": 77,
           "type": "timeseries",
           "title": "Database pool use",
-          "description": "Exported only in cluster mode.",
+          "description": "Connections in use / pool max size, on the fullest node and over all selected nodes together. Exported only in cluster mode.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -7672,7 +8713,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 159
+            "y": 178
           },
           "fieldConfig": {
             "defaults": {
@@ -7746,9 +8787,21 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "(sum by (job, instance) (patrolli_db_pool_size{job=~\"${job}\",instance=~\"${instance}\"}) - sum by (job, instance) (patrolli_db_pool_available{job=~\"${job}\",instance=~\"${instance}\"})) / (sum by (job, instance) (patrolli_db_pool_max_size{job=~\"${job}\",instance=~\"${instance}\"}) > 0)",
-              "legendFormat": "{{job}} / {{instance}}",
+              "expr": "max ((sum by (job, instance) (patrolli_db_pool_size{job=~\"${job}\",instance=~\"${instance}\"}) - sum by (job, instance) (patrolli_db_pool_available{job=~\"${job}\",instance=~\"${instance}\"})) / (sum by (job, instance) (patrolli_db_pool_max_size{job=~\"${job}\",instance=~\"${instance}\"}) > 0))",
+              "legendFormat": "Fullest node",
               "refId": "A",
+              "range": true,
+              "instant": false
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "editorMode": "code",
+              "expr": "(sum (patrolli_db_pool_size{job=~\"${job}\",instance=~\"${instance}\"}) - sum (patrolli_db_pool_available{job=~\"${job}\",instance=~\"${instance}\"})) / (sum (patrolli_db_pool_max_size{job=~\"${job}\",instance=~\"${instance}\"}) > 0)",
+              "legendFormat": "All nodes",
+              "refId": "B",
               "range": true,
               "instant": false
             }
@@ -7767,7 +8820,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 167
+            "y": 186
           },
           "fieldConfig": {
             "defaults": {
@@ -7841,8 +8894,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (patrolli_db_pool_waiting{job=~\"${job}\",instance=~\"${instance}\"})",
-              "legendFormat": "{{job}} / {{instance}}",
+              "expr": "sum (patrolli_db_pool_waiting{job=~\"${job}\",instance=~\"${instance}\"})",
+              "legendFormat": "Waiting",
               "refId": "A",
               "range": true,
               "instant": false
@@ -7862,7 +8915,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 167
+            "y": 186
           },
           "fieldConfig": {
             "defaults": {
@@ -7936,8 +8989,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_db_pool_checkouts_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Checkouts",
+              "expr": "sum (rate(patrolli_db_pool_checkouts_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Checkouts",
               "refId": "A",
               "range": true,
               "instant": false
@@ -7948,8 +9001,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_db_pool_checkout_errors_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}} · Errors",
+              "expr": "sum (rate(patrolli_db_pool_checkout_errors_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Errors",
               "refId": "B",
               "range": true,
               "instant": false
@@ -7969,7 +9022,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 175
+            "y": 194
           },
           "fieldConfig": {
             "defaults": {
@@ -8043,8 +9096,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_db_pool_checkout_wait_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) / (sum by (job, instance) (rate(patrolli_db_pool_checkouts_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) > 0)",
-              "legendFormat": "{{job}} / {{instance}} · Wait",
+              "expr": "sum (rate(patrolli_db_pool_checkout_wait_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) / (sum (rate(patrolli_db_pool_checkouts_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) > 0)",
+              "legendFormat": "Wait",
               "refId": "A",
               "range": true,
               "instant": false
@@ -8055,8 +9108,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_db_pool_hold_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) / (sum by (job, instance) (rate(patrolli_db_pool_checkouts_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) > 0)",
-              "legendFormat": "{{job}} / {{instance}} · Hold",
+              "expr": "sum (rate(patrolli_db_pool_hold_seconds_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) / (sum (rate(patrolli_db_pool_checkouts_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval])) > 0)",
+              "legendFormat": "Hold",
               "refId": "B",
               "range": true,
               "instant": false
@@ -8076,7 +9129,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 175
+            "y": 194
           },
           "fieldConfig": {
             "defaults": {
@@ -8150,8 +9203,8 @@
                 "uid": "${DS_PROMETHEUS}"
               },
               "editorMode": "code",
-              "expr": "sum by (job, instance) (rate(patrolli_db_pool_connections_created_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
-              "legendFormat": "{{job}} / {{instance}}",
+              "expr": "sum (rate(patrolli_db_pool_connections_created_total{job=~\"${job}\",instance=~\"${instance}\"}[$__rate_interval]))",
+              "legendFormat": "Created",
               "refId": "A",
               "range": true,
               "instant": false

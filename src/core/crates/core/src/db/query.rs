@@ -860,6 +860,7 @@ pub enum ItemColumn {
     Name,
     Schedule,
     TimeoutMs,
+    Retry,
     LastUpdated,
     Config,
     Labels,
@@ -876,6 +877,7 @@ pub enum ItemColumn {
     ResolvedName,
     ResolvedSchedule,
     ResolvedTimeoutMs,
+    ResolvedRetry,
     ResolvedConfig,
     ResolvedConfigEmbed,
     ResolvedOutputs,
@@ -901,6 +903,7 @@ impl ItemColumn {
             ItemColumn::Name => "name",
             ItemColumn::Schedule => "schedule",
             ItemColumn::TimeoutMs => "timeout_ms",
+            ItemColumn::Retry => "retry",
             ItemColumn::LastUpdated => "last_updated",
             ItemColumn::Config => "config",
             ItemColumn::Labels => "labels",
@@ -915,6 +918,7 @@ impl ItemColumn {
             ItemColumn::ResolvedName => "resolved_name",
             ItemColumn::ResolvedSchedule => "resolved_schedule",
             ItemColumn::ResolvedTimeoutMs => "resolved_timeout_ms",
+            ItemColumn::ResolvedRetry => "resolved_retry",
             ItemColumn::ResolvedConfig => "resolved_config",
             ItemColumn::ResolvedConfigEmbed => "resolved_config_embed",
             ItemColumn::ResolvedOutputs => "resolved_outputs",
@@ -930,6 +934,7 @@ impl ItemColumn {
             ItemColumn::ResolvedName
                 | ItemColumn::ResolvedSchedule
                 | ItemColumn::ResolvedTimeoutMs
+                | ItemColumn::ResolvedRetry
                 | ItemColumn::ResolvedConfig
                 | ItemColumn::ResolvedConfigEmbed
                 | ItemColumn::ResolvedOutputs
@@ -979,6 +984,7 @@ impl From<ItemColumn> for Expr {
             ItemColumn::Name => Expr::col((Items::Table, Items::Name)),
             ItemColumn::Schedule => Expr::col((Items::Table, Items::Schedule)),
             ItemColumn::TimeoutMs => Expr::col((Items::Table, Items::TimeoutMs)),
+            ItemColumn::Retry => Expr::col((Items::Table, Items::Retry)),
             ItemColumn::LastUpdated => Expr::col((Items::Table, Items::LastUpdated)),
             ItemColumn::Config => Expr::col((Items::Table, Items::Config)),
             ItemColumn::Labels => Expr::col((Items::Table, Items::Labels)),
@@ -1035,6 +1041,10 @@ impl From<ItemColumn> for Expr {
             ItemColumn::ResolvedTimeoutMs => Expr::col((
                 ITEMS_RESOLVED_SUMMARY_CTE,
                 ItemColumn::ResolvedTimeoutMs.as_str(),
+            )),
+            ItemColumn::ResolvedRetry => Expr::col((
+                ITEMS_RESOLVED_SUMMARY_CTE,
+                ItemColumn::ResolvedRetry.as_str(),
             )),
             ItemColumn::ResolvedConfig => Expr::col((
                 ITEMS_RESOLVED_SUMMARY_CTE,
@@ -1275,6 +1285,7 @@ fn items_resolved_cte(params: ItemParams) -> CommonTableExpression {
             ItemColumn::TimeoutMs,
             ItemColumn::ResolvedTimeoutMs.as_str(),
         )
+        .expr_as(ItemColumn::Retry, ItemColumn::ResolvedRetry.as_str())
         .expr_as(ItemColumn::Config, ItemColumn::ResolvedConfig.as_str())
         .expr_as(
             Expr::SubQuery(
@@ -1327,6 +1338,10 @@ fn items_resolved_cte(params: ItemParams) -> CommonTableExpression {
             ItemColumn::TimeoutMs.into(),
         ]))
         .expr(Func::coalesce(vec![
+            Expr::col((ITEMS_RESOLVED_CTE, ItemColumn::ResolvedRetry.as_str())),
+            ItemColumn::Retry.into(),
+        ]))
+        .expr(Func::coalesce(vec![
             Expr::col((ITEMS_RESOLVED_CTE, ItemColumn::ResolvedConfig.as_str())),
             ItemColumn::Config.into(),
         ]))
@@ -1376,6 +1391,7 @@ fn items_resolved_summary_cte() -> CommonTableExpression {
         .expr(Expr::col(ItemColumn::ResolvedName.as_str()))
         .expr(Expr::col(ItemColumn::ResolvedSchedule.as_str()))
         .expr(Expr::col(ItemColumn::ResolvedTimeoutMs.as_str()))
+        .expr(Expr::col(ItemColumn::ResolvedRetry.as_str()))
         .expr(Expr::col(ItemColumn::ResolvedConfig.as_str()))
         .expr_as(
             Func::coalesce(vec![
