@@ -588,6 +588,9 @@ impl WorkerGroup {
             } else if existing.conf.config != conf.config
                 || existing.conf.retry != conf.retry
                 || existing.conf.batch != conf.batch
+                // The name is on the workers' spans and in the sink's
+                // metrics, both fixed when it is built: a rename replaces it.
+                || existing.conf.name != conf.name
             {
                 let prepared = Prepared::new(&conf).await?;
                 // The consumer carries what the old workers requeue on their
@@ -779,6 +782,39 @@ config:
             .await
             .expect("the old queue was not delivered by the new sink");
             assert_eq!(sent(&group).await, 13);
+            group.close_sink(id).await.unwrap();
+        }
+
+        /// A rename alone reaches the running sink: its workers' spans and
+        /// its metrics carry the name, so the sink is replaced, and what the
+        /// topic queued is delivered by the renamed one.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_rename_replaces_the_sink_and_keeps_its_queue() {
+            let remote =
+                std::sync::Arc::new(ArcSwap::from_pointee((Instant::now(), Default::default())));
+            let (admin, sender) = chan::new(Duration::from_secs(60), remote);
+            let group = WorkerGroup::new(admin);
+            let id = Uuid::now_v7();
+            let channel = "  type: memory\n  channel_buffer_size: 16";
+
+            let mut idle = sink(id, channel);
+            idle.worker_count = 0;
+            group.add(idle).await.unwrap();
+            sender.send_to(&id, logs(2)).unwrap();
+            assert_eq!(group.metrics().await[0].name, "replaced");
+
+            let mut renamed = sink(id, channel);
+            renamed.name = "renamed".into();
+            group.add(renamed).await.unwrap();
+            assert_eq!(group.sinks.read().await[&id].conf.name, "renamed");
+            assert_eq!(group.metrics().await[0].name, "renamed");
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while sent(&group).await < 2 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("what the topic queued was not delivered");
             group.close_sink(id).await.unwrap();
         }
 

@@ -425,10 +425,18 @@ impl Worker {
         // queued on `monitor_channel`.
         let started = Instant::now();
         let attempt_ms = common::now().timestamp_millis();
+        // The units of a batch share one host. Read once, for the item events.
+        let host = self
+            .config_cache
+            .host
+            .read()
+            .name(&item.first().host_id)
+            .map(SmolStr::new);
+        let host = host.as_deref();
         for unit in item.units() {
             let lag = started.saturating_duration_since(unit.monitor.next_check);
             if let Some(t) = unit.stats.record_attempt(attempt_ms, lag) {
-                t.log(&unit.item, None);
+                t.log(&unit.item, host, None);
             }
         }
 
@@ -505,7 +513,7 @@ impl Worker {
                         Some(counts) => counts.get(&unit.item.id).copied().unwrap_or(0),
                     };
                     if let Some(t) = unit.stats.record_success(now_ms, elapsed, rows) {
-                        t.log(&unit.item, None);
+                        t.log(&unit.item, host, None);
                     }
                     let mut monitor = unit.monitor;
                     monitor.retries = 0;
@@ -544,7 +552,7 @@ impl Worker {
         // After the requeue, which is what publishes the next check.
         if recorded {
             for unit in item.units() {
-                unit.stats.log_check(&unit.item);
+                unit.stats.log_check(&unit.item, host);
             }
         }
     }
@@ -631,7 +639,9 @@ impl Worker {
             matches!(next, Next::Retry(_)),
             shipped,
         ) {
-            t.log(&unit.item, Some(failure));
+            // Read here, on the rare change of state, not handed in.
+            let hosts = self.config_cache.host.read();
+            t.log(&unit.item, hosts.name(&unit.item.host_id), Some(failure));
         }
         let retry_at = match next {
             Next::Retry(at) => Some(at),
@@ -1784,6 +1794,7 @@ mod tests {
         let logged = check_events(id);
         assert_eq!(logged.len(), 1);
         assert_eq!(logged[0]["item_type"], "dummy");
+        assert_eq!(logged[0]["host"], "host");
         assert_eq!(logged[0]["state"], "ok");
         assert_eq!(logged[0]["records"], "3");
         assert_eq!(logged[0]["total_checks"], "1");

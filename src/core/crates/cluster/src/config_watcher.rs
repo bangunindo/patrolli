@@ -658,7 +658,11 @@ impl ConfigWatcher {
         debug!("initializing items");
         self.cache.item.write().begin_reload();
         self.item_batch_insert(tx, None).await?;
-        self.cache.item.write().end_reload();
+        // Item lock, then host lock, as everywhere. The hosts were reloaded
+        // before the items, so a swept item whose host left with it has no
+        // name to report.
+        let mut items = self.cache.item.write();
+        items.end_reload(&self.cache.host.read());
         Ok(())
     }
 
@@ -1110,8 +1114,9 @@ impl ConfigWatcher {
         let n_del_items = delete_items.len();
         {
             let mut guard = self.cache.item.write();
+            let hosts = self.cache.host.read();
             for item in delete_items {
-                guard.remove(item);
+                guard.remove(item, &hosts);
             }
         }
         let delete_endpoints = self
