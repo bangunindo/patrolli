@@ -11,8 +11,8 @@ name: CI
 # (build.yaml) is only published if this workflow passed for its commit on
 # main, and it promotes the tree-* images below rather than rebuilding.
 #
-# Pushes to main also publish patrolli-core and patrolli-web for linux/amd64
-# and linux/arm64 as ghcr.io/bangunindo/patrolli-<image>:tree-<git tree hash
+# Pushes to main also publish patrolli-core, patrolli-web and patrolli-docs for
+# linux/amd64 and linux/arm64 as ghcr.io/bangunindo/patrolli-<image>:tree-<git tree hash
 # of src/<image>>, each arch built natively on its own runner (no QEMU).
 #
 # PRs that touch web, and every push to main, run the web e2e (web-e2e.yaml)
@@ -113,7 +113,7 @@ jobs:
           }
           images=()
           tags='{}'
-          for image in core web; do
+          for image in core web docs; do
             tag="tree-$(git rev-parse "HEAD:src/$image")"
             tags="$(jq -c --arg i "$image" --arg t "$tag" '.[$i] = $t' <<< "$tags")"
             ref="ghcr.io/bangunindo/patrolli-$image:$tag"
