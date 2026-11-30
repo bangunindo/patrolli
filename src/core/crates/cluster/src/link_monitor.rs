@@ -62,19 +62,26 @@ impl LinkMonitor {
                 _ = self.token.cancelled() => break,
                 _ = ticker.tick() => {}
             }
-            if self.node_lock.main_epoch().is_none() {
+            let Some(epoch) = self.node_lock.main_epoch() else {
                 seen.clear();
                 continue;
-            }
+            };
             tokio::select! {
                 _ = self.token.cancelled() => break,
-                _ = self.round(&mut seen) => {}
+                _ = self.round(epoch, &mut seen) => {}
             }
         }
     }
 
-    async fn round(&self, seen: &mut FxHashMap<Uuid, LinkStatus>) {
+    /// One round of the main term `epoch`.
+    async fn round(&self, epoch: u64, seen: &mut FxHashMap<Uuid, LinkStatus>) {
         let probes = self.inter_comm.probe_links(self.timeout).await;
+        // The probes took up to `timeout`. A node that stopped being main
+        // meanwhile (or lost the lock and has it back, with its peers closed
+        // in between) has nothing to say about links it no longer holds.
+        if self.node_lock.main_epoch() != Some(epoch) {
+            return;
+        }
         seen.retain(|peer_id, _| probes.iter().any(|probe| probe.peer_id == *peer_id));
         for probe in &probes {
             log_change(seen.insert(probe.peer_id, probe.status), probe);

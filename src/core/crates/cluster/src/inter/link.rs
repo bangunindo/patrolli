@@ -41,7 +41,8 @@ impl InterComm {
     /// (connect and answer together). One element per peer, in no order; a
     /// node without peers (a standby, a cluster of one) gets none.
     ///
-    /// Also sets each peer's `reachable` in the forwarder metrics.
+    /// Also sets each peer's `reachable` in the forwarder metrics, for the
+    /// peers that are still clients at the address that was dialed.
     pub async fn probe_links(&self, timeout: Duration) -> Vec<LinkProbe> {
         let identity = NodeIdentity {
             node_id: self.node_id.as_bytes().to_vec().into(),
@@ -53,18 +54,16 @@ impl InterComm {
             // Scoped to the spawn loop, as in `item_stats`.
             let clients = self.clients.read().await;
             for client in clients.values() {
-                let (peer_id, dst, endpoint, bearer, metrics) = (
+                let (peer_id, dst, endpoint, bearer) = (
                     client.node_id,
                     client.dst.clone(),
                     client.endpoint.clone(),
                     client.bearer.clone(),
-                    client.metrics.clone(),
                 );
                 let identity = identity.clone();
                 joins.spawn(async move {
                     let (status, reason, peer_version) =
                         probe(endpoint, bearer, identity, peer_id, timeout).await;
-                    metrics.set_reachable(status.is_reachable());
                     LinkProbe {
                         peer_id,
                         dst,
@@ -83,6 +82,20 @@ impl InterComm {
                 Err(e) => debug!(error = %e, "link probe task failed"),
             }
         }
+        // Published here, under the lock, and not by each probe as it ends:
+        // the peers may have been closed while the probes were out (the node
+        // entered standby), and `close_all` has cleared what was known of
+        // them. It empties the map under the write lock first, so a probe
+        // either publishes before that and is cleared, or finds no client.
+        let clients = self.clients.read().await;
+        for probe in &probes {
+            if let Some(client) = clients.get(&probe.peer_id)
+                && client.dst == probe.dst
+            {
+                client.metrics.set_reachable(probe.status.is_reachable());
+            }
+        }
+        drop(clients);
         probes
     }
 }
@@ -339,6 +352,39 @@ mod tests {
         comm.close_all().await;
         assert_eq!(up_metrics.get(peer.node_id).reachable, None);
         assert_eq!(down_metrics.get(down).reachable, None);
+    }
+
+    #[tokio::test]
+    async fn a_probe_that_outlives_its_peer_leaves_reachable_unset() {
+        // accepts, says so, and never answers: the probe is pending until
+        // its timeout
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (accepted, mut dialed) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+                let _ = accepted.send(());
+            }
+        });
+        let (comm, _, _) = local_node(None);
+        let peer_id = Uuid::now_v7();
+        comm.add(peer_id, addr).await.unwrap();
+        let metrics = comm.clients.read().await[&peer_id].metrics.clone();
+
+        let probing = tokio::spawn({
+            let comm = comm.clone();
+            async move { comm.probe_links(Duration::from_millis(300)).await }
+        });
+        dialed.recv().await.unwrap();
+        // the node enters standby with the probe in flight
+        comm.close_all().await;
+
+        let probes = probing.await.unwrap();
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].status, LinkStatus::Timeout);
+        assert_eq!(metrics.get(peer_id).reachable, None);
     }
 
     #[test]
