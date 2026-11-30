@@ -15,7 +15,7 @@ use axum::{
     http::StatusCode,
 };
 use patrolli::config::endpoint::EndpointKind;
-use patrolli::config::item::{Config, Item, ItemKind, Schedule};
+use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostEndpoints, HostTemplates, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -35,6 +35,10 @@ pub struct CreateHostItemRequest {
     pub name: String,
     pub schedule: String,
     pub timeout_ms: i32,
+    /// How a failed check is retried. Null takes the defaults, or, on an item
+    /// derived from a template item, inherits the template item's.
+    #[serde(default)]
+    pub retry: Option<Retry>,
     pub config: Config,
     pub labels: serde_json::Value,
 }
@@ -44,14 +48,14 @@ impl CreateHostItemRequest {
         let mut item = Item::new(
             Uuid::now_v7(), // placeholder
             self.name.to_smolstr(),
-            self.endpoint_id,
             Uuid::now_v7(), // placeholder
-            Schedule::from_str(&self.schedule)?,
-            self.listener_id,
-            Duration::from_millis(self.timeout_ms as u64),
-            vec![],
             self.config.clone(),
-        );
+        )
+        .with_endpoint_id(self.endpoint_id)
+        .with_listener_id(self.listener_id)
+        .with_schedule(Schedule::from_str(&self.schedule)?)
+        .with_timeout(Duration::from_millis(self.timeout_ms as u64))
+        .with_retry(self.retry.unwrap_or_default());
         item.validate()?;
 
         if self.name.trim().is_empty() {
@@ -106,6 +110,10 @@ pub struct CreateHostItemResponse {
     pub schedule: String,
     #[schema(default = 0)]
     pub timeout_ms: i32,
+    /// How a failed check is retried. Null takes the defaults, or, on an item
+    /// derived from a template item, inherits the template item's.
+    #[serde(default)]
+    pub retry: Option<Retry>,
     pub config: Config,
     pub labels: serde_json::Value,
 }
@@ -253,6 +261,7 @@ pub async fn create_host_item(
             Items::Name,
             Items::Schedule,
             Items::TimeoutMs,
+            Items::Retry,
             Items::LastUpdated,
             Items::Config,
             Items::Labels,
@@ -268,6 +277,9 @@ pub async fn create_host_item(
             payload.name.clone().into(),
             payload.schedule.clone().into(),
             payload.timeout_ms.into(),
+            crate::handlers::items::retry_value(payload.retry)
+                .ctx("serialize retry")?
+                .into(),
             now.into(),
             payload
                 .config
@@ -295,6 +307,7 @@ pub async fn create_host_item(
         name: payload.name,
         schedule: payload.schedule,
         timeout_ms: payload.timeout_ms,
+        retry: payload.retry,
         config: payload.config,
         labels: payload.labels,
     };

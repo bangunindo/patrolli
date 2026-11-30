@@ -274,3 +274,117 @@ async fn reports_a_timeout_during_bulk_apply_without_guessing_the_table() {
     )
     .await;
 }
+
+async fn item(h: &Harness, user: &TestUser, id: Uuid) -> Value {
+    let (status, body) = send(h.request(Method::GET, &format!("/api/v1/items/{id}"), user)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["data"].clone()
+}
+
+/// `retry` follows the template chain as one value: a derived item inherits
+/// the template item's until it sets its own, and unapplying with the items
+/// kept writes down what it resolved to.
+#[tokio::test]
+async fn an_applied_item_inherits_the_template_item_retry() {
+    let h = Harness::start().await;
+    let user = h.user("alice").await;
+    let host = create(&h, &user, "host", "new host").await;
+    let template = create(&h, &user, "template", "selected template").await;
+    let template_item = |retry: Value| {
+        json!({
+            "flags": 0,
+            "adm_status": 1,
+            "name": "ping",
+            "schedule": "60",
+            "timeout_ms": 1000,
+            "retry": retry,
+            "config": {"type": "icmp", "config": {}},
+            "labels": {},
+        })
+    };
+
+    let (status, body) = send(
+        h.request(
+            Method::POST,
+            &format!("/api/v1/items/template/{template}"),
+            &user,
+        )
+        .json(&template_item(json!({"jitter": 2.0}))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, body) = send(
+        h.request(
+            Method::POST,
+            &format!("/api/v1/items/template/{template}"),
+            &user,
+        )
+        .json(&template_item(Value::Null)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let source: Uuid = serde_json::from_value(body["data"]["item_id"].clone()).unwrap();
+    let read = item(&h, &user, source).await;
+    assert_eq!(read["retry"], Value::Null);
+    assert_eq!(read["resolved_retry"], Value::Null, "the defaults");
+
+    let (status, body) = apply(&h, &user, &[host], &[template]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let client = h.pool.get().await.unwrap();
+    let derived: Uuid = client
+        .query_one(
+            "SELECT item_id FROM items WHERE template_item_id = $1",
+            &[&source],
+        )
+        .await
+        .unwrap()
+        .get(0);
+
+    let (status, body) = send(
+        h.request(
+            Method::PUT,
+            &format!("/api/v1/items/{source}/template"),
+            &user,
+        )
+        .json(&template_item(
+            json!({"max_retries": 5, "clamp_to_schedule": false}),
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let read = item(&h, &user, derived).await;
+    assert_eq!(read["retry"], Value::Null);
+    assert_eq!(read["resolved_retry"]["max_retries"], 5);
+    assert_eq!(read["resolved_retry"]["clamp_to_schedule"], false);
+    assert_eq!(read["resolved_retry"]["initial_interval"], 30000);
+
+    client
+        .execute(
+            "UPDATE items SET retry = '{\"max_retries\": 0}'::jsonb WHERE item_id = $1",
+            &[&derived],
+        )
+        .await
+        .unwrap();
+    let read = item(&h, &user, derived).await;
+    assert_eq!(read["resolved_retry"], json!({"max_retries": 0}));
+
+    client
+        .execute(
+            "UPDATE items SET retry = NULL WHERE item_id = $1",
+            &[&derived],
+        )
+        .await
+        .unwrap();
+    let (status, body) = send(
+        h.request(Method::POST, "/api/v1/templates/unapply", &user)
+            .json(&json!({"unapply_list": [
+                {"host_id": host, "template_id": template, "keep_items": true},
+            ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let read = item(&h, &user, derived).await;
+    assert_eq!(read["template_item_id"], Value::Null);
+    assert_eq!(read["retry"]["max_retries"], 5, "{read}");
+}

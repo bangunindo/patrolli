@@ -133,6 +133,12 @@ monitor::WorkerGroup   (snmp, snmp_walk, prometheus_scrape,         │
   (OPL for now, keyed by language) on otel-arrow's query engine — each processor worker keeps its own
   lazily planned engine per processor, see `processor::transform`). The enrichment processors share
   their input side (`attr_input`) and their write-back (`attr_write::{Writes, apply}`).
+- **Monitor retries** are per item (`config::item::Retry`, the item's `retry:`, column
+  `items.retry`, inherited whole from the template item; NULL = defaults: two retries 30s apart).
+  `monitor::Worker::fail_unit` decides: a retryable failure waits `Retry::delay` off the schedule,
+  unless `clamp_to_schedule` (default on) finds that at or after the next scheduled check, which
+  then is the next attempt. The jitter is drawn once per check, so a failed SNMP batch comes back
+  as one batch.
 - **Caches** (`cache::*`) are the hot, in-memory view of configuration that the data path reads:
   `item`, `endpoint`, `listener`, `host`, `processor`, `lookup_table`, `dns`. `cache::get_cache()` returns
   the process-wide singletons (each module holds a `LazyLock`); `Cache::new()` builds an isolated one

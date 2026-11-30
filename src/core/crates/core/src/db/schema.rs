@@ -264,6 +264,7 @@ pub enum Items {
     Name,
     Schedule,
     TimeoutMs,
+    Retry,
     LastUpdated,
     Config,
     Labels,

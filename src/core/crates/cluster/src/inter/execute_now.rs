@@ -115,17 +115,14 @@ mod tests {
         Item::new(
             Uuid::now_v7(),
             "test".into(),
-            None,
             Uuid::now_v7(),
-            Schedule::Never,
-            None,
-            Duration::from_secs(1),
-            vec![],
             Config::Dummy(Dummy {
                 payload: DummyPayload::default(),
                 count: 1,
             }),
         )
+        .with_schedule(Schedule::Never)
+        .with_timeout(Duration::from_secs(1))
     }
 
     fn listener_item() -> Item {

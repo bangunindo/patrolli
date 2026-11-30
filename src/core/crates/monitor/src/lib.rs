@@ -36,8 +36,6 @@ use tracing::{Span, debug, error, info, warn};
 use uuid::Uuid;
 
 static MAX_ITEMS_PER_WORKER: usize = 10;
-static MAX_RETRIES: u32 = 3;
-static RETRY_INTERVAL: Duration = Duration::from_secs(30);
 enum MonitorItem {
     Single(cache::item::Entry),
     Batch(Vec<cache::item::Entry>),
@@ -161,6 +159,20 @@ impl Collected {
     }
 }
 
+/// What a failed check does next, decided by [`Worker::fail_unit`].
+#[derive(Clone, Copy)]
+enum Next {
+    /// Another attempt at this instant, off the item's schedule.
+    Retry(Instant),
+    /// No retry for this failure: the next scheduled check.
+    Scheduled,
+    /// A retry was left, but `clamp_to_schedule` found it at or after the
+    /// next scheduled check, which is this instant.
+    Clamped(Instant),
+    /// `max_retries` used up: the next scheduled check.
+    Exhausted,
+}
+
 /// The outcome of one check attempt.
 ///
 /// `Cancelled` is deliberately not an [`Error`]: shutdown used to arrive as
@@ -191,11 +203,12 @@ impl Error {
         }
     }
 
-    /// Whether waiting `RETRY_INTERVAL` and trying again could plausibly help.
+    /// Whether waiting and trying again could plausibly help, whatever the
+    /// item's `retry` settings allow.
     ///
     /// `Config` and `Internal` need a human. `Auth` and `NotSupported` are the
     /// judgement calls: a rejected community or an OID outside the agent's VACM
-    /// view will not start working within 90 seconds, so retrying them only
+    /// view will not start working within a retry window, so retrying them only
     /// delays the item's next real check and hides the actionable state behind
     /// `Retrying`.
     fn retryable(&self) -> bool {
@@ -431,6 +444,8 @@ impl Worker {
             },
         };
         let elapsed = started.elapsed();
+        // One draw for the whole check: see `item::Retry::random_spread`.
+        let spread = item::Retry::random_spread();
 
         // Monitors are updated and stats recorded first, then requeued in one
         // pass, so the cache write lock is held only for the requeues.
@@ -482,7 +497,7 @@ impl Worker {
                             .fetch_add(1, Ordering::Relaxed);
                         // A batch check hands its rows over in one piece, and a
                         // failed member has none in it.
-                        pending.push(self.fail_unit(unit, e, &e.to_failure(), elapsed, 0));
+                        pending.push(self.fail_unit(unit, e, &e.to_failure(), elapsed, 0, spread));
                         continue;
                     }
                     let rows = match &per_item {
@@ -507,7 +522,7 @@ impl Worker {
                 // Only a single item streams, so the rows are all its own.
                 let shipped = shipped.load(Ordering::Relaxed);
                 for unit in item.units() {
-                    pending.push(self.fail_unit(unit, &e, &failure, elapsed, shipped));
+                    pending.push(self.fail_unit(unit, &e, &failure, elapsed, shipped, spread));
                 }
             }
             Attempt::Cancelled => {
@@ -534,10 +549,12 @@ impl Worker {
         }
     }
 
-    /// Record `e` against one unit of a check and decide when it runs next: in
-    /// `RETRY_INTERVAL` while retries remain and the kind is worth retrying,
-    /// otherwise on its own schedule. `shipped` is the rows the check had sent
-    /// downstream before it failed.
+    /// Record `e` against one unit of a check and decide when it runs next:
+    /// after the wait its `retry` settings give while retries remain and the
+    /// kind is worth retrying, otherwise on its own schedule. `shipped` is the
+    /// rows the check had sent downstream before it failed, `spread` where in
+    /// its jitter the wait falls (one draw per check, see
+    /// [`item::Retry::random_spread`]).
     fn fail_unit(
         &self,
         unit: &cache::item::Entry,
@@ -545,44 +562,69 @@ impl Worker {
         failure: &Failure,
         elapsed: Duration,
         shipped: u64,
+        spread: f64,
     ) -> item::ItemMonitor {
-        let retryable = e.retryable();
-        if retryable {
-            debug!(item_id = %unit.item.id, error = %e, "monitor item failed");
-        } else {
-            warn!(item_id = %unit.item.id, error = %e, "monitor item failed");
-        }
-
+        let retry = &unit.item.retry;
         let mut monitor = unit.monitor;
-        let retrying = if !retryable {
+        let next = if !e.retryable() {
             // Nothing to gain from waiting — fall straight back to the
             // item's own schedule so the next real check isn't delayed.
-            monitor.retries = 0;
-            false
+            Next::Scheduled
+        } else if retry.max_retries == 0 {
+            Next::Scheduled
+        } else if monitor.retries >= retry.max_retries {
+            Next::Exhausted
         } else {
-            monitor.retries += 1;
-            if monitor.retries < MAX_RETRIES {
-                monitor.next_check = Instant::now() + RETRY_INTERVAL;
-                true
+            let at = Instant::now() + retry.delay(monitor.retries + 1, spread);
+            let mut scheduled = monitor;
+            scheduled.update_next_check(&unit.item.schedule);
+            if retry.clamp_to_schedule && at >= scheduled.next_check {
+                Next::Clamped(scheduled.next_check)
             } else {
+                Next::Retry(at)
+            }
+        };
+
+        match next {
+            Next::Retry(at) => {
+                debug!(item_id = %unit.item.id, error = %e, "monitor item failed");
+                monitor.retries += 1;
+                monitor.next_check = at;
+            }
+            // Left due, so the requeue puts it on its schedule.
+            Next::Scheduled => {
+                warn!(item_id = %unit.item.id, error = %e, "monitor item failed");
+                monitor.retries = 0;
+            }
+            Next::Clamped(scheduled) => {
                 warn!(
                     item_id = %unit.item.id,
                     error = %e,
-                    retries = MAX_RETRIES,
+                    retry_skipped = true,
+                    "monitor item failed"
+                );
+                monitor.retries = 0;
+                monitor.next_check = scheduled;
+            }
+            Next::Exhausted => {
+                debug!(item_id = %unit.item.id, error = %e, "monitor item failed");
+                warn!(
+                    item_id = %unit.item.id,
+                    error = %e,
+                    retries = retry.max_retries,
                     "monitor item retries exhausted"
                 );
                 self.internal_metrics
                     .total_items_retry_dropped
                     .fetch_add(1, Ordering::Relaxed);
                 monitor.retries = 0;
-                false
             }
-        };
+        }
         if let Some(t) = unit.stats.record_failure(
             failure.clone(),
             elapsed,
             monitor.retries.min(u8::MAX as u32) as u8,
-            retrying,
+            matches!(next, Next::Retry(_)),
             shipped,
         ) {
             t.log(&unit.item, Some(failure));
@@ -1300,7 +1342,7 @@ mod tests {
     use std::time::Duration as StdDuration;
 
     /// Retryability is derived from the kind, so this is the table that decides
-    /// whether a failing item waits `RETRY_INTERVAL` or falls back to its own
+    /// whether a failing item waits for a retry or falls back to its own
     /// schedule. Spelled out per kind because getting it wrong is invisible until
     /// production: a non-retryable kind that retries burns three round trips and
     /// hides the actionable state behind `Retrying`.
@@ -1382,21 +1424,194 @@ mod tests {
         timeout: StdDuration,
         config: ItemConfig,
     ) -> cache::item::Entry {
-        let item = item::Item::new(
-            Uuid::now_v7(),
-            "test".into(),
-            endpoint_id,
-            host_id,
-            Schedule::Interval(StdDuration::from_secs(60)),
-            None,
-            timeout,
-            vec![],
-            config,
-        );
+        let mut item = item::Item::new(Uuid::now_v7(), "test".into(), host_id, config)
+            .with_endpoint_id(endpoint_id)
+            .with_schedule(Schedule::Interval(StdDuration::from_secs(60)))
+            .with_timeout(timeout);
+        // These units run at whatever point of their minute the test starts,
+        // so the next slot may be closer than the 30s retry: without this a
+        // test expecting `Retrying` would be clamped now and then.
+        item.retry.clamp_to_schedule = false;
         let id = item.id;
         cache.item.write().insert(item);
         cache.item.write().execute_now(&id).unwrap();
         cache.item.write().pop_due().pop().unwrap()
+    }
+
+    /// A unit on `schedule` with `retry`, to fail by hand with [`fail`].
+    fn retrying_unit(h: &Harness, schedule: Schedule, retry: item::Retry) -> cache::item::Entry {
+        let item = item::Item::new(Uuid::now_v7(), "test".into(), add_host(&h.cache), dummy(1))
+            .with_schedule(schedule)
+            .with_timeout(StdDuration::from_secs(5))
+            .with_retry(retry);
+        let id = item.id;
+        h.cache.item.write().insert(item);
+        h.cache.item.write().execute_now(&id).unwrap();
+        h.cache.item.write().pop_due().pop().unwrap()
+    }
+
+    /// Fail `unit` with a retryable error, as `process_item` would, and carry
+    /// the decision over to its next attempt. Returns how long it waits.
+    fn fail(h: &Harness, unit: &mut cache::item::Entry, spread: f64) -> StdDuration {
+        let e = Error::timeout("no answer");
+        let before = Instant::now();
+        unit.monitor = h
+            .worker
+            .fail_unit(unit, &e, &e.to_failure(), StdDuration::ZERO, 0, spread);
+        unit.monitor.next_check.saturating_duration_since(before)
+    }
+
+    fn retry_dropped(h: &Harness) -> u64 {
+        h.worker
+            .internal_metrics
+            .total_items_retry_dropped
+            .load(Ordering::Relaxed)
+    }
+
+    fn about(wait: StdDuration, secs: u64) -> bool {
+        let want = StdDuration::from_secs(secs);
+        wait >= want && wait < want + StdDuration::from_secs(1)
+    }
+
+    /// What the constants used to say: two retries, 30 seconds apart, then
+    /// back on the schedule.
+    #[tokio::test]
+    async fn the_default_retries_twice_thirty_seconds_apart() {
+        let h = harness();
+        let mut unit = retrying_unit(&h, Schedule::Never, item::Retry::default());
+
+        for retries in 1..=2 {
+            let wait = fail(&h, &mut unit, 0.0);
+            assert!(about(wait, 30), "{wait:?}");
+            assert_eq!(unit.monitor.retries, retries);
+            let snap = unit.stats.snapshot();
+            assert_eq!(snap.state, cache::item::ItemState::Retrying);
+            assert_eq!(snap.retries as u32, retries);
+        }
+        assert_eq!(retry_dropped(&h), 0);
+
+        let due = unit.monitor.next_check;
+        fail(&h, &mut unit, 0.0);
+        assert_eq!(unit.monitor.retries, 0);
+        assert_eq!(unit.monitor.next_check, due, "left for the requeue");
+        assert_eq!(unit.stats.snapshot().state, cache::item::ItemState::Failing);
+        assert_eq!(retry_dropped(&h), 1);
+    }
+
+    #[tokio::test]
+    async fn zero_max_retries_never_retries() {
+        let h = harness();
+        let retry = item::Retry {
+            max_retries: 0,
+            ..Default::default()
+        };
+        let mut unit = retrying_unit(&h, Schedule::Never, retry);
+
+        fail(&h, &mut unit, 0.0);
+
+        assert_eq!(unit.monitor.retries, 0);
+        assert_eq!(unit.stats.snapshot().state, cache::item::ItemState::Failing);
+        assert_eq!(
+            retry_dropped(&h),
+            0,
+            "nothing was retried, so nothing ran out"
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_waits_grow_by_the_multiplier() {
+        let h = harness();
+        let retry = item::Retry {
+            initial_interval: StdDuration::from_secs(10),
+            multiplier: 3.0,
+            max_interval: StdDuration::from_secs(60),
+            max_retries: 3,
+            ..Default::default()
+        };
+        let mut unit = retrying_unit(&h, Schedule::Never, retry);
+
+        for secs in [10, 30, 60] {
+            let wait = fail(&h, &mut unit, 0.0);
+            assert!(about(wait, secs), "{wait:?} for {secs}s");
+        }
+    }
+
+    /// A retry that would not run before the next scheduled check is given
+    /// up: that check is the next attempt.
+    #[tokio::test]
+    async fn a_retry_past_the_schedule_is_clamped() {
+        let h = harness();
+        let every = StdDuration::from_secs(10);
+        let mut unit = retrying_unit(&h, Schedule::Interval(every), item::Retry::default());
+
+        let wait = fail(&h, &mut unit, 0.0);
+
+        assert!(wait <= every, "{wait:?}");
+        assert!(!unit.monitor.is_due(), "already on its next slot");
+        assert_eq!(unit.monitor.retries, 0);
+        assert_eq!(unit.stats.snapshot().state, cache::item::ItemState::Failing);
+        assert_eq!(retry_dropped(&h), 0);
+    }
+
+    #[tokio::test]
+    async fn an_unclamped_retry_runs_past_the_schedule() {
+        let h = harness();
+        let retry = item::Retry {
+            clamp_to_schedule: false,
+            ..Default::default()
+        };
+        let mut unit = retrying_unit(&h, Schedule::Interval(StdDuration::from_secs(10)), retry);
+
+        let wait = fail(&h, &mut unit, 0.0);
+
+        assert!(about(wait, 30), "{wait:?}");
+        assert_eq!(unit.monitor.retries, 1);
+        assert_eq!(
+            unit.stats.snapshot().state,
+            cache::item::ItemState::Retrying
+        );
+    }
+
+    /// The clamp only gives up retries the schedule overtakes: one that fits
+    /// before the next check is still taken.
+    #[tokio::test]
+    async fn a_retry_ahead_of_the_schedule_is_taken() {
+        let h = harness();
+        let retry = item::Retry {
+            initial_interval: StdDuration::from_millis(1),
+            ..Default::default()
+        };
+        // Its phase within the hour is the item id's, so this could only be
+        // clamped in the last millisecond before a slot.
+        let mut unit = retrying_unit(&h, Schedule::Interval(StdDuration::from_hours(1)), retry);
+
+        fail(&h, &mut unit, 0.0);
+
+        assert_eq!(unit.monitor.retries, 1);
+        assert_eq!(
+            unit.stats.snapshot().state,
+            cache::item::ItemState::Retrying
+        );
+    }
+
+    /// One spread for a whole check, so the members of a failed batch come
+    /// back in the same scheduler tick.
+    #[tokio::test]
+    async fn jitter_moves_every_item_of_a_check_alike() {
+        let h = harness();
+        let retry = item::Retry {
+            jitter: 0.5,
+            ..Default::default()
+        };
+        let mut a = retrying_unit(&h, Schedule::Never, retry);
+        let mut b = retrying_unit(&h, Schedule::Never, retry);
+
+        let (short_a, short_b) = (fail(&h, &mut a, -1.0), fail(&h, &mut b, -1.0));
+        assert!(about(short_a, 15), "{short_a:?}");
+        assert!(short_a.abs_diff(short_b) < StdDuration::from_millis(50));
+
+        let long = fail(&h, &mut a, 1.0);
+        assert!(about(long, 45), "{long:?}");
     }
 
     fn dummy(count: usize) -> ItemConfig {

@@ -1502,17 +1502,14 @@ mod tests {
         ItemConfig::new(
             Uuid::now_v7(),
             "test".into(),
-            None,
             Uuid::now_v7(),
-            schedule,
-            None,
-            StdDuration::from_secs(1),
-            vec![],
             Config::Dummy(Dummy {
                 payload: DummyPayload::default(),
                 count: 1,
             }),
         )
+        .with_schedule(schedule)
+        .with_timeout(StdDuration::from_secs(1))
     }
 
     #[test]
@@ -1651,7 +1648,7 @@ mod tests {
 
     /// The regression guard for `requeue` writing the monitor back into the
     /// entry. Without it `retries` resets to the insert-time 0 on every pop, so
-    /// `MAX_RETRIES` is unreachable and a broken item retries forever.
+    /// its `max_retries` is unreachable and a broken item retries forever.
     #[test]
     fn requeue_writes_the_updated_monitor_back() {
         let mut cache = Item::new();

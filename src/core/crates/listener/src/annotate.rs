@@ -991,18 +991,18 @@ mod tests {
         let item = config::item::Item::new(
             item_id,
             "test-item".into(),
-            Some(endpoint_id),
             host_id,
-            config::item::Schedule::Never,
-            Some(listener_id),
-            Duration::from_secs(1),
-            vec![processor_id],
             config::item::Config::Listener(config::item::Listener {
                 match_strategy,
                 expect_every: None,
                 unforwarded: Default::default(),
             }),
-        );
+        )
+        .with_endpoint_id(Some(endpoint_id))
+        .with_listener_id(Some(listener_id))
+        .with_schedule(config::item::Schedule::Never)
+        .with_timeout(Duration::from_secs(1))
+        .with_processors(vec![processor_id]);
         cache.item.write().insert(item.clone());
         {
             let mut lis = cache.listener.write();

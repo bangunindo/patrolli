@@ -15,7 +15,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use patrolli::config::item::{Config, Item, Schedule};
+use patrolli::config::item::{Config, Item, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -36,12 +36,21 @@ pub struct UpdateTemplateItemRequest {
     pub name: Option<String>,
     pub schedule: Option<String>,
     pub timeout_ms: Option<i32>,
+    /// How a failed check is retried. Null takes the defaults, or, on an item
+    /// derived from a template item, inherits the template item's.
+    #[serde(default)]
+    pub retry: Option<Retry>,
     pub config: Option<Config>,
     pub labels: serde_json::Value,
 }
 
 impl UpdateTemplateItemRequest {
     pub fn validate(&self) -> anyhow::Result<()> {
+        // On its own: the item below is only built when a config is given.
+        if let Some(mut retry) = self.retry {
+            retry.validate()?;
+        }
+
         if let Some(name) = &self.name
             && name.trim().is_empty()
         {
@@ -54,14 +63,11 @@ impl UpdateTemplateItemRequest {
             let mut item = Item::new(
                 Uuid::now_v7(), // placeholder
                 self.name.clone().unwrap_or_default().to_smolstr(),
-                None,
                 Uuid::now_v7(), // placeholder
-                schedule,
-                None,
-                Duration::from_millis(self.timeout_ms.unwrap_or(0) as u64),
-                vec![],
                 config.clone(),
-            );
+            )
+            .with_schedule(schedule)
+            .with_timeout(Duration::from_millis(self.timeout_ms.unwrap_or(0) as u64));
             item.validate()?;
         }
 
@@ -188,6 +194,10 @@ pub async fn update_template_item(
         .value(Items::Name, payload.name.clone())
         .value(Items::Schedule, payload.schedule.clone())
         .value(Items::TimeoutMs, payload.timeout_ms)
+        .value(
+            Items::Retry,
+            crate::handlers::items::retry_value(payload.retry).ctx("serialize retry")?,
+        )
         .value(Items::LastUpdated, now)
         .value(
             Items::Config,

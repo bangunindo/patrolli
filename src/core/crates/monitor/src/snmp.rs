@@ -1003,14 +1003,11 @@ mod tests {
         let item = Item::new(
             Uuid::now_v7(),
             "test".into(),
-            None,
             Uuid::now_v7(),
-            patrolli::config::item::Schedule::Never,
-            None,
-            Duration::from_secs(1),
-            vec![],
             ItemConfig::Snmp(config.clone()),
-        );
+        )
+        .with_schedule(patrolli::config::item::Schedule::Never)
+        .with_timeout(Duration::from_secs(1));
         (cache::item::Entry::new(item), config)
     }
 

@@ -10,7 +10,7 @@ use crate::state::AppState;
 use axum::{extract::State, http::StatusCode};
 use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
-use patrolli::config::item::ItemKind;
+use patrolli::config::item::{ItemKind, Retry};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::{ItemColumn, ItemParams, items};
 use patrolli::db::schema::{AdmStatus, HostTemplates, Templates, default_adm_status};
@@ -50,6 +50,9 @@ pub struct ListItemResponseInner {
     pub name: Option<String>,
     pub schedule: Option<String>,
     pub timeout_ms: Option<i32>,
+    /// What this item sets itself: null takes the defaults, or inherits.
+    #[schema(value_type = Option<Retry>)]
+    pub retry: Option<serde_json::Value>,
     #[serde(serialize_with = "serialize_utc_as_local")]
     pub last_updated: DateTime<Utc>,
     pub labels: Option<serde_json::Value>,
@@ -65,6 +68,9 @@ pub struct ListItemResponseInner {
     pub resolved_name: Option<String>,
     pub resolved_schedule: Option<String>,
     pub resolved_timeout_ms: Option<i32>,
+    /// What applies after template inheritance; null is the defaults.
+    #[schema(value_type = Option<Retry>)]
+    pub resolved_retry: Option<serde_json::Value>,
     pub resolved_outputs: Option<Vec<Option<Uuid>>>,
     pub root_item_id: Uuid,
     pub root_template_id: Option<Uuid>,
@@ -96,6 +102,7 @@ impl TryFrom<&tokio_postgres::Row> for ListItemResponseInner {
             name: row.try_get(ItemColumn::Name.as_str())?,
             schedule: row.try_get(ItemColumn::Schedule.as_str())?,
             timeout_ms: row.try_get(ItemColumn::TimeoutMs.as_str())?,
+            retry: row.try_get(ItemColumn::Retry.as_str())?,
             last_updated: row.try_get(ItemColumn::LastUpdated.as_str())?,
             labels: row.try_get(ItemColumn::Labels.as_str())?,
 
@@ -110,6 +117,7 @@ impl TryFrom<&tokio_postgres::Row> for ListItemResponseInner {
             resolved_name: row.try_get(ItemColumn::ResolvedName.as_str())?,
             resolved_schedule: row.try_get(ItemColumn::ResolvedSchedule.as_str())?,
             resolved_timeout_ms: row.try_get(ItemColumn::ResolvedTimeoutMs.as_str())?,
+            resolved_retry: row.try_get(ItemColumn::ResolvedRetry.as_str())?,
             resolved_outputs: row.try_get(ItemColumn::ResolvedOutputs.as_str())?,
             root_item_id: row.try_get(ItemColumn::RootItemId.as_str())?,
             root_template_id: row.try_get(ItemColumn::RootTemplateId.as_str())?,
@@ -232,6 +240,7 @@ pub async fn list_items(
         ItemColumn::Name,
         ItemColumn::Schedule,
         ItemColumn::TimeoutMs,
+        ItemColumn::Retry,
         ItemColumn::LastUpdated,
         // ItemColumn::Config,
         ItemColumn::Labels,
@@ -246,6 +255,7 @@ pub async fn list_items(
         ItemColumn::ResolvedName,
         ItemColumn::ResolvedSchedule,
         ItemColumn::ResolvedTimeoutMs,
+        ItemColumn::ResolvedRetry,
         // ItemColumn::ResolvedConfig,
         // ItemColumn::ResolvedConfigEmbed,
         ItemColumn::ResolvedOutputs,

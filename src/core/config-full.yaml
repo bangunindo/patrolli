@@ -1218,6 +1218,23 @@ processors:
 #   schedule: integer seconds ("60"), cron ("0 */5 * * * *"), or "never".
 #             Default 300s.
 #   timeout:  milliseconds per check. Default 1000.
+#   retry:    how a monitor item retries a failed check (timeouts, unreachable
+#             targets; a bad config or a rejected credential is never retried).
+#             Optional; the defaults are two retries 30s apart.
+#               initial_interval:  ms before the first retry. Default 30000.
+#               max_retries:       retries after the first failure, 0-255.
+#                                  0 = never retry. Default 2.
+#               multiplier:        growth of the wait per retry, >= 1. Default 1.
+#               max_interval:      ms, the longest wait. 0 = no cap (default).
+#               jitter:            randomize each wait by this ratio either way,
+#                                  0 <= jitter < 1. Default 0.
+#               clamp_to_schedule: default true. A retry that would run at or
+#                                  after the next scheduled check is given up:
+#                                  the item goes failing and that check is its
+#                                  next attempt. So with the defaults, an item
+#                                  scheduled every 30s or less never retries.
+#                                  false takes the retry anyway: the item is
+#                                  off its schedule for as long as it retries.
 # ──────────────────────────────────────────────────────────────────────────────
 items:
   # ── Listener item for the internal_metrics listener above: every report
@@ -1296,6 +1313,13 @@ items:
     endpoint_id: 019c65dc-3e74-70a2-875c-6035bf8990f6
     schedule: "60"
     timeout: 5000
+    retry:
+      initial_interval: 5000
+      max_retries: 3
+      multiplier: 2
+      max_interval: 20000
+      jitter: 0.1
+      clamp_to_schedule: true
     processors:
       - 019c98c8-5512-70a2-906e-7ccd03618702
     config:
