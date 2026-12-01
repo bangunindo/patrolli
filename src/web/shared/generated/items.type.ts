@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.5
+ * OpenAPI spec version: 0.1.0-beta.15
  */
 import * as zod from 'zod'
 
@@ -145,7 +145,7 @@ export const DeleteItemResponse = ResponseDataTupleUnit
 
 /**
  * Only accepts items on a host that are derived from a template item. name,
- * schedule, timeout_ms and config are optional: leave them null to keep
+ * schedule, timeout_ms, retry and config are optional: leave them null to keep
  * inheriting the template item's value, or set them to override it. A config
  * override cannot change the item type.
  * @summary Update an applied template item by ID
@@ -176,7 +176,8 @@ export const UpdateHostItemResponse = ResponseDataUpdateHostItemRequest
  * endpoint association. An item linked from another template inherits name,
  * schedule, timeout_ms and config: leave them null to keep inheriting, or set
  * them to override. On a template item that is not linked to a template they
- * are mandatory. A config cannot change the item type, not even on a template
+ * are mandatory. retry is inherited as well, and is never mandatory: null on
+ * a template item that is not linked takes the defaults. A config cannot change the item type, not even on a template
  * item that is not linked to a template, since the items derived from it keep
  * their own type.
  * @summary Update a template item by ID
