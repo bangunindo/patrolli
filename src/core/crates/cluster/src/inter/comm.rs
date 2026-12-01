@@ -185,6 +185,13 @@ pub struct CaptureStream {
     _guard: DropGuard,
 }
 
+/// The answers to an item-stats query, one per node, see [`InterComm::item_stats`].
+pub struct ItemStatsStream {
+    pub receiver: Receiver<ItemStats>,
+    /// Cancels the peer calls still out when the stream is dropped.
+    _guard: DropGuard,
+}
+
 /// One node's answer to an item-stats query.
 ///
 /// Doesn't need serde/toschema, this will be used to integrate to existing
@@ -359,7 +366,8 @@ impl InterComm {
         }
     }
 
-    /// Item stats from every node in the cluster, one element per node.
+    /// Item stats from every node in the cluster, one element per node, each
+    /// handed over as soon as its node has answered.
     ///
     /// This node answers first and from its own cache — it holds stats like any other
     /// node, and the caller asking it shouldn't get an answer that omits it. An
@@ -368,54 +376,56 @@ impl InterComm {
     /// rather than an item problem.
     ///
     /// Self comes first; peers follow in the order they finish. Every element names
-    /// its node, so a caller wanting a stable order sorts on `node_id`.
+    /// its node, so a caller wanting a stable order sorts on `node_id`. The receiver
+    /// disconnects once every node has answered or run into `timeout`, and dropping
+    /// the stream cancels the peer calls still out.
     ///
-    /// An empty `item_ids` asks for nothing, so it returns an empty `Vec` without
-    /// contacting any node.
+    /// An empty `item_ids` asks for nothing, so its stream is already over, with no
+    /// node contacted. A malformed id fails the call itself.
     pub async fn item_stats(
         &self,
         req: ItemStatsRequest,
         timeout: Duration,
-    ) -> Result<Vec<ItemStats>> {
+    ) -> Result<ItemStatsStream> {
+        let token = CancellationToken::new();
         if req.item_ids.is_empty() {
-            return Ok(Vec::new());
+            let (_, receiver) = flume::bounded(0);
+            return Ok(ItemStatsStream {
+                receiver,
+                _guard: token.drop_guard(),
+            });
         }
         // Locally first, so a malformed id fails the whole call here rather than
         // reaching every peer as a request none of them can serve.
-        let mut out = vec![item_stats::local_stats(
-            self.node_id,
-            &self.conf_cache.item,
-            &req,
-        )?];
+        let local = item_stats::local_stats(self.node_id, &self.conf_cache.item, &req)?;
 
-        let mut joins = JoinSet::new();
-        {
-            // Scoped to the spawn loop. It's a tokio `RwLock`, and holding it across
-            // the peer streams would stall `add`/`remove` for the whole fan-out.
-            let clients = self.clients.read().await;
-            out.reserve(clients.len());
-            for client in clients.values() {
-                let (node_id, transport, bearer) = (
-                    client.node_id,
-                    client.transport.clone(),
-                    client.bearer.clone(),
-                );
-                let req = req.clone();
-                joins.spawn(async move {
-                    peer_item_stats(node_id, transport, bearer, req, timeout).await
-                });
-            }
+        // Scoped to the spawn loop. It's a tokio `RwLock`, and holding it across
+        // the peer streams would stall `add`/`remove` for the whole fan-out.
+        let clients = self.clients.read().await;
+        // A slot per answer: no send waits on the caller, so a slow reader holds
+        // no peer call open past its answer.
+        let (sender, receiver) = flume::bounded(clients.len() + 1);
+        let _ = sender.try_send(local);
+        for client in clients.values() {
+            let (node_id, transport, bearer) = (
+                client.node_id,
+                client.transport.clone(),
+                client.bearer.clone(),
+            );
+            let (req, sender, token) = (req.clone(), sender.clone(), token.clone());
+            // Only these tasks hold a sender, so the stream ends with the last of
+            // them.
+            tokio::spawn(async move {
+                let fetch = peer_item_stats(node_id, transport, bearer, req, timeout);
+                if let Some(stats) = token.run_until_cancelled(fetch).await {
+                    let _ = sender.try_send(stats);
+                }
+            });
         }
-
-        while let Some(joined) = joins.join_next().await {
-            match joined {
-                Ok(stats) => out.push(stats),
-                // A panicked task loses which node it was for, so this can't be
-                // attributed. Better surfaced than silently short by one.
-                Err(e) => warn!(error = %e, "item stats task failed"),
-            }
-        }
-        Ok(out)
+        Ok(ItemStatsStream {
+            receiver,
+            _guard: token.drop_guard(),
+        })
     }
 
     /// Run a monitor item at once, on whichever node monitors it, and return
@@ -564,7 +574,7 @@ impl InterComm {
 /// Ask one peer for its item stats and fold its stream into a single answer.
 ///
 /// Takes the channel and bearer by value rather than borrowing an `InterCommClient`,
-/// because the fan-out runs these on a `JoinSet` and so needs `'static` futures. Both
+/// because the fan-out runs these on spawned tasks and so needs `'static` futures. Both
 /// clones are cheap: a `Channel` is a handle, and `Bearer` holds one header value.
 ///
 /// Never returns an error — every failure becomes `error` on the answer, so a bad peer
@@ -1051,6 +1061,110 @@ mod tests {
     use tonic::Request;
     use tonic::service::Interceptor;
     use uuid::Uuid;
+
+    /// `InterComm::item_stats` as a stream: this node first, then each peer, then
+    /// the end.
+    mod item_stats_stream {
+        use super::super::{InterComm, InterCommManager};
+        use patrolli::common::internal_metrics::INTERNAL_METRICS;
+        use patrolli::{cache, config};
+        use patrolli_proto::v1::ItemStatsRequest;
+        use std::sync::Arc;
+        use std::time::Duration;
+        use uuid::Uuid;
+
+        const TIMEOUT: Duration = Duration::from_secs(5);
+
+        fn comm(node_id: Uuid) -> Arc<InterComm> {
+            let (_admin, processor_sender) = patrolli::chan::new(
+                Duration::from_secs(60),
+                INTERNAL_METRICS.processor_channel.clone(),
+            );
+            let (_forward_tx, forward_rx) = flume::unbounded();
+            InterComm::new(
+                forward_rx,
+                config::cluster::InterNode::default(),
+                node_id,
+                "local".to_string(),
+                cache::Cache::new(),
+                processor_sender,
+            )
+            .unwrap()
+        }
+
+        fn request(ids: &[Uuid]) -> ItemStatsRequest {
+            ItemStatsRequest {
+                item_ids: ids.iter().map(|id| id.as_bytes().to_vec().into()).collect(),
+                ..Default::default()
+            }
+        }
+
+        #[tokio::test]
+        async fn empty_ids_end_the_stream_at_once() {
+            let comm = comm(Uuid::now_v7());
+            let stream = comm.item_stats(request(&[]), TIMEOUT).await.unwrap();
+            assert!(stream.receiver.recv_async().await.is_err());
+        }
+
+        #[tokio::test]
+        async fn malformed_id_fails_the_call() {
+            let comm = comm(Uuid::now_v7());
+            let req = ItemStatsRequest {
+                item_ids: vec![vec![1u8, 2, 3].into()],
+                ..Default::default()
+            };
+            assert!(comm.item_stats(req, TIMEOUT).await.is_err());
+        }
+
+        #[tokio::test]
+        async fn this_node_answers_first_then_each_peer() {
+            let node_id = Uuid::now_v7();
+            let peer_id = Uuid::now_v7();
+            let comm = comm(node_id);
+            // an address nothing listens on
+            let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = closed.local_addr().unwrap().to_string();
+            drop(closed);
+            comm.add(peer_id, addr).await.unwrap();
+
+            let stream = comm
+                .item_stats(request(&[Uuid::now_v7()]), TIMEOUT)
+                .await
+                .unwrap();
+            let local = stream.receiver.recv_async().await.unwrap();
+            assert_eq!(local.node_id, node_id);
+            assert!(local.error.is_none());
+            assert!(local.since.is_some());
+
+            let peer = stream.receiver.recv_async().await.unwrap();
+            assert_eq!(peer.node_id, peer_id);
+            assert!(peer.error.is_some(), "an unreachable peer is still named");
+
+            assert!(stream.receiver.recv_async().await.is_err());
+        }
+
+        #[tokio::test]
+        async fn dropping_the_stream_cancels_the_peer_calls() {
+            let peer_id = Uuid::now_v7();
+            let comm = comm(Uuid::now_v7());
+            // accepts and never answers, so only the cancel can end the call
+            let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            comm.add(peer_id, silent.local_addr().unwrap().to_string())
+                .await
+                .unwrap();
+
+            let stream = comm
+                .item_stats(request(&[Uuid::now_v7()]), Duration::from_secs(3600))
+                .await
+                .unwrap();
+            let receiver = stream.receiver.clone();
+            receiver.recv_async().await.unwrap();
+            drop(stream);
+            // the peer task gives its sender up without an answer
+            let ended = tokio::time::timeout(TIMEOUT, receiver.recv_async()).await;
+            assert!(ended.expect("the peer call outlived the stream").is_err());
+        }
+    }
 
     /// The bridge with rows it cannot hand to their owner: each row's item
     /// decides what becomes of them on this node.

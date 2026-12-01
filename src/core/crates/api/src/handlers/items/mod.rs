@@ -237,7 +237,7 @@ pub(crate) async fn collect_item_stats(
             .collect(),
         ..Default::default()
     };
-    let list_item_stats = match state.inter_comm.item_stats(req, req_timeout).await {
+    let stream = match state.inter_comm.item_stats(req, req_timeout).await {
         Ok(v) => v,
         Err(e) => {
             // A peer that cannot answer costs us stats for this response, not correctness.
@@ -247,7 +247,9 @@ pub(crate) async fn collect_item_stats(
     };
 
     let mut out = HashMap::new();
-    for s in list_item_stats {
+    // Until the stats are pushed as they arrive, wait for every node: the
+    // receiver disconnects once the last one has answered or timed out.
+    while let Ok(s) = stream.receiver.recv_async().await {
         // only trust stats if `since` is set and `error` is None
         let trusted_since = match (s.since, &s.error) {
             (Some(_), Some(error)) => {
