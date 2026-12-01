@@ -29,6 +29,10 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Deserialize, IntoParams, ToSchema)]
 #[into_params(parameter_in = Query)]
 pub struct ListEndpointRequest {
+    /// Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.
+    #[param(value_type = Option<i16>)]
+    #[schema(value_type = Option<i16>)]
+    pub adm_status: Option<AdmStatus>,
     pub host_ids: Option<Vec<Uuid>>,
     pub endpoint_ids: Option<Vec<Uuid>>,
     pub name: Option<String>,
@@ -133,6 +137,12 @@ pub async fn list_endpoints(
             Expr::col((HostEndpoints::Table, HostEndpoints::HostId))
                 .equals((Hosts::Table, Hosts::HostId)),
         );
+
+    if let Some(adm_status) = params.adm_status {
+        query.and_where(
+            Expr::col((HostEndpoints::Table, HostEndpoints::AdmStatus)).eq(adm_status as i16),
+        );
+    }
 
     if let Some(name) = &params.name {
         query.and_where(

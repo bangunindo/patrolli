@@ -189,9 +189,6 @@ impl InternalMetricsListener {
             })
             .await;
         }
-        self.internal_metrics
-            .total_time_spent
-            .fetch_add(n.elapsed().as_nanos() as u64, Ordering::Relaxed);
     }
 
     /// Reports every `interval` until cancelled, continuing the schedule the
@@ -201,17 +198,39 @@ impl InternalMetricsListener {
         let start = emitter.next.unwrap_or_else(Instant::now);
         let mut ticker = interval_at(start, self.interval);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut idle = idle_tick();
         loop {
+            let n = Instant::now();
             tokio::select! {
                 biased;
                 _ = token.cancelled() => return,
                 due = ticker.tick() => {
+                    self.waited(n);
                     emitter.next = Some(due + self.interval);
                     self.report(&mut emitter.baseline).await;
                 }
+                _ = idle.tick() => self.waited(n),
             }
+            self.internal_metrics
+                .total_time_spent
+                .fetch_add(n.elapsed().as_nanos() as u64, Ordering::Relaxed);
         }
     }
+
+    /// Books a wait that began at `since` and just ended.
+    fn waited(&self, since: Instant) {
+        self.internal_metrics
+            .receive_wait_time
+            .fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    }
+}
+
+/// Ends a wait every [`super::IDLE_TICK`], so the time between two reports
+/// (or spent queued behind the emitter) is booked as it passes.
+fn idle_tick() -> tokio::time::Interval {
+    let mut idle = interval_at(Instant::now() + super::IDLE_TICK, super::IDLE_TICK);
+    idle.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    idle
 }
 
 #[async_trait]
@@ -222,10 +241,26 @@ impl super::Listener for InternalMetricsListener {
             .total_workers
             .fetch_add(1, Ordering::Relaxed);
         info!("starting listener");
-        tokio::select! {
-            biased;
-            _ = token.cancelled() => {}
-            mut emitter = self.emitter.lock() => self.emit(&token, &mut emitter).await,
+        // every worker but the emitter waits here, and that is a wait too
+        let mut idle = idle_tick();
+        loop {
+            let n = Instant::now();
+            tokio::select! {
+                biased;
+                _ = token.cancelled() => break,
+                mut emitter = self.emitter.lock() => {
+                    self.waited(n);
+                    self.internal_metrics
+                        .total_time_spent
+                        .fetch_add(n.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    self.emit(&token, &mut emitter).await;
+                    break;
+                }
+                _ = idle.tick() => self.waited(n),
+            }
+            self.internal_metrics
+                .total_time_spent
+                .fetch_add(n.elapsed().as_nanos() as u64, Ordering::Relaxed);
         }
         info!("listener stopped");
         self.internal_metrics
@@ -498,6 +533,23 @@ mod tests {
         sleep(INTERVAL).await;
         assert!(h.payloads().is_empty());
         stop(worker).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_worker_books_its_wait_between_reports() {
+        let h = Harness::new(InternalMetricsSignal::Log, false).await;
+        let emitting = h.spawn();
+        let queued = h.spawn();
+        // well inside the first interval: nothing but the idle tick ends a wait
+        sleep(INTERVAL / 2).await;
+        let metrics = h.listener.metrics().await;
+        assert_eq!(metrics.total_workers, 2);
+        let per_worker = INTERVAL / 2 - crate::IDLE_TICK;
+        assert!(metrics.receive_wait_time >= per_worker * 2);
+        assert!(metrics.receive_wait_time <= metrics.total_time_spent);
+        assert!(metrics.total_time_spent <= INTERVAL);
+        stop(emitting).await;
+        stop(queued).await;
     }
 
     #[tokio::test(start_paused = true)]

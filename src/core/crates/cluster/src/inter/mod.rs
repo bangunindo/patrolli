@@ -17,5 +17,5 @@ pub use link::LinkProbe;
 
 pub use comm::{
     Bearer, CaptureStream, FORWARDER_CHANNEL_NAME, InterComm, InterCommManager, InterCommServer,
-    InterCommService, MAX_GRPC_MESSAGE_SIZE,
+    InterCommService, ItemStatsStream, MAX_GRPC_MESSAGE_SIZE,
 };

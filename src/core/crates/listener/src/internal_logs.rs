@@ -65,6 +65,7 @@ struct Capture {
     active: Option<(Registration, flume::Receiver<Arc<LogEvent>>)>,
     /// Drops booked by registrations already released, so the reported
     /// counter stays monotonic across a worker count going to 0 and back.
+    /// Events still queued when the last worker left are among them.
     retired_dropped: u64,
 }
 
@@ -79,9 +80,13 @@ impl Drop for CaptureGuard<'_> {
         let mut capture = self.capture.lock();
         capture.workers -= 1;
         if capture.workers == 0
-            && let Some((registration, _)) = capture.active.take()
+            && let Some((registration, rx)) = capture.active.take()
         {
-            capture.retired_dropped += registration.dropped();
+            let dropped = registration.dropped();
+            // unregisters, so nothing is queued past this point: what the
+            // last worker's bounded drain left behind is never sent
+            drop(registration);
+            capture.retired_dropped += dropped + rx.len() as u64;
         }
     }
 }
@@ -295,34 +300,47 @@ impl super::Listener for InternalLogsListener {
         // armed by the first row of a batch, cleared by every flush
         let mut deadline: Option<Instant> = None;
 
-        loop {
+        let mut running = true;
+        while running {
             let n = Instant::now();
+            // the batch deadline, or the idle tick that books a quiet wait
+            let idle = n + super::IDLE_TICK;
+            let wake = deadline.map_or(idle, |d| d.min(idle));
             tokio::select! {
                 biased;
                 _ = token.cancelled() => {
                     debug!("stopping listener");
                     self.drain(&mut batch, &rx).await;
-                    break;
+                    running = false;
                 }
-                _ = sleep_until(deadline.unwrap_or(n)), if deadline.is_some() => {
-                    self.send_batch(&mut batch).await;
-                    deadline = None;
+                _ = sleep_until(wake) => {
+                    self.internal_metrics
+                        .receive_wait_time
+                        .fetch_add(n.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    if deadline.is_some_and(|d| d <= wake) {
+                        self.send_batch(&mut batch).await;
+                        deadline = None;
+                    }
                 }
                 res = rx.recv_async() => {
                     self.internal_metrics
                         .receive_wait_time
                         .fetch_add(n.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                    let Ok(ev) = res else {
-                        // the sender lives in the registration this worker holds
-                        warn!("capture channel closed unexpectedly");
-                        break;
-                    };
-                    self.push(&mut batch, &ev);
-                    if batch.num_rows() >= self.batch_size {
-                        self.send_batch(&mut batch).await;
-                        deadline = None;
-                    } else if deadline.is_none() {
-                        deadline = Some(Instant::now() + self.batch_timeout);
+                    match res {
+                        Ok(ev) => {
+                            self.push(&mut batch, &ev);
+                            if batch.num_rows() >= self.batch_size {
+                                self.send_batch(&mut batch).await;
+                                deadline = None;
+                            } else if deadline.is_none() {
+                                deadline = Some(Instant::now() + self.batch_timeout);
+                            }
+                        }
+                        Err(_) => {
+                            // the sender lives in the registration this worker holds
+                            warn!("capture channel closed unexpectedly");
+                            running = false;
+                        }
                     }
                 }
             }
@@ -345,7 +363,11 @@ impl super::Listener for InternalLogsListener {
             .active
             .as_ref()
             .map_or(0, |(registration, _)| registration.dropped());
-        metrics.total_items_dropped += capture.retired_dropped + active;
+        let dropped = capture.retired_dropped + active;
+        // an event the buffer had no room for was captured all the same:
+        // `total_items` is everything captured, as for the other listeners
+        metrics.total_items += dropped;
+        metrics.total_items_dropped += dropped;
         metrics
     }
 }
@@ -668,6 +690,20 @@ mod tests {
         assert!(h.payloads().is_empty());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_listener_books_its_wait() {
+        let h = Harness::new(InternalLogs::default()).await;
+        let worker = h.spawn().await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        // read while the worker still runs: no event ever ended its wait
+        let metrics = h.listener.metrics().await;
+        assert!(metrics.receive_wait_time >= Duration::from_secs(9));
+        assert!(metrics.receive_wait_time <= metrics.total_time_spent);
+        assert!(metrics.total_time_spent <= Duration::from_secs(10));
+        stop(worker).await;
+        assert!(h.payloads().is_empty());
+    }
+
     #[tokio::test]
     async fn workers_share_one_registration_and_deliver_once() {
         let h = Harness::new(InternalLogs::default()).await;
@@ -727,10 +763,40 @@ mod tests {
         stop(worker).await;
 
         let metrics = h.listener.metrics().await;
+        assert_eq!(metrics.total_items, 8);
         assert_eq!(metrics.total_items_dropped, 6);
         assert_eq!(metrics.total_items_succeeded, 2);
         assert_eq!(metrics.total_records_sent, 2);
         assert_eq!(metrics.total_workers, 0);
+    }
+
+    #[tokio::test]
+    async fn events_left_queued_by_the_last_worker_count_as_dropped() {
+        let h = Harness::new(InternalLogs::default()).await;
+        // a worker that leaves without draining, as an aborted one does
+        let (guard, _rx) = h.listener.acquire();
+        for _ in 0..3 {
+            tracing::info!(target: "patrolli::x", "never sent");
+        }
+        drop(guard);
+        assert_eq!(h.export.subscriptions(), 0);
+        let metrics = h.listener.metrics().await;
+        assert_eq!(metrics.total_items, 3);
+        assert_eq!(metrics.total_items_dropped, 3);
+        assert_eq!(metrics.total_items_succeeded, 0);
+    }
+
+    // not paused: the loop is timed on tokio's clock, the work on the real one
+    #[tokio::test]
+    async fn the_stop_time_drain_is_part_of_the_time_spent() {
+        let h = Harness::new(InternalLogs::default()).await;
+        let worker = h.spawn().await;
+        tracing::info!(target: "patrolli::x", "last words");
+        stop(worker).await;
+        let metrics = h.listener.metrics().await;
+        assert_eq!(metrics.total_records_sent, 1);
+        assert!(metrics.total_time_spent >= metrics.engine_time_spent);
+        assert!(metrics.total_time_spent >= metrics.send_wait_time);
     }
 
     #[tokio::test]

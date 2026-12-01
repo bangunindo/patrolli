@@ -44,6 +44,10 @@ const SUPERVISE_INTERVAL: Duration = Duration::from_secs(1);
 /// it holds and for the workers to deliver it. Past it the workers are aborted
 /// and the rest is dropped, so a stuck pipeline cannot hold shutdown.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest a worker with nothing to receive stays in one wait before it books
+/// the time as `receive_wait_time`. A wait is only counted once it ends, so
+/// without this a quiet listener would report no wait at all, or one lump.
+const IDLE_TICK: Duration = Duration::from_secs(1);
 
 #[derive(Error, Debug)]
 pub enum ListenerError {
