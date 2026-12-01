@@ -31,3 +31,4 @@ overrides:
     '@vue/server-renderer': 3.5.43
     markdown-it: 14.3.3
     serialize-javascript: 7.1.4
+    cross-spawn: 7.1.2
