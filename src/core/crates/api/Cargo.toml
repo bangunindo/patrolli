@@ -48,6 +48,3 @@ reqwest.workspace = true
 
 [dev-dependencies]
 rsa = "0.10.0"
-flume.workspace = true
-futures-util.workspace = true
-tokio-tungstenite = "0.29.0"

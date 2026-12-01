@@ -195,7 +195,3 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
     drop(round);
     let _ = timeout(SEND_TIMEOUT, socket.send(Message::Close(None))).await;
 }
-
-#[cfg(test)]
-#[path = "subscribe_stats_tests.rs"]
-mod tests;

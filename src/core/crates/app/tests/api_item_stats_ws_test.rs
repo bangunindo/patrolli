@@ -2,21 +2,28 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::*;
-use crate::jwt::Jwt;
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+
 use futures_util::{SinkExt, StreamExt};
 use patrolli::{cache::Cache, common::internal_metrics::INTERNAL_METRICS, config};
 use patrolli::{config::sensitive::SecretKeys, db::Pool};
-use patrolli_cluster::inter::InterCommManager;
+use patrolli_api::{create_router, jwt::Jwt, state::AppState};
+use patrolli_cluster::inter::{InterComm, InterCommManager};
 use serde_json::{Value, json};
 use tokio::{
     net::{TcpListener, TcpStream},
     task::JoinHandle,
+    time::timeout,
 };
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
     tungstenite::{Message as WireMessage, client::IntoClientRequest},
 };
+use uuid::Uuid;
+
+const REFRESH: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_MESSAGE_SIZE: usize = 16 * 1024;
 
 type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -75,7 +82,7 @@ impl Server {
         let keys = Arc::new(
             SecretKeys::parse(Some("test:stats-test-secret-0123456789"), Some("test")).unwrap(),
         );
-        let app = crate::create_router(
+        let app = create_router(
             AppState::new(pool, cache.clone(), comm.clone(), jwt, keys),
             &None,
         );
@@ -152,7 +159,7 @@ async fn upgrade_requires_bearer_authentication() {
         }
         match connect_async(request).await {
             Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
-                assert_eq!(response.status(), http::StatusCode::UNAUTHORIZED);
+                assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
             }
             result => panic!("expected unauthorized upgrade, got {result:?}"),
         }
