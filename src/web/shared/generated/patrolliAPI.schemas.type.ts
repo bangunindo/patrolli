@@ -748,7 +748,11 @@ export type BmpListenerOutput = zod.output<typeof BmpListener>
 
 export const bgpListenerBgpDefault = null
 export const bgpListenerBmpDefault = null
-export const bgpListenerEventsDefault = { buffer_size: 10000, on_full: 'drop', routes: false }
+export const bgpListenerEventsDefault = {
+	buffer_size: 10000,
+	on_full: 'drop' as const,
+	routes: false
+}
 export const bgpListenerVrfsDefault = []
 
 export const BgpListener = zod
@@ -5929,6 +5933,6 @@ export const ValueOwned: zod.ZodType<ValueOwned> = zod.union([
 	zod.object({
 		KvList: zod.array(KvPair)
 	})
-])
+]) as unknown as zod.ZodType<ValueOwned>
 
 export type ValueOwnedOutput = zod.output<typeof ValueOwned>
