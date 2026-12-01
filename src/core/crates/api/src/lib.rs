@@ -263,7 +263,10 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
     ));
 
     // WebSocket route for subscribing to capture events
-    let mut ws_routes = Router::new();
+    let mut ws_routes = Router::new().route(
+        "/items/subscribe_stats",
+        any(items::subscribe_stats::ws_subscribe_stats),
+    );
     ws_routes = ws_routes.route(
         "/processors/subscribe_capture/{processor_id}",
         any(processors::subscribe_capture::ws_subscribe_capture),
