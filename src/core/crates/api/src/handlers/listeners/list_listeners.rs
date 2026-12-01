@@ -137,10 +137,10 @@ pub async fn list_listeners(
         query.and_where(Expr::col((Listeners::Table, Listeners::AdmStatus)).eq(adm_status as i16));
     }
 
-    if let Some(labels) = &params.labels {
-        if let Some(predicate) = labels.contains(Expr::col((Listeners::Table, Listeners::Labels))) {
-            query.and_where(predicate);
-        }
+    if let Some(labels) = &params.labels
+        && let Some(predicate) = labels.contains(Expr::col((Listeners::Table, Listeners::Labels)))
+    {
+        query.and_where(predicate);
     }
 
     if let Some(name) = &params.name {

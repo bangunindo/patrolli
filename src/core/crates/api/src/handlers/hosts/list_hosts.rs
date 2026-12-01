@@ -261,10 +261,10 @@ pub async fn list_hosts(
         query.and_where(Expr::col((Hosts::Table, Hosts::AdmStatus)).eq(adm_status as i16));
     }
 
-    if let Some(labels) = &params.labels {
-        if let Some(predicate) = labels.contains(Expr::col((Hosts::Table, Hosts::Labels))) {
-            query.and_where(predicate);
-        }
+    if let Some(labels) = &params.labels
+        && let Some(predicate) = labels.contains(Expr::col((Hosts::Table, Hosts::Labels)))
+    {
+        query.and_where(predicate);
     }
 
     if let Some(template_ids) = &params.template_ids {

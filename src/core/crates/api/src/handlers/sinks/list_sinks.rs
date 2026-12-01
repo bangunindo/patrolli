@@ -142,10 +142,10 @@ pub async fn list_sinks(
         query.and_where(Expr::col((Sinks::Table, Sinks::AdmStatus)).eq(adm_status as i16));
     }
 
-    if let Some(labels) = &params.labels {
-        if let Some(predicate) = labels.contains(Expr::col((Sinks::Table, Sinks::Labels))) {
-            query.and_where(predicate);
-        }
+    if let Some(labels) = &params.labels
+        && let Some(predicate) = labels.contains(Expr::col((Sinks::Table, Sinks::Labels)))
+    {
+        query.and_where(predicate);
     }
 
     if let Some(name) = &params.name {
