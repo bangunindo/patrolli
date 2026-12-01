@@ -794,6 +794,29 @@ describe('Item DynamicZodForm Integration', () => {
 		expect(submitted.payload.retry).toBeNull()
 	})
 
+	it('should classify a root template item (template_id set, template_item_id null) as TEMPLATE_ROOT in UPDATE mode', async () => {
+		const { vm } = await mountItemForm({
+			mode: FormMode.UPDATE,
+			isTemplateContext: true,
+			currentItem: createTemplateItem({
+				item_id: 'tmpl-root-item-1',
+				template_id: 'tmpl-root-uuid-1',
+				template_item_id: null,
+				name: 'Root Template Item',
+				resolved_name: 'Root Template Item',
+				schedule: '60',
+				resolved_schedule: '60',
+				timeout_ms: 5000,
+				resolved_timeout_ms: 5000
+			})
+		})
+
+		expect(vm.category).toBe(ItemCategory.TEMPLATE_ROOT)
+		expect(vm.isFieldsRequired).toBe(true)
+		expect(vm.activeHints.schedule?.placeholder).toBe('30')
+		expect(vm.activeHints.timeout_ms?.placeholder).toBe('1000')
+	})
+
 	it('should backfill omitted retry fields from resolved_retry on partial override for APPLIED_TEMPLATE', async () => {
 		const inheritedRetry = {
 			max_retries: 4,

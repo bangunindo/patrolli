@@ -60,11 +60,12 @@ export function getItemCategory(
 	}
 
 	const hasHost = Boolean(item?.host_id)
-	const isInheritedOrApplied = Boolean(item?.template_item_id || item?.template_id)
 
 	if (hasHost) {
-		return isInheritedOrApplied ? ItemCategory.APPLIED_TEMPLATE : ItemCategory.HOST_ONLY
+		return item?.template_item_id || item?.template_id
+			? ItemCategory.APPLIED_TEMPLATE
+			: ItemCategory.HOST_ONLY
 	} else {
-		return isInheritedOrApplied ? ItemCategory.TEMPLATE_INHERITED : ItemCategory.TEMPLATE_ROOT
+		return item?.template_item_id ? ItemCategory.TEMPLATE_INHERITED : ItemCategory.TEMPLATE_ROOT
 	}
 }
