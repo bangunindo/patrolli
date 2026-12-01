@@ -11,6 +11,7 @@ pub(super) mod endpoints;
 pub(super) mod health;
 pub(super) mod hosts;
 pub(super) mod items;
+mod list_filters;
 pub(super) mod listeners;
 pub(super) mod nodes;
 pub(super) mod pipelines;

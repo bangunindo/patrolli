@@ -150,6 +150,10 @@ impl From<ItemOrderBy> for Expr {
 #[derive(Clone, Debug, Deserialize, IntoParams, ToSchema)]
 #[into_params(parameter_in = Query)]
 pub struct ListItemParams {
+    /// Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.
+    #[param(value_type = Option<i16>)]
+    #[schema(value_type = Option<i16>)]
+    pub adm_status: Option<AdmStatus>,
     pub item_ids: Option<Vec<uuid::Uuid>>,
     pub name: Option<String>,
     #[serde(default = "default_list_item_limit")]
@@ -266,6 +270,9 @@ pub async fn list_items(
 
     let mut filters = Vec::new();
     let mut filters_last = Vec::new();
+    if let Some(adm_status) = params.adm_status {
+        filters.push(ItemColumn::AdmStatus.eq(adm_status as i16));
+    }
     if let Some(name) = &params.name {
         filters_last.push(
             ItemColumn::Name
