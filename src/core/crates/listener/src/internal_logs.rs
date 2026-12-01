@@ -297,6 +297,9 @@ impl super::Listener for InternalLogsListener {
 
         loop {
             let n = Instant::now();
+            // the batch deadline, or the idle tick that books a quiet wait
+            let idle = n + super::IDLE_TICK;
+            let wake = deadline.map_or(idle, |d| d.min(idle));
             tokio::select! {
                 biased;
                 _ = token.cancelled() => {
@@ -304,9 +307,14 @@ impl super::Listener for InternalLogsListener {
                     self.drain(&mut batch, &rx).await;
                     break;
                 }
-                _ = sleep_until(deadline.unwrap_or(n)), if deadline.is_some() => {
-                    self.send_batch(&mut batch).await;
-                    deadline = None;
+                _ = sleep_until(wake) => {
+                    self.internal_metrics
+                        .receive_wait_time
+                        .fetch_add(n.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    if deadline.is_some_and(|d| d <= wake) {
+                        self.send_batch(&mut batch).await;
+                        deadline = None;
+                    }
                 }
                 res = rx.recv_async() => {
                     self.internal_metrics
@@ -664,6 +672,20 @@ mod tests {
         assert_eq!(sizes, [3, 3, 1]);
         // the remainder waited for the timeout, not for a full batch
         assert!(start.elapsed() >= Duration::from_millis(500));
+        stop(worker).await;
+        assert!(h.payloads().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_listener_books_its_wait() {
+        let h = Harness::new(InternalLogs::default()).await;
+        let worker = h.spawn().await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        // read while the worker still runs: no event ever ended its wait
+        let metrics = h.listener.metrics().await;
+        assert!(metrics.receive_wait_time >= Duration::from_secs(9));
+        assert!(metrics.receive_wait_time <= metrics.total_time_spent);
+        assert!(metrics.total_time_spent <= Duration::from_secs(10));
         stop(worker).await;
         assert!(h.payloads().is_empty());
     }
