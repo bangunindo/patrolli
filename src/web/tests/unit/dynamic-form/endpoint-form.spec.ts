@@ -12,6 +12,7 @@ import { FormMode } from '@@/shared/types/app.type'
 import { CreateEndpointRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { introspectZodSchema } from '@/app/services/forms/zod-introspector'
 import { AutoFormAdapter } from '@/app/services/forms/auto-adapter'
+import { resolveHintForPath } from '@/app/services/forms/path-helper'
 import { endpointHints } from '@/app/services/forms/ui-hints/endpoint.hints'
 
 describe('Pilot Migration: Endpoint Form Dynamic Schema Tests', () => {
@@ -40,8 +41,20 @@ describe('Pilot Migration: Endpoint Form Dynamic Schema Tests', () => {
 			'snmp_v1',
 			'snmp_v2c',
 			'snmp_v3',
-			'http'
+			'http',
+			'icmp'
 		])
+
+		expect(
+			resolveHintForPath('config.config.address', endpointHints, {
+				config: { type: 'icmp' }
+			})?.placeholder
+		).toBe('192.168.1.1')
+		expect(
+			resolveHintForPath('config.config.address', endpointHints, {
+				config: { type: 'snmp_v1' }
+			})?.placeholder
+		).toBe('192.168.1.1:161')
 
 		// Verify HTTP branch
 		const httpBranch = configDesc.unionBranches?.['http']

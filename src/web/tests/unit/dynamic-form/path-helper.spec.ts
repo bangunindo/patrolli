@@ -70,6 +70,7 @@ describe('path-helper', () => {
 			expect(formatFieldLabel('max_bulk_repetitions')).toBe('Max Bulk Repetitions')
 			expect(formatFieldLabel('connect_timeout_ms')).toBe('Connect Timeout MS')
 			expect(formatFieldLabel('snmp_community')).toBe('SNMP Community')
+			expect(formatFieldLabel('icmp')).toBe('ICMP')
 			expect(formatFieldLabel('tls_cert_path')).toBe('TLS Cert Path')
 		})
 

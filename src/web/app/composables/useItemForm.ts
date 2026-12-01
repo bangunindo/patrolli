@@ -16,9 +16,46 @@ import {
 	UpdateHostItemBody,
 	UpdateTemplateItemBody
 } from '@@/shared/generated/items.type'
+import { ItemConfig } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { FormMode } from '@@/shared/types/app.type'
 import { ItemCategory, ItemType } from '@@/shared/types/item.type'
-import { itemHints, appliedTemplateItemHints } from '@/app/services/forms/ui-hints/item.hints'
+import {
+	itemHints,
+	appliedTemplateItemHints,
+	itemConfigBranchDefaults
+} from '@/app/services/forms/ui-hints/item.hints'
+import { safeClone } from '@/app/services/forms/path-helper'
+
+const RETRY_NUMERIC_FIELDS = [
+	'max_retries',
+	'initial_interval',
+	'max_interval',
+	'multiplier',
+	'jitter'
+] as const
+
+const itemConfigAllowedKeys: Record<string, Set<string>> = ItemConfig.options.reduce(
+	(acc, option) => {
+		const typeValue = option.shape.type.options[0]
+		const configShape = option.shape.config?.shape
+		if (typeValue && configShape) {
+			acc[typeValue] = new Set(Object.keys(configShape))
+		}
+		return acc
+	},
+	{} as Record<string, Set<string>>
+)
+
+const stripUnknownItemConfigKeys = (cfg: Record<string, any>, configType?: string | null) => {
+	if (!configType) return
+	const allowedKeys = itemConfigAllowedKeys[configType]
+	if (!allowedKeys) return
+	for (const key of Object.keys(cfg)) {
+		if (!allowedKeys.has(key)) {
+			delete cfg[key]
+		}
+	}
+}
 
 export const serializeDummyRow = (row: any) => {
 	if (!row || typeof row !== 'object') return row
@@ -239,6 +276,7 @@ export function useItemForm(options: {
 		labels: '{}',
 		endpoint_id: undefined as string | null | undefined,
 		listener_id: undefined as string | null | undefined,
+		retry: null as any,
 		config: {
 			type: ItemType.SNMP || 'snmp',
 			config: undefined
@@ -249,10 +287,6 @@ export function useItemForm(options: {
 		() =>
 			category.value === ItemCategory.HOST_ONLY ||
 			category.value === ItemCategory.APPLIED_TEMPLATE
-	)
-
-	const isConfigTypeDisabled = computed(
-		() => itemsFormMode.value === FormMode.UPDATE && category.value !== ItemCategory.HOST_ONLY
 	)
 
 	const categoryLabelMap: Record<ItemCategory, string> = {
@@ -359,6 +393,7 @@ export function useItemForm(options: {
 
 		form.endpoint_id = item.endpoint_id ?? undefined
 		form.listener_id = item.listener_id ?? undefined
+		form.retry = item.retry ? safeClone(item.retry) : null
 		form.labels =
 			typeof item.labels === 'string' ? item.labels : JSON.stringify(item.labels ?? {})
 	}
@@ -398,28 +433,24 @@ export function useItemForm(options: {
 		}
 	}
 
-	const cleanConfigNumericFields = (cfg: any, configType: string) => {
+	const cleanConfigNumericFields = (cfg: any) => {
 		if (!cfg) return
-		const numFields = [
-			'count',
-			'speed',
-			'read_buffer_size',
-			'read_timeout_ms',
-			'max_packet_size',
-			'retries',
-			'max_bulk_repetitions'
-		]
+		const numFields = ['count', 'interval', 'payload_size', 'expect_every']
+		const nullableNumFields = new Set(['expect_every'])
 		numFields.forEach((key) => {
-			if ([undefined, null, ''].includes(cfg[key] as any)) {
-				cfg[key] = undefined
+			if (!(key in cfg)) return
+			const val = cfg[key]
+			const isEmpty =
+				val === undefined || val === null || (typeof val === 'string' && val.trim() === '')
+			if (isEmpty) {
+				cfg[key] = nullableNumFields.has(key) ? null : undefined
 			} else {
-				cfg[key] = Number(cfg[key])
+				const n = Number(val)
+				if (!Number.isNaN(n)) {
+					cfg[key] = n
+				}
 			}
 		})
-
-		if (configType === 'snmp' && [undefined, null].includes(cfg.oid)) {
-			cfg.oid = ''
-		}
 	}
 
 	const transformFormData = (rawData: any) => {
@@ -443,28 +474,62 @@ export function useItemForm(options: {
 			data.timeout_ms = isNaN(n) ? (isFieldsRequired.value ? 1000 : null) : n
 		}
 
+		if (data.retry && typeof data.retry === 'object') {
+			RETRY_NUMERIC_FIELDS.forEach((key) => {
+				const v = data.retry[key]
+				if (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) {
+					delete data.retry[key]
+				} else {
+					const n = Number(v)
+					if (!Number.isNaN(n)) {
+						data.retry[key] = n
+					}
+				}
+			})
+
+			if (
+				data.retry.clamp_to_schedule === '' ||
+				data.retry.clamp_to_schedule === null ||
+				data.retry.clamp_to_schedule === undefined
+			) {
+				delete data.retry.clamp_to_schedule
+			} else {
+				data.retry.clamp_to_schedule = Boolean(data.retry.clamp_to_schedule)
+			}
+
+			if (Object.keys(data.retry).length === 0) {
+				data.retry = null
+			} else if (
+				!isFieldsRequired.value &&
+				!currentItem.value?.retry &&
+				currentItem.value?.resolved_retry &&
+				typeof currentItem.value.resolved_retry === 'object'
+			) {
+				const inheritedRetry = currentItem.value.resolved_retry as Record<string, any>
+				for (const key of [...RETRY_NUMERIC_FIELDS, 'clamp_to_schedule']) {
+					if (
+						!(key in data.retry) &&
+						inheritedRetry[key] !== undefined &&
+						inheritedRetry[key] !== null
+					) {
+						data.retry[key] = inheritedRetry[key]
+					}
+				}
+			}
+		} else if (data.retry === '') {
+			data.retry = null
+		}
+
+		if (data.config?.config && typeof data.config.config === 'object') {
+			stripUnknownItemConfigKeys(data.config.config, data.config.type)
+		}
+
 		if (data.config?.type === 'dummy') {
 			if (!data.config.config || typeof data.config.config !== 'object') {
 				data.config.config = {}
 			}
 			const cfg = data.config.config
 
-			// Remove leftover fields from other collector modules
-			delete cfg.oid
-			delete cfg.oids
-			delete cfg.accept_protobuf
-			delete cfg.stream
-			delete cfg.match_strategy
-
-			// Clean count
-			if (cfg.count === '' || cfg.count === null || cfg.count === undefined) {
-				delete cfg.count
-			} else {
-				const n = Number(cfg.count)
-				cfg.count = isNaN(n) ? undefined : n
-			}
-
-			// Ensure payload and row exist
 			if (!cfg.payload || typeof cfg.payload !== 'object') {
 				cfg.payload = {}
 			}
@@ -482,17 +547,23 @@ export function useItemForm(options: {
 			}
 		} else if (data.config?.type === 'snmp') {
 			if (data.config.config) {
-				delete data.config.config.payload
-				delete data.config.config.oids
-				delete data.config.config.accept_protobuf
-				delete data.config.config.stream
 				if (data.config.config.oid === undefined || data.config.config.oid === null) {
 					data.config.config.oid = ''
 				}
 			}
 		}
+
+		if (data.config?.config) {
+			cleanConfigNumericFields(data.config.config)
+		}
+
 		return data
 	}
+
+	const isEndpointModuleType = (type?: string | null) =>
+		Boolean(type) && type !== ItemType.DUMMY && type !== ItemType.LISTENER
+
+	const isListenerModuleType = (type?: string | null) => type === ItemType.LISTENER
 
 	const buildPayload = (sourceData?: any) => {
 		const rawSrc = sourceData || form
@@ -500,13 +571,6 @@ export function useItemForm(options: {
 		const src = transformFormData(rawSrc)
 		const nameTrimmed = (src.name || '').trim()
 		const parsedLabels = parseLabels(src.labels)
-
-		if (src.config?.config) {
-			cleanConfigNumericFields(src.config.config, src.config.type)
-			if (src.config.type === 'dummy' && src.config.config.payload?.row) {
-				src.config.config.payload.row = serializeDummyRow(src.config.config.payload.row)
-			}
-		}
 
 		const payload: any = {
 			adm_status: src.adm_status ?? 1,
@@ -543,14 +607,14 @@ export function useItemForm(options: {
 			}
 		}
 
+		if (src.retry !== undefined) {
+			payload.retry = src.retry
+		}
+
 		if (canHaveReceiver.value) {
-			if (
-				src.config?.type === ItemType.SNMP ||
-				src.config?.type === ItemType.SNMP_WALK ||
-				src.config?.type === ItemType.PROMETHEUS_SCRAPE
-			) {
+			if (isEndpointModuleType(src.config?.type)) {
 				payload.endpoint_id = form.endpoint_id || null
-			} else if (src.config?.type === ItemType.LISTENER) {
+			} else if (isListenerModuleType(src.config?.type)) {
 				payload.listener_id = form.listener_id || null
 			}
 		}
@@ -582,7 +646,7 @@ export function useItemForm(options: {
 
 	const activeHints = computed(() => {
 		const base = { ...itemHints }
-		if (category.value === ItemCategory.APPLIED_TEMPLATE) {
+		if (!isFieldsRequired.value) {
 			const merged: Record<string, any> = { ...base }
 			for (const [key, hint] of Object.entries(appliedTemplateItemHints)) {
 				merged[key] = { ...(base[key] || {}), ...hint }
@@ -599,19 +663,35 @@ export function useItemForm(options: {
 				...(merged.timeout_ms || {}),
 				placeholder: timeoutPlaceholder.value
 			}
+			const resolvedRetry = !currentItem.value?.retry
+				? currentItem.value?.resolved_retry
+				: null
+			if (resolvedRetry && typeof resolvedRetry === 'object') {
+				for (const field of RETRY_NUMERIC_FIELDS) {
+					const inheritedVal = resolvedRetry[field]
+					if (inheritedVal !== undefined && inheritedVal !== null) {
+						const key = `retry.${field}`
+						merged[key] = {
+							...(merged[key] || {}),
+							placeholder: `Inherited: ${inheritedVal}`
+						}
+					}
+				}
+				if (typeof resolvedRetry.clamp_to_schedule === 'boolean') {
+					merged['retry.clamp_to_schedule'] = {
+						...(merged['retry.clamp_to_schedule'] || {}),
+						defaultValue: resolvedRetry.clamp_to_schedule
+					}
+				}
+			}
 			return merged
 		}
 		return base
 	})
 
-	const isEndpointRequiredForType = computed(() => {
-		const t = form.config?.type
-		return t === ItemType.SNMP || t === ItemType.SNMP_WALK || t === ItemType.PROMETHEUS_SCRAPE
-	})
+	const isEndpointRequiredForType = computed(() => isEndpointModuleType(form.config?.type))
 
-	const isListenerRequiredForType = computed(() => {
-		return form.config?.type === ItemType.LISTENER
-	})
+	const isListenerRequiredForType = computed(() => isListenerModuleType(form.config?.type))
 
 	const saveOrUpdate = async (payload: any) => {
 		const urls = getEffectiveClusterUrls()
@@ -734,28 +814,10 @@ export function useItemForm(options: {
 
 			if (val === 'dummy') {
 				if (!form.config.config?.payload?.row) {
-					form.config.config = {
-						count: 1,
-						payload: {
-							row: {
-								observed_time: null,
-								severity: 'info',
-								source_ip: null,
-								source_port: null,
-								body: null,
-								attrs: []
-							}
-						}
-					}
+					form.config.config = safeClone(itemConfigBranchDefaults.dummy)
 				}
-			} else if (val === 'snmp') {
-				form.config.config = { oid: '' }
-			} else if (val === 'snmp_walk') {
-				form.config.config = { oids: [] }
-			} else if (val === 'prometheus_scrape') {
-				form.config.config = { accept_protobuf: false, stream: false }
-			} else if (val === 'listener') {
-				form.config.config = {}
+			} else if (val && val in itemConfigBranchDefaults) {
+				form.config.config = safeClone(itemConfigBranchDefaults[val])
 			}
 		}
 	)
@@ -775,20 +837,13 @@ export function useItemForm(options: {
 		categoryLabel,
 		isFieldsRequired,
 		canHaveReceiver,
-		isConfigTypeDisabled,
 		namePlaceholder,
-		schedulePlaceholder,
-		timeoutPlaceholder,
 		itemsFormMode,
-		currentItem,
 		loading,
 		selection,
 		route,
 		selectedCluster,
-		getEffectiveClusterUrls,
 		FormMode,
-		ItemCategory,
-		ItemType,
 		activeSchema,
 		activeHints,
 		isEndpointRequiredForType,
