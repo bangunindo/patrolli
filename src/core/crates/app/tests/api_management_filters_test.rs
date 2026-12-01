@@ -41,6 +41,11 @@ async fn seed_labeled(h: &Harness, user: &TestUser, resource: &str) {
         Some(Value::Null),
         Some(json!({})),
     ];
+    let item_host = if resource == "items" {
+        Some(create_host(h, user, "item-label-parent", 1).await)
+    } else {
+        None
+    };
     let client = h.pool.get().await.unwrap();
     for (i, labels) in labels.iter().enumerate() {
         let name = format!("filter-{i}");
@@ -70,6 +75,14 @@ async fn seed_labeled(h: &Harness, user: &TestUser, resource: &str) {
                     &[&name, &status, labels],
                 ).await.unwrap();
             }
+            "items" => {
+                client.execute(
+                    "INSERT INTO items (item_id, host_template_id, type, adm_status, name, schedule, timeout_ms, config, labels, last_updated)
+                     SELECT patrolli_uuidv7(), host_template_id, 'dummy', $1, $2, '60', 1000, '{}', $3, now()
+                     FROM host_templates WHERE host_id = $4 AND template_id IS NULL",
+                    &[&status, &name, labels, &item_host.unwrap()],
+                ).await.unwrap();
+            }
             _ => unreachable!(),
         }
     }
@@ -79,7 +92,7 @@ async fn seed_labeled(h: &Harness, user: &TestUser, resource: &str) {
 async fn list_labels_use_jsonb_containment_and_combine_before_pagination() {
     let h = Harness::start().await;
     let user = h.user("alice").await;
-    for resource in ["hosts", "listeners", "sinks"] {
+    for resource in ["hosts", "listeners", "sinks", "items"] {
         seed_labeled(&h, &user, resource).await;
         for (labels, expected) in [
             (json!({"env": "Prod"}), vec!["filter-0", "filter-1"]),
@@ -245,7 +258,7 @@ async fn all_five_lists_filter_stored_status_and_reject_invalid_query_values() {
             );
         }
     }
-    for resource in ["hosts", "listeners", "sinks"] {
+    for resource in ["hosts", "listeners", "sinks", "items"] {
         let unfiltered = list(&h, &user, resource, &[]).await;
         let blank = list(&h, &user, resource, &[("labels", "".into())]).await;
         assert_eq!(blank, unfiltered, "{resource}: blank labels are no filter");

@@ -32,7 +32,7 @@ fn list_status_filters_are_optional_numeric_stored_status() {
 #[test]
 fn list_labels_are_optional_json_object_strings_and_host_templates_are_uuid_arrays() {
     let api = serde_json::to_value(patrolli_api::ApiDoc::openapi()).unwrap();
-    for path in ["/hosts", "/listeners", "/sinks"] {
+    for path in ["/hosts", "/listeners", "/items", "/sinks"] {
         let labels = parameter(&api, path, "labels");
         assert_eq!(labels["in"], "query");
         assert_eq!(labels["required"], false);
@@ -58,13 +58,11 @@ fn list_labels_are_optional_json_object_strings_and_host_templates_are_uuid_arra
     assert_eq!(templates["schema"]["type"], json!("array"));
     assert_eq!(templates["schema"]["items"]["format"], "uuid");
     assert!(templates["description"].as_str().unwrap().contains("any"));
-    for path in ["/items", "/endpoints"] {
-        assert!(
-            api["paths"][format!("/api/v1{path}")]["get"]["parameters"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|p| p["name"] != "labels")
-        );
-    }
+    assert!(
+        api["paths"]["/api/v1/endpoints"]["get"]["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["name"] != "labels")
+    );
 }

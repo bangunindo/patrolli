@@ -4,6 +4,7 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::handlers::list_filters::LabelFilter;
 use crate::items::{ItemsStatsResponse, collect_item_stats};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
@@ -154,6 +155,10 @@ pub struct ListItemParams {
     #[param(value_type = Option<i16>)]
     #[schema(value_type = Option<i16>)]
     pub adm_status: Option<AdmStatus>,
+    /// JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.
+    #[param(value_type = Option<String>)]
+    #[schema(value_type = Option<String>)]
+    pub labels: Option<LabelFilter>,
     pub item_ids: Option<Vec<uuid::Uuid>>,
     pub name: Option<String>,
     #[serde(default = "default_list_item_limit")]
@@ -272,6 +277,11 @@ pub async fn list_items(
     let mut filters_last = Vec::new();
     if let Some(adm_status) = params.adm_status {
         filters.push(ItemColumn::AdmStatus.eq(adm_status as i16));
+    }
+    if let Some(labels) = &params.labels
+        && let Some(predicate) = labels.contains(ItemColumn::Labels.into())
+    {
+        filters.push(predicate);
     }
     if let Some(name) = &params.name {
         filters_last.push(

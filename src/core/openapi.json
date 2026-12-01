@@ -896,6 +896,15 @@
             }
           },
           {
+            "name": "labels",
+            "in": "query",
+            "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "item_ids",
             "in": "query",
             "required": false,
