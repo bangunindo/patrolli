@@ -252,6 +252,16 @@
         "operationId": "list_endpoints",
         "parameters": [
           {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
             "name": "host_ids",
             "in": "query",
             "required": false,
@@ -559,6 +569,38 @@
         "operationId": "list_hosts",
         "parameters": [
           {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "template_ids",
+            "in": "query",
+            "description": "Return hosts using any of these templates, preserving the complete template list.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
             "name": "host_ids",
             "in": "query",
             "required": false,
@@ -843,6 +885,45 @@
         "description": "Returns all items from the database",
         "operationId": "list_items",
         "parameters": [
+          {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "resolved_adm_status",
+            "in": "query",
+            "description": "Filter by effective administrative status computed from the item, endpoint, and host, not health. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "monitored_by",
+            "in": "query",
+            "description": "Filter by the node ID assigned to the item's host. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "item_ids",
             "in": "query",
@@ -1600,6 +1681,25 @@
         "summary": "List all listeners",
         "operationId": "list_listeners",
         "parameters": [
+          {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "listener_ids",
             "in": "query",
@@ -2989,6 +3089,25 @@
         "summary": "List all sinks",
         "operationId": "list_sinks",
         "parameters": [
+          {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "sink_ids",
             "in": "query",
