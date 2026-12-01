@@ -19,7 +19,7 @@ global:
       node_name: local-test-node
       metadata:
         advertise_address: 127.0.0.1:9001
-    db_url: "postgresql://patrolli:patrolli@127.0.0.1:5432/patrolli"
+    db_url: "postgresql://postgres:postgres@127.0.0.1:5432/patrolli"
     api:
       addr: 0.0.0.0:8080
       auth:
