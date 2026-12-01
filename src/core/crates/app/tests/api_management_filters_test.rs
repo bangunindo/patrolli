@@ -363,3 +363,229 @@ async fn list_hosts_template_ids_are_any_of_without_duplicates_or_partial_templa
     .await;
     assert_eq!(missing["total"], 0);
 }
+
+#[tokio::test]
+async fn list_items_filters_effective_status_and_host_node_before_pagination() {
+    let h = Harness::start().await;
+    let user = h.user("alice").await;
+    let node_a = Uuid::now_v7();
+    let node_b = Uuid::now_v7();
+    let client = h.pool.get().await.unwrap();
+    for (node, name) in [(node_a, "node-a"), (node_b, "node-b")] {
+        client
+            .execute(
+                "INSERT INTO cluster_nodes (node_id, name, op_status, last_heartbeat, metadata)
+             VALUES ($1, $2, 1, now(), '{}')",
+                &[&node, &name],
+            )
+            .await
+            .unwrap();
+    }
+    for (name, host_status, endpoint_status, item_status, node, env) in [
+        (
+            "case-host-disabled",
+            0_i16,
+            Some(1_i16),
+            1_i16,
+            Some(node_a),
+            "Prod",
+        ),
+        (
+            "case-endpoint-disabled",
+            1,
+            Some(0),
+            1,
+            Some(node_a),
+            "Prod",
+        ),
+        ("case-item-disabled", 1, Some(1), 0, Some(node_a), "Prod"),
+        ("case-enabled", 1, Some(1), 1, Some(node_a), "Prod"),
+        ("case-no-endpoint", 1, None, 1, Some(node_a), "Prod"),
+        ("case-node-b", 1, Some(1), 1, Some(node_b), "Prod"),
+        ("case-unassigned", 1, Some(1), 1, None, "Prod"),
+        ("other-name", 1, Some(1), 1, Some(node_a), "Prod"),
+        ("case-other-label", 1, Some(1), 1, Some(node_a), "Dev"),
+    ] {
+        let host = create_host(&h, &user, name, host_status).await;
+        client
+            .execute(
+                "UPDATE hosts SET monitored_by = $1 WHERE host_id = $2",
+                &[&node, &host],
+            )
+            .await
+            .unwrap();
+        let endpoint: Option<Uuid> = if let Some(status) = endpoint_status {
+            Some(client.query_one(
+                r#"INSERT INTO host_endpoints (endpoint_id, host_id, name, type, adm_status, config, last_updated)
+                 VALUES (patrolli_uuidv7(), $1, $2, 'icmp', $3, '{"address":"127.0.0.1"}', now()) RETURNING endpoint_id"#,
+                &[&host, &name, &status],
+            ).await.unwrap().get(0))
+        } else {
+            None
+        };
+        client.execute(
+            "INSERT INTO items (item_id, host_template_id, endpoint_id, type, adm_status, name, schedule, timeout_ms, config, labels, last_updated)
+             SELECT patrolli_uuidv7(), host_template_id, $1, 'dummy', $2, $3, '60', 1000, '{}', $4, now()
+             FROM host_templates WHERE host_id = $5 AND template_id IS NULL",
+            &[&endpoint, &item_status, &name, &json!({"env": env}), &host],
+        ).await.unwrap();
+    }
+    let (status, body) = send(
+        h.request(Method::POST, "/api/v1/templates", &user)
+            .json(&json!({"name": "template-only", "labels": {}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let template: Uuid = serde_json::from_value(body["data"]["template_id"].clone()).unwrap();
+    client.execute(
+        "INSERT INTO items (item_id, host_template_id, type, adm_status, name, schedule, timeout_ms, config, last_updated)
+         SELECT patrolli_uuidv7(), host_template_id, 'dummy', 1, 'case-template', '60', 1000, '{}', now()
+         FROM host_templates WHERE template_id = $1 AND host_id IS NULL",
+        &[&template],
+    ).await.unwrap();
+    drop(client);
+
+    let all = list(&h, &user, "items", &[("order_by", "name".into())]).await;
+    assert_eq!(all["total"], 10);
+    for (field, value, expected) in [
+        (
+            "resolved_adm_status",
+            "0".to_string(),
+            vec![
+                "case-endpoint-disabled",
+                "case-host-disabled",
+                "case-item-disabled",
+            ],
+        ),
+        (
+            "resolved_adm_status",
+            "1".to_string(),
+            vec![
+                "case-enabled",
+                "case-no-endpoint",
+                "case-node-b",
+                "case-other-label",
+                "case-template",
+                "case-unassigned",
+                "other-name",
+            ],
+        ),
+        ("adm_status", "0".to_string(), vec!["case-item-disabled"]),
+        (
+            "monitored_by",
+            node_a.to_string(),
+            vec![
+                "case-enabled",
+                "case-endpoint-disabled",
+                "case-host-disabled",
+                "case-item-disabled",
+                "case-no-endpoint",
+                "case-other-label",
+                "other-name",
+            ],
+        ),
+        ("monitored_by", node_b.to_string(), vec!["case-node-b"]),
+        ("monitored_by", Uuid::now_v7().to_string(), vec![]),
+    ] {
+        let data = list(
+            &h,
+            &user,
+            "items",
+            &[(field, value), ("order_by", "name".into())],
+        )
+        .await;
+        let names: Vec<_> = data["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, expected, "{field}: {data}");
+        assert_eq!(data["total"], expected.len());
+    }
+    for (name, raw, effective) in [
+        ("case-host-disabled", 1, 0),
+        ("case-endpoint-disabled", 1, 0),
+        ("case-item-disabled", 0, 0),
+        ("case-enabled", 1, 1),
+        ("case-no-endpoint", 1, 1),
+        ("case-template", 1, 1),
+    ] {
+        let row = all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap();
+        assert_eq!(row["adm_status"], raw);
+        assert_eq!(row["resolved_adm_status"], effective);
+        if name == "case-no-endpoint" || name == "case-template" {
+            assert!(row["endpoint_id"].is_null());
+        }
+        if name == "case-template" {
+            assert!(row["host_id"].is_null());
+        }
+    }
+    let combined = [
+        ("resolved_adm_status", "1".into()),
+        ("adm_status", "1".into()),
+        ("monitored_by", node_a.to_string()),
+        ("name", "case-".into()),
+        ("labels", json!({"env": "Prod"}).to_string()),
+        ("order_by", "name".into()),
+        ("limit", "1".into()),
+    ];
+    for (offset, expected) in [
+        (0, Some("case-enabled")),
+        (1, Some("case-no-endpoint")),
+        (2, None),
+        (10, None),
+    ] {
+        let mut query = combined.to_vec();
+        query.push(("offset", offset.to_string()));
+        let data = list(&h, &user, "items", &query).await;
+        assert_eq!(data["total"], 2);
+        if let Some(name) = expected {
+            assert_eq!(data["items"].as_array().unwrap().len(), 1);
+            assert_eq!(data["items"][0]["name"], name);
+        } else {
+            assert!(data["items"].as_array().unwrap().is_empty());
+        }
+    }
+    for field in ["resolved_adm_status", "monitored_by"] {
+        let blank = list(
+            &h,
+            &user,
+            "items",
+            &[(field, "".into()), ("order_by", "name".into())],
+        )
+        .await;
+        assert_eq!(blank, all, "blank {field} is no filter");
+        let blank_with_name = list(
+            &h,
+            &user,
+            "items",
+            &[(field, "".into()), ("name", "case-enabled".into())],
+        )
+        .await;
+        assert_eq!(blank_with_name["total"], 1);
+        assert_eq!(blank_with_name["items"][0]["name"], "case-enabled");
+    }
+    for (field, invalid) in [
+        ("resolved_adm_status", "2"),
+        ("resolved_adm_status", "-1"),
+        ("resolved_adm_status", "enabled"),
+        ("resolved_adm_status", "null"),
+        ("resolved_adm_status", "1.0"),
+        ("monitored_by", "not-a-uuid"),
+        ("monitored_by", "null"),
+        ("monitored_by", "123"),
+    ] {
+        let (status, body) = send(
+            h.request(Method::GET, "/api/v1/items", &user)
+                .query(&[(field, invalid)]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field}={invalid}: {body}");
+    }
+}

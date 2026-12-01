@@ -155,6 +155,12 @@ pub struct ListItemParams {
     #[param(value_type = Option<i16>)]
     #[schema(value_type = Option<i16>)]
     pub adm_status: Option<AdmStatus>,
+    /// Filter by effective administrative status computed from the item, endpoint, and host, not health. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.
+    #[param(value_type = Option<i16>)]
+    #[schema(value_type = Option<i16>)]
+    pub resolved_adm_status: Option<AdmStatus>,
+    /// Filter by the node ID assigned to the item's host. Omitted or empty values impose no restriction.
+    pub monitored_by: Option<Uuid>,
     /// JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.
     #[param(value_type = Option<String>)]
     #[schema(value_type = Option<String>)]
@@ -234,6 +240,7 @@ pub async fn list_items(
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut query_params = ItemParams::new();
+    query_params.with_monitored_by(params.monitored_by);
     query_params.with_columns(vec![
         ItemColumn::ItemId,
         ItemColumn::HostTemplateId,
@@ -275,6 +282,9 @@ pub async fn list_items(
 
     let mut filters = Vec::new();
     let mut filters_last = Vec::new();
+    if let Some(status) = params.resolved_adm_status {
+        filters_last.push(ItemColumn::ResolvedAdmStatus.eq(status as i16));
+    }
     if let Some(adm_status) = params.adm_status {
         filters.push(ItemColumn::AdmStatus.eq(adm_status as i16));
     }

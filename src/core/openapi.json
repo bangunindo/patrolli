@@ -896,6 +896,26 @@
             }
           },
           {
+            "name": "resolved_adm_status",
+            "in": "query",
+            "description": "Filter by effective administrative status computed from the item, endpoint, and host, not health. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "monitored_by",
+            "in": "query",
+            "description": "Filter by the node ID assigned to the item's host. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "labels",
             "in": "query",
             "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
