@@ -55,7 +55,7 @@ export function getItemCategory(
 	mode: string,
 	isTemplateContext: boolean = false
 ): ItemCategory {
-	if (mode === 'ADD') {
+	if (mode === 'ADD' || mode === 'CLONE') {
 		return isTemplateContext ? ItemCategory.TEMPLATE_ROOT : ItemCategory.HOST_ONLY
 	}
 
