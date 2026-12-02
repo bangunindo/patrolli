@@ -8486,7 +8486,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ItemsStatsResponse",
-                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead."
+                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
               },
               {
                 "type": "null"
@@ -9230,7 +9230,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ItemsStatsResponse",
-                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead."
+                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
               },
               {
                 "type": "null"
@@ -12417,7 +12417,7 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/ItemsStatsResponse",
-                    "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead."
+                    "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
                   },
                   {
                     "type": "null"

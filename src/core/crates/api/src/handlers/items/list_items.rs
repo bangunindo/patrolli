@@ -78,7 +78,10 @@ pub struct ListItemResponseInner {
     pub root_template_name: Option<String>,
 
     /// Deprecated. Use `/ws/v1/items/subscribe_stats` instead.
-    #[deprecated(note = "Use /ws/v1/items/subscribe_stats instead")]
+    /// This field will be removed once Patrolli Web has migrated to the WebSocket endpoint.
+    #[deprecated(
+        note = "Use /ws/v1/items/subscribe_stats instead. This field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
+    )]
     pub stats: Option<ItemsStatsResponse>,
 }
 
