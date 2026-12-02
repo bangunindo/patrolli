@@ -5,8 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { toast } from 'vue-sonner'
 import { useTemplatesStore } from '@/stores/templates.store'
 import { useAuthStore } from '@/stores/auth.store'
 import { FormMode } from '@@/shared/types/app.type'
@@ -16,6 +17,12 @@ import { templateHints } from '@/app/services/forms/ui-hints/host.hints'
 import templatesApi from '@/app/api/templates.api'
 
 import appHelper from '@/app/helpers/app.helper'
+import {
+	appendCloneSuffix,
+	getFormTitle,
+	isCreateLikeMode,
+	isEditOrCloneMode
+} from '@/app/helpers/clone.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
 import AppInputSelect from '@/components/app/input/AppInputSelect.vue'
 import AppInputText from '@/components/app/input/AppInputText.vue'
@@ -73,6 +80,10 @@ const availableTemplates = computed(() => {
 	return source
 })
 
+const isCloneMode = computed(() => templateFormMode.value === FormMode.CLONE)
+const formTitle = computed(() => getFormTitle(templateFormMode.value, 'Template'))
+const isInitializing = ref(true)
+
 const saveOrUpdate = async (
 	formData: ITemplateForm,
 	linkIds: string[],
@@ -93,7 +104,7 @@ const saveOrUpdate = async (
 			payload.labels = {}
 		}
 
-		if (templateFormMode.value === FormMode.ADD) {
+		if (isCreateLikeMode(templateFormMode.value)) {
 			const res = await templatesStore.createTemplate(payload, clusterURLs)
 			if (res && res.data) {
 				templateId = res.data.template_id
@@ -109,6 +120,48 @@ const saveOrUpdate = async (
 			}
 			if (linkIds.length > 0) {
 				await templatesStore.linkTemplatesFor(templateId, linkIds, clusterURLs)
+			}
+
+			if (isCloneMode.value && currentTemplate.value?.template_id) {
+				const sourceCluster = appHelper.getClusterValue(
+					currentTemplate.value.cluster_name ||
+						currentTemplate.value.cluster_url ||
+						appHelper.getDefaultClusterValue()
+				)
+				const cloneResult = await templatesStore.cloneTemplateItems(
+					currentTemplate.value.template_id,
+					templateId,
+					sourceCluster ? [sourceCluster] : undefined,
+					clusterURLs
+				)
+				const formatFailureSummary = (
+					failures: Array<{ itemId: string; name?: string; reason: string }>
+				) => {
+					if (failures.length === 0) return ''
+					const preview = failures
+						.slice(0, 3)
+						.map((f) => f.name || f.itemId)
+						.join(', ')
+					const remaining = failures.length - 3
+					return remaining > 0
+						? ` Failed items: ${preview} (+${remaining} more).`
+						: ` Failed items: ${preview}.`
+				}
+
+				const failureSummary = formatFailureSummary(cloneResult.failures)
+
+				if (cloneResult.fetchFailed) {
+					toast.warning('Template cloned with incomplete items', {
+						description:
+							cloneResult.total > 0
+								? `Failed to fetch all source items. ${cloneResult.succeeded} of ${cloneResult.total} fetched items were cloned.${failureSummary}`
+								: 'Failed to fetch source template items. The cloned template was created without items.'
+					})
+				} else if (cloneResult.failed > 0) {
+					toast.warning('Template cloned with partial item failures', {
+						description: `${cloneResult.succeeded} of ${cloneResult.total} template items were cloned (${cloneResult.failed} failed).${failureSummary}`
+					})
+				}
 			}
 
 			await templatesStore.fetchTemplates()
@@ -129,7 +182,9 @@ const handleFormSubmit = (validFormData: any) => {
 		return
 	}
 	const existingTemplateIds =
-		currentTemplate.value?.links_to_templates?.map((t) => t.template_id) || []
+		templateFormMode.value === FormMode.UPDATE
+			? currentTemplate.value?.links_to_templates?.map((t) => t.template_id) || []
+			: []
 	const newTemplateIdsRaw = formTemplate.template_ids || []
 	const newTemplateIds = Array.isArray(newTemplateIdsRaw)
 		? newTemplateIdsRaw
@@ -196,46 +251,54 @@ const closeFormModal = () => {
 
 const initFormState = async (isOpen: boolean) => {
 	if (!isOpen) return
+	isInitializing.value = true
+	try {
+		if (isEditOrCloneMode(templateFormMode.value) && currentTemplate.value) {
+			form.value.labels =
+				typeof currentTemplate.value?.labels === 'object' &&
+				currentTemplate.value?.labels !== null
+					? JSON.stringify(currentTemplate.value?.labels)
+					: (currentTemplate.value?.labels as unknown as string) || JSON.stringify({})
+			form.value.name =
+				templateFormMode.value === FormMode.CLONE
+					? appendCloneSuffix(currentTemplate.value?.name)
+					: (currentTemplate.value?.name ?? '')
 
-	if (templateFormMode.value === FormMode.UPDATE && currentTemplate.value) {
-		form.value.labels =
-			typeof currentTemplate.value?.labels === 'object' &&
-			currentTemplate.value?.labels !== null
-				? JSON.stringify(currentTemplate.value?.labels)
-				: (currentTemplate.value?.labels as unknown as string) || JSON.stringify({})
-		form.value.name = currentTemplate.value?.name ?? ''
-
-		if (currentTemplate.value?.links_to_templates) {
-			formTemplate.template_ids = currentTemplate.value.links_to_templates.map(
-				(t) => t.template_id
-			)
+			if (currentTemplate.value?.links_to_templates) {
+				formTemplate.template_ids = currentTemplate.value.links_to_templates.map(
+					(t) => t.template_id
+				)
+			} else {
+				formTemplate.template_ids = []
+			}
 		} else {
+			form.value.name = ''
+			form.value.labels = JSON.stringify({})
 			formTemplate.template_ids = []
 		}
-	} else {
-		form.value.name = ''
-		form.value.labels = JSON.stringify({})
-		formTemplate.template_ids = []
+
+		const activeClusterURL = appHelper.getDefaultClusterValue()
+		selectedCluster.value = appHelper.getClusterValue(
+			currentTemplate.value?.cluster_name ||
+				currentTemplate.value?.cluster_url ||
+				activeClusterURL
+		)
+
+		await fetchAvailableTemplates()
+	} finally {
+		await nextTick()
+		isInitializing.value = false
 	}
-
-	const activeClusterURL = appHelper.getDefaultClusterValue()
-	selectedCluster.value = appHelper.getClusterValue(
-		currentTemplate.value?.cluster_name ||
-			currentTemplate.value?.cluster_url ||
-			activeClusterURL
-	)
-
-	await fetchAvailableTemplates()
 }
 
 watch(templateModalShow, (open) => {
 	initFormState(open)
 })
 
-watch(selectedCluster, () => {
-	if (templateModalShow.value) {
-		fetchAvailableTemplates()
-	}
+watch(selectedCluster, (newVal, oldVal) => {
+	if (!templateModalShow.value || isInitializing.value || newVal === oldVal) return
+	formTemplate.template_ids = []
+	fetchAvailableTemplates()
 })
 
 onMounted(() => {
@@ -256,9 +319,7 @@ onMounted(() => {
 						<UiIcon name="file-document" size="20px" />
 					</div>
 					<UiDialogTitle class="text-lg font-semibold text-foreground">
-						{{
-							templateFormMode === FormMode.ADD ? 'Create Template' : 'Edit Template'
-						}}
+						{{ formTitle }}
 					</UiDialogTitle>
 				</div>
 			</UiDialogHeader>
@@ -342,7 +403,7 @@ onMounted(() => {
 						size="14px"
 						class="animate-spin mr-1.5"
 					/>
-					<span>Save</span>
+					<span>{{ isCloneMode ? 'Save Clone' : 'Save' }}</span>
 				</UiButton>
 			</UiDialogFooter>
 		</UiDialogContent>

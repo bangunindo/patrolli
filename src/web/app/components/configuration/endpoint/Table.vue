@@ -188,6 +188,19 @@ watchDebounced(
 								<UiIcon name="pencil-outline" size="16px" />
 								<span>Edit Endpoint</span>
 							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="cursor-pointer gap-2"
+								@click="
+									endpointsStore.toggleEndpointModalForm(
+										true,
+										FormMode.CLONE,
+										prop.data
+									)
+								"
+							>
+								<UiIcon name="content-copy" size="16px" />
+								<span>Clone Endpoint</span>
+							</UiDropdownMenuItem>
 							<UiDropdownMenuSeparator />
 							<UiDropdownMenuItem
 								class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"

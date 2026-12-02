@@ -7,6 +7,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import appHelper from '@/app/helpers/app.helper'
+import { appendCloneSuffix, isCreateLikeMode, isEditOrCloneMode } from '@/app/helpers/clone.helper'
 import { getItemCategory } from '@/app/helpers/item.helper'
 import { useItemsStore } from '@/stores/items.store'
 import {
@@ -249,7 +250,7 @@ export function useItemForm(options: {
 		return url ? [url] : undefined
 	}
 
-	let isInitializing = false
+	let isInitializing = isEditOrCloneMode(itemsFormMode.value)
 
 	const category = computed<ItemCategory>(() =>
 		getItemCategory(currentItem.value, itemsFormMode.value, options.isTemplateContext)
@@ -338,7 +339,8 @@ export function useItemForm(options: {
 	}
 
 	const extractConfig = (item: any) => {
-		const type = item.type ?? item.config?.type ?? ItemType.SNMP ?? 'snmp'
+		const type =
+			item.type ?? item.config?.type ?? item.resolved_config?.type ?? ItemType.SNMP ?? 'snmp'
 		let configData = unwrapConfigData(item.config)
 
 		if (!configData) {
@@ -365,13 +367,30 @@ export function useItemForm(options: {
 		}
 	}
 
+	const hasNonEmptyLabels = (labels: unknown): boolean => {
+		if (!labels) return false
+		if (typeof labels === 'string') {
+			try {
+				const parsed = JSON.parse(labels)
+				return (
+					typeof parsed === 'object' && parsed !== null && Object.keys(parsed).length > 0
+				)
+			} catch {
+				return false
+			}
+		}
+		return typeof labels === 'object' && Object.keys(labels).length > 0
+	}
+
 	const populateForm = (item: any) => {
 		if (!item) return
 
 		const isRequired = isFieldsRequired.value
+		const isClone = itemsFormMode.value === FormMode.CLONE
 
 		if (isRequired) {
-			form.name = item.name || item.resolved_name || ''
+			const baseName = item.name || item.resolved_name || ''
+			form.name = isClone ? appendCloneSuffix(baseName) : baseName
 			form.schedule = item.schedule || item.resolved_schedule || ''
 			form.timeout_ms = item.timeout_ms ?? item.resolved_timeout_ms ?? ('' as any)
 		} else {
@@ -393,30 +412,41 @@ export function useItemForm(options: {
 
 		form.endpoint_id = item.endpoint_id ?? undefined
 		form.listener_id = item.listener_id ?? undefined
-		form.retry = item.retry ? safeClone(item.retry) : null
-		form.labels =
-			typeof item.labels === 'string' ? item.labels : JSON.stringify(item.labels ?? {})
+		const sourceRetry = item.retry ?? (isClone ? item.resolved_retry : null)
+		form.retry = sourceRetry ? safeClone(sourceRetry) : null
+		const sourceLabels = isClone
+			? hasNonEmptyLabels(item.labels)
+				? item.labels
+				: (item.resolved_labels ?? item.labels ?? {})
+			: (item.labels ?? {})
+		form.labels = typeof sourceLabels === 'string' ? sourceLabels : JSON.stringify(sourceLabels)
 	}
 
 	const setDefaultFormEdit = async () => {
 		isInitializing = true
-		const urls = currentItem.value?.cluster_url ? [currentItem.value?.cluster_url] : undefined
+		try {
+			const urls = currentItem.value?.cluster_url
+				? [currentItem.value?.cluster_url]
+				: undefined
 
-		if (currentItem.value) {
-			populateForm(currentItem.value)
-		}
-
-		if (currentItem.value?.item_id) {
-			await itemsStore.fetchItemById(currentItem.value.item_id, urls)
 			if (currentItem.value) {
 				populateForm(currentItem.value)
 			}
+
+			if (currentItem.value?.item_id) {
+				await itemsStore.fetchItemById(currentItem.value.item_id, urls)
+				if (currentItem.value) {
+					populateForm(currentItem.value)
+				}
+			}
+
+			await Promise.all([itemsStore.fetchHosts(urls), itemsStore.fetchTemplates(urls)])
+		} catch (err) {
+			console.error('[useItemForm] Failed to initialize item form:', err)
+		} finally {
+			await nextTick()
+			isInitializing = false
 		}
-
-		await Promise.all([itemsStore.fetchHosts(urls), itemsStore.fetchTemplates(urls)])
-
-		await nextTick()
-		isInitializing = false
 	}
 
 	const closeFormModal = () => {
@@ -457,14 +487,14 @@ export function useItemForm(options: {
 		const data = JSON.parse(JSON.stringify(rawData))
 
 		if (data.schedule === '' || data.schedule === undefined || data.schedule === null) {
-			if (itemsFormMode.value === FormMode.ADD) {
+			if (isCreateLikeMode(itemsFormMode.value)) {
 				data.schedule = '30s'
 			} else if (!isFieldsRequired.value) {
 				data.schedule = null
 			}
 		}
 		if (data.timeout_ms === '' || data.timeout_ms === undefined || data.timeout_ms === null) {
-			if (itemsFormMode.value === FormMode.ADD) {
+			if (isCreateLikeMode(itemsFormMode.value)) {
 				data.timeout_ms = 1000
 			} else if (!isFieldsRequired.value) {
 				data.timeout_ms = null
@@ -578,7 +608,7 @@ export function useItemForm(options: {
 			labels: parsedLabels
 		}
 
-		if (itemsFormMode.value === FormMode.ADD) {
+		if (isCreateLikeMode(itemsFormMode.value)) {
 			payload.name = nameTrimmed
 			payload.schedule = src.schedule
 			payload.timeout_ms = Number(src.timeout_ms)
@@ -623,7 +653,7 @@ export function useItemForm(options: {
 	}
 
 	const getSchemaForCategory = () => {
-		if (itemsFormMode.value === FormMode.ADD) {
+		if (isCreateLikeMode(itemsFormMode.value)) {
 			if (options.isTemplateContext || category.value === ItemCategory.TEMPLATE_ROOT) {
 				return CreateTemplateItemBody
 			}
@@ -695,7 +725,7 @@ export function useItemForm(options: {
 
 	const saveOrUpdate = async (payload: any) => {
 		const urls = getEffectiveClusterUrls()
-		if (itemsFormMode.value === FormMode.ADD) {
+		if (isCreateLikeMode(itemsFormMode.value)) {
 			if (options.isTemplateContext || category.value === ItemCategory.TEMPLATE_ROOT) {
 				const targetTemplateId = (route?.params?.template_id as string) || form.template_id
 				return await itemsStore.createItemForTemplate(targetTemplateId, payload, urls)
@@ -718,7 +748,7 @@ export function useItemForm(options: {
 		loading.value.form = true
 
 		const payload = buildPayload(validData)
-		if (itemsFormMode.value === FormMode.ADD && !options.isTemplateContext && !form.host_id) {
+		if (isCreateLikeMode(itemsFormMode.value) && !options.isTemplateContext && !form.host_id) {
 			console.error('[useItemForm] Form submission stopped: host_id is required')
 			loading.value.form = false
 			return
@@ -755,7 +785,7 @@ export function useItemForm(options: {
 	onMounted(() => {
 		const urls = getEffectiveClusterUrls()
 
-		if (itemsFormMode.value === FormMode.UPDATE) {
+		if (isEditOrCloneMode(itemsFormMode.value)) {
 			setDefaultFormEdit()
 		} else {
 			itemsStore.fetchHosts(urls)
@@ -766,12 +796,17 @@ export function useItemForm(options: {
 	watch(
 		[() => currentItem.value, () => itemsFormMode.value],
 		([newItem, newMode]) => {
+			const ownedInit = !isInitializing
+			if (ownedInit) {
+				isInitializing = true
+			}
+
 			if (newItem?.cluster_url || newItem?.cluster_name) {
 				selectedCluster.value = appHelper.getClusterValue(
 					newItem.cluster_name || newItem.cluster_url
 				)
 			}
-			if (newMode === FormMode.UPDATE && newItem) {
+			if (isEditOrCloneMode(newMode) && newItem) {
 				populateForm(newItem)
 			} else if (
 				newMode === FormMode.ADD &&
@@ -782,12 +817,19 @@ export function useItemForm(options: {
 			) {
 				form.timeout_ms = 1000
 			}
+
+			if (ownedInit) {
+				nextTick(() => {
+					isInitializing = false
+				})
+			}
 		},
 		{ immediate: true, deep: true }
 	)
 
-	watch(selectedCluster, (newCluster) => {
-		if (itemsFormMode.value === FormMode.ADD) {
+	watch(selectedCluster, (newCluster, oldCluster) => {
+		if (isInitializing || newCluster === oldCluster) return
+		if (isCreateLikeMode(itemsFormMode.value)) {
 			form.host_id = ''
 			form.endpoint_id = undefined
 			form.listener_id = undefined
