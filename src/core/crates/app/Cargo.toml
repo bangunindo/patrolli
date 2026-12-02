@@ -66,6 +66,7 @@ clickhouse-ext-arrow.workspace = true
 fjall.workspace = true
 flume.workspace = true
 futures-util.workspace = true
+tokio-tungstenite = "0.29.0"
 lz4_flex.workspace = true
 otel-arrow-dfe-pdata.workspace = true
 parking_lot.workspace = true

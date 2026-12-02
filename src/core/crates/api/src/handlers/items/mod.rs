@@ -7,6 +7,7 @@ pub mod create_template_item;
 pub mod delete_item;
 pub mod get_item;
 pub mod list_items;
+pub mod subscribe_stats;
 pub mod update_applied_template_item;
 pub mod update_host_item;
 pub mod update_item;
