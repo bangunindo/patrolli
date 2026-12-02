@@ -126,6 +126,58 @@ test.describe('Configuration Management - Sinks', () => {
 			}
 		})
 
+		test('clones a sink with warning banner and preserves source sink', async ({
+			sinkPage,
+			apiHelper
+		}) => {
+			const sinkName = `e2e-cln-sink-${Date.now()}`
+			const clonedSinkName = `${sinkName} - CLONE`
+			const sourcePath = `/tmp/e2e-src-${Date.now()}.log`
+			const clonedPath = `/tmp/e2e-cln-${Date.now()}.log`
+
+			try {
+				await sinkPage.gotoSinks()
+				await sinkPage.openCreateModal()
+				await sinkPage.fillSinkName(sinkName)
+				await sinkPage.selectConfigType('file')
+				await sinkPage.fillFilePath(sourcePath)
+				await sinkPage.submitForm()
+				await expect(sinkPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await sinkPage.searchSink(sinkName)
+				await expect(await sinkPage.getRowByName(sinkName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				await sinkPage.openClone(sinkName)
+				await expect(sinkPage.modalDialog).toContainText(/clone sink/i)
+				await expect(sinkPage.cloneWarningBanner).toBeVisible()
+				await expect(sinkPage.cloneWarningBanner).toContainText(/secret credentials/i)
+				await expect(sinkPage.formNameInput).toHaveValue(clonedSinkName)
+
+				await sinkPage.fillFilePath(clonedPath)
+				await sinkPage.submitClone()
+				await expect(sinkPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await sinkPage.searchSink(clonedSinkName)
+				await expect(await sinkPage.getRowByName(clonedSinkName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				// Verify source sink still has its original path
+				await sinkPage.searchSink(sinkName)
+				await expect(await sinkPage.getRowByName(sinkName)).toBeVisible({
+					timeout: 10_000
+				})
+				await sinkPage.openDetail(sinkName)
+				await expect(sinkPage.modalDetail).toContainText(sourcePath)
+				await sinkPage.closeDetail()
+			} finally {
+				await apiHelper.deleteSinkByName(clonedSinkName)
+				await apiHelper.deleteSinkByName(sinkName)
+			}
+		})
+
 		test('filters sinks using type filter dropdown', async ({ sinkPage }) => {
 			await sinkPage.gotoSinks()
 

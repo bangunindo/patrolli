@@ -26,7 +26,9 @@ export class EndpointPage extends BasePage {
 	readonly formCommunityInput: Locator
 	readonly formUrlInput: Locator
 	readonly formSaveButton: Locator
+	readonly formSaveCloneButton: Locator
 	readonly formCancelButton: Locator
+	readonly cloneWarningBanner: Locator
 
 	// Select Host Dialog
 	readonly selectHostDialog: Locator
@@ -71,9 +73,13 @@ export class EndpointPage extends BasePage {
 		this.formSaveButton = page
 			.locator('[role="dialog"]')
 			.getByRole('button', { name: /^save$/i })
+		this.formSaveCloneButton = page
+			.locator('[role="dialog"]')
+			.getByRole('button', { name: /^save clone$/i })
 		this.formCancelButton = page
 			.locator('[role="dialog"]')
 			.getByRole('button', { name: /^cancel$/i })
+		this.cloneWarningBanner = page.locator('[role="dialog"] [role="alert"]')
 
 		// Host selection modal (has specific heading 'Select Host' inside UiDialogTitle)
 		this.selectHostDialog = page
@@ -184,6 +190,10 @@ export class EndpointPage extends BasePage {
 		await this.formSaveButton.click()
 	}
 
+	async submitClone() {
+		await this.formSaveCloneButton.click()
+	}
+
 	async searchEndpoint(name: string) {
 		const currentVal = await this.searchInput.inputValue()
 		if (currentVal === name) {
@@ -263,6 +273,16 @@ export class EndpointPage extends BasePage {
 
 		const editOption = this.page.getByRole('menuitem', { name: /edit endpoint/i })
 		await editOption.click()
+		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
+	}
+
+	async openClone(endpointName: string) {
+		const row = await this.getRowByName(endpointName)
+		const actionButton = row.locator('button').last()
+		await actionButton.click()
+
+		const cloneOption = this.page.getByRole('menuitem', { name: /clone endpoint/i })
+		await cloneOption.click()
 		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
 	}
 

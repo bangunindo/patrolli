@@ -20,7 +20,9 @@ export class TemplatePage extends BasePage {
 	readonly formClusterInput: Locator
 	readonly formLinkTemplatesTrigger: Locator
 	readonly formSaveButton: Locator
+	readonly formSaveCloneButton: Locator
 	readonly formCancelButton: Locator
+	readonly cloneWarningBanner: Locator
 
 	// Unlink Modal fields
 	readonly unlinkConfirmButton: Locator
@@ -53,9 +55,13 @@ export class TemplatePage extends BasePage {
 		this.formSaveButton = page
 			.locator('[role="dialog"]')
 			.getByRole('button', { name: /^save$/i })
+		this.formSaveCloneButton = page
+			.locator('[role="dialog"]')
+			.getByRole('button', { name: /^save clone$/i })
 		this.formCancelButton = page
 			.locator('[role="dialog"]')
 			.getByRole('button', { name: /^cancel$/i })
+		this.cloneWarningBanner = page.locator('[role="dialog"] [role="alert"]')
 
 		this.unlinkConfirmButton = this.modalUnlinkConfirm.getByRole('button', {
 			name: /^update$/i
@@ -94,6 +100,10 @@ export class TemplatePage extends BasePage {
 
 	async submitForm() {
 		await this.formSaveButton.click()
+	}
+
+	async submitClone() {
+		await this.formSaveCloneButton.click()
 	}
 
 	async searchTemplate(name: string) {
@@ -175,6 +185,16 @@ export class TemplatePage extends BasePage {
 
 		const editOption = this.page.getByRole('menuitem', { name: /edit template/i })
 		await editOption.click()
+		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
+	}
+
+	async openClone(templateName: string) {
+		const row = await this.getRowByName(templateName)
+		const actionButton = row.locator('button').last()
+		await actionButton.click()
+
+		const cloneOption = this.page.getByRole('menuitem', { name: /clone template/i })
+		await cloneOption.click()
 		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
 	}
 

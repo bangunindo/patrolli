@@ -26,7 +26,9 @@ export class SinkPage extends BasePage {
 	readonly formConfigTypeTrigger: Locator
 	readonly formFilePathInput: Locator
 	readonly formSaveButton: Locator
+	readonly formSaveCloneButton: Locator
 	readonly formCancelButton: Locator
+	readonly cloneWarningBanner: Locator
 
 	// Kafka specific form fields
 	readonly formKafkaHostsInput: Locator
@@ -105,10 +107,14 @@ export class SinkPage extends BasePage {
 			.first()
 
 		this.formSaveButton = page.locator('#sink-form').getByRole('button', { name: /^save$/i })
+		this.formSaveCloneButton = page
+			.locator('#sink-form')
+			.getByRole('button', { name: /^save clone$/i })
 
 		this.formCancelButton = page
 			.locator('#sink-form')
 			.getByRole('button', { name: /^cancel$/i })
+		this.cloneWarningBanner = page.locator('[role="dialog"] [role="alert"]')
 
 		// Kafka fields
 		this.formKafkaHostsInput = page
@@ -187,6 +193,17 @@ export class SinkPage extends BasePage {
 			)
 			.catch(() => null)
 		await this.formSaveButton.click()
+		await resPromise
+	}
+
+	async submitClone() {
+		const resPromise = this.page
+			.waitForResponse(
+				(res) => res.url().includes('/api/sinks') && res.request().method() !== 'GET',
+				{ timeout: 10_000 }
+			)
+			.catch(() => null)
+		await this.formSaveCloneButton.click()
 		await resPromise
 	}
 
@@ -292,6 +309,24 @@ export class SinkPage extends BasePage {
 		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
 		await fetchDetailPromise
 		await expect(this.formNameInput).toHaveValue(name, { timeout: 10_000 })
+	}
+
+	async openClone(name: string) {
+		await this.openRowMenu(name)
+		const cloneMenuItem = this.page.getByRole('menuitem', { name: /clone sink/i })
+		const fetchDetailPromise = this.page
+			.waitForResponse(
+				(res) =>
+					res.url().includes('/api/sinks/') &&
+					res.request().method() === 'GET' &&
+					res.status() < 400,
+				{ timeout: 10_000 }
+			)
+			.catch(() => null)
+		await cloneMenuItem.click()
+		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
+		await fetchDetailPromise
+		await expect(this.formNameInput).toHaveValue(`${name} - CLONE`, { timeout: 10_000 })
 	}
 
 	async deleteSink(name: string) {
