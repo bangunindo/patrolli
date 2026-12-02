@@ -5,6 +5,7 @@
 pub mod create_host_item;
 pub mod create_template_item;
 pub mod delete_item;
+pub mod execute_now;
 pub mod get_item;
 pub mod list_items;
 pub mod subscribe_stats;
@@ -17,6 +18,7 @@ use chrono::{DateTime, Utc};
 pub use create_host_item::create_host_item;
 pub use create_template_item::create_template_item;
 pub use delete_item::delete_item;
+pub use execute_now::execute_now;
 pub use get_item::get_item;
 pub use list_items::ItemOrderBy;
 pub use list_items::{ItemExclusivity, list_items};
@@ -61,6 +63,7 @@ use patrolli_proto::v1::ItemStatsRequest;
         update_applied_template_item::update_applied_template_item,
         update_item::update_item,
         delete_item::delete_item,
+        execute_now::execute_now,
     ),
     components(schemas(
         ItemOrderBy,
