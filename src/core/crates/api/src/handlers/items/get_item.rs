@@ -68,9 +68,12 @@ pub struct ItemSchema {
     pub root_template_id: Option<Uuid>,
     pub root_template_name: Option<String>,
 
+    /// Deprecated. Use `/ws/v1/items/subscribe_stats` instead.
+    #[deprecated(note = "Use /ws/v1/items/subscribe_stats instead")]
     pub stats: Option<ItemsStatsResponse>,
 }
 
+#[allow(deprecated)]
 impl TryFrom<&tokio_postgres::Row> for ItemSchema {
     type Error = Box<dyn std::error::Error>;
 
@@ -141,6 +144,7 @@ impl TryFrom<&tokio_postgres::Row> for ItemSchema {
         ("bearerAuth" = [])
     )
 )]
+#[allow(deprecated)]
 pub async fn get_item(
     State(state): State<Arc<AppState>>,
     Path(item_id): Path<Uuid>,

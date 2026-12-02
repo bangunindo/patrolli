@@ -77,9 +77,12 @@ pub struct ListItemResponseInner {
     pub root_template_id: Option<Uuid>,
     pub root_template_name: Option<String>,
 
+    /// Deprecated. Use `/ws/v1/items/subscribe_stats` instead.
+    #[deprecated(note = "Use /ws/v1/items/subscribe_stats instead")]
     pub stats: Option<ItemsStatsResponse>,
 }
 
+#[allow(deprecated)]
 impl TryFrom<&tokio_postgres::Row> for ListItemResponseInner {
     type Error = Box<dyn std::error::Error>;
 
@@ -233,6 +236,7 @@ pub struct ListItemResponse {
         ("bearerAuth" = [])
     )
 )]
+#[allow(deprecated)]
 pub async fn list_items(
     State(state): State<Arc<AppState>>,
     ApiQuery(params): ApiQuery<ListItemParams>,
