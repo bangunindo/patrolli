@@ -5,6 +5,27 @@
 import type { UiHint } from '@@/shared/types/dynamic-form.type'
 import { SeverityNumberSchema } from '@@/shared/generated/patrolliAPI.schemas.type'
 
+export const itemConfigBranchDefaults: Record<string, Record<string, any>> = {
+	snmp: { oid: '' },
+	snmp_walk: { oids: [] },
+	prometheus_scrape: { accept_protobuf: false, stream: false },
+	icmp: { count: 3, interval: 200, payload_size: 56 },
+	listener: {},
+	dummy: {
+		count: 1,
+		payload: {
+			row: {
+				observed_time: null,
+				severity: 'info',
+				source_ip: null,
+				source_port: null,
+				body: null,
+				attrs: []
+			}
+		}
+	}
+}
+
 export const itemHints: Record<string, UiHint> = {
 	name: { order: 1, placeholder: 'Name of item' },
 	flags: { order: 2, label: 'Flags', placeholder: '0' },
@@ -19,25 +40,8 @@ export const itemHints: Record<string, UiHint> = {
 		discriminatorLabel: 'Collector Module',
 		discriminatorPlaceholder: 'Select collector module...',
 		discriminatorDefault: 'snmp',
-		optionsOrder: ['snmp', 'snmp_walk', 'prometheus_scrape', 'listener', 'dummy'],
-		branchDefaults: {
-			snmp: { oid: '' },
-			snmp_walk: { oids: [] },
-			prometheus_scrape: { accept_protobuf: false, stream: false },
-			dummy: {
-				count: 1,
-				payload: {
-					row: {
-						observed_time: null,
-						severity: 'info',
-						source_ip: null,
-						source_port: null,
-						body: null,
-						attrs: []
-					}
-				}
-			}
-		}
+		optionsOrder: ['snmp', 'snmp_walk', 'prometheus_scrape', 'icmp', 'listener', 'dummy'],
+		branchDefaults: itemConfigBranchDefaults
 	},
 
 	// Hide double-nested config borders on union branches
@@ -45,6 +49,7 @@ export const itemHints: Record<string, UiHint> = {
 	'config.snmp.config': { hideGroup: true },
 	'config.snmp_walk.config': { hideGroup: true },
 	'config.prometheus_scrape.config': { hideGroup: true },
+	'config.icmp.config': { hideGroup: true },
 	'config.listener.config': { hideGroup: true },
 	'config.dummy.config': { hideGroup: true },
 
@@ -192,6 +197,15 @@ export const itemHints: Record<string, UiHint> = {
 	},
 
 	// Collector Module: Listener
+	'config.listener.config.expect_every': {
+		label: 'Expect Every (Seconds)',
+		placeholder: 'Unset (never stale)',
+		emptyPolicy: 'null'
+	},
+	'config.listener.config.unforwarded': {
+		label: 'Unforwarded Behavior',
+		placeholder: 'Select behavior...'
+	},
 	'config.listener.config.match_strategy': {
 		label: 'Match Strategy',
 		discriminatorLabel: 'Match Strategy',
@@ -209,6 +223,56 @@ export const itemHints: Record<string, UiHint> = {
 		widget: 'attribute-filter',
 		label: 'Match Filter',
 		hideGroup: true
+	},
+
+	// Collector Module: ICMP
+	'config.icmp.config.count': {
+		label: 'Count',
+		placeholder: '3'
+	},
+	'config.icmp.config.interval': {
+		label: 'Interval (ms)',
+		placeholder: '200'
+	},
+	'config.icmp.config.ip_version': {
+		label: 'IP Version',
+		placeholder: 'Auto'
+	},
+	'config.icmp.config.payload_size': {
+		label: 'Payload Size (bytes)',
+		placeholder: '56'
+	},
+
+	// Item Retry
+	retry: {
+		order: 10,
+		label: 'Retry',
+		emptyPolicy: 'null',
+		resetLabel: 'Reset to default'
+	},
+	'retry.max_retries': {
+		label: 'Max Retries',
+		placeholder: '2'
+	},
+	'retry.initial_interval': {
+		label: 'Initial Interval (ms)',
+		placeholder: '30000'
+	},
+	'retry.max_interval': {
+		label: 'Max Interval (ms)',
+		placeholder: '0'
+	},
+	'retry.multiplier': {
+		label: 'Multiplier',
+		placeholder: '1'
+	},
+	'retry.jitter': {
+		label: 'Jitter',
+		placeholder: '0'
+	},
+	'retry.clamp_to_schedule': {
+		label: 'Clamp to Schedule',
+		widget: 'switch'
 	}
 }
 
@@ -236,5 +300,8 @@ export const appliedTemplateItemHints: Record<string, UiHint> = {
 	},
 	'config.type': {
 		disabled: true
+	},
+	retry: {
+		resetLabel: 'Reset to inherited'
 	}
 }

@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useHostsStore } from '@/stores/hosts.store'
 import { useAuthStore } from '@/stores/auth.store'
@@ -13,6 +13,12 @@ import { FormMode } from '@@/shared/types/app.type'
 import type { IHostForm, IHostFormTemplate } from '@@/shared/types/host.type'
 import { CreateHostRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { hostHints } from '@/app/services/forms/ui-hints/host.hints'
+import {
+	appendCloneSuffix,
+	getFormTitle,
+	isCreateLikeMode,
+	isEditOrCloneMode
+} from '@/app/helpers/clone.helper'
 
 import appHelper from '@/app/helpers/app.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
@@ -57,6 +63,9 @@ const showUnapplyModal = ref(false)
 const unlinkedTemplatesToConfirm = ref<Array<{ template_id: string; name: string }>>([])
 const pendingFormData = ref<any>(null)
 
+const isCloneMode = computed(() => hostFormMode.value === FormMode.CLONE)
+const formTitle = computed(() => getFormTitle(hostFormMode.value, 'Host'))
+
 const saveOrUpdate = async (
 	validFormData: any,
 	unapplyChoices: { template_id: string; keep_items: boolean }[] = []
@@ -74,7 +83,7 @@ const saveOrUpdate = async (
 		validFormData.labels = {}
 	}
 
-	if (hostFormMode.value === FormMode.ADD) {
+	if (isCreateLikeMode(hostFormMode.value)) {
 		res = await store.createHost(validFormData, formTemplate, [selectedCluster.value])
 	} else {
 		res = await store.updateHost(
@@ -155,13 +164,19 @@ const closeFormModal = () => {
 	}
 }
 
+const isInitializing = ref(true)
+let hasPopulatedInitialTemplates = false
+
 onMounted(() => {
-	if (hostFormMode.value === FormMode.UPDATE) {
+	if (isEditOrCloneMode(hostFormMode.value)) {
 		form.value.labels =
 			typeof currentHost.value?.labels === 'object' && currentHost.value?.labels !== null
 				? JSON.stringify(currentHost.value?.labels)
 				: (currentHost.value?.labels as unknown as string) || JSON.stringify({})
-		form.value.name = currentHost.value?.name ?? ''
+		form.value.name =
+			hostFormMode.value === FormMode.CLONE
+				? appendCloneSuffix(currentHost.value?.name)
+				: (currentHost.value?.name ?? '')
 		form.value.adm_status = currentHost.value?.adm_status ?? 1
 	}
 
@@ -171,17 +186,32 @@ onMounted(() => {
 	)
 
 	store.fetchTemplates([selectedCluster.value])
+
+	nextTick(() => {
+		isInitializing.value = false
+	})
+})
+
+watch(selectedCluster, (newVal, oldVal) => {
+	if (!isInitializing.value && newVal !== oldVal) {
+		hasPopulatedInitialTemplates = true
+		formTemplate.template_id = []
+		store.fetchTemplates([newVal])
+	}
 })
 
 store.$onAction((context) => {
 	if (context.name === 'fetchTemplates') {
 		context.after(() => {
-			context.store.currentHost?.templates?.forEach((template) => {
-				formTemplate.template_id?.push(template.template_id)
-			})
+			if (!hasPopulatedInitialTemplates && isEditOrCloneMode(hostFormMode.value)) {
+				hasPopulatedInitialTemplates = true
+				context.store.currentHost?.templates?.forEach((template) => {
+					formTemplate.template_id?.push(template.template_id)
+				})
+			}
 		})
 	}
-}, true)
+})
 </script>
 
 <template>
@@ -193,7 +223,7 @@ store.$onAction((context) => {
 				<UiIcon name="server" size="20px" />
 			</div>
 			<h4 class="text-base font-semibold text-foreground">
-				{{ hostFormMode === FormMode.ADD ? 'Create Host' : 'Edit Host' }}
+				{{ formTitle }}
 			</h4>
 		</div>
 
@@ -279,7 +309,7 @@ store.$onAction((context) => {
 					class="animate-spin mr-1.5"
 					size="14px"
 				/>
-				Save
+				{{ isCloneMode ? 'Save Clone' : 'Save' }}
 			</UiButton>
 		</div>
 

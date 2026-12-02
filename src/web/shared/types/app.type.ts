@@ -25,7 +25,8 @@ export type ToastOptions = {
 
 export enum FormMode {
 	ADD = 'ADD',
-	UPDATE = 'UPDATE'
+	UPDATE = 'UPDATE',
+	CLONE = 'CLONE'
 }
 
 export interface IPaginationTable {

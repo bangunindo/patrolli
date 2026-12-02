@@ -5,6 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
+import { EXCLUDED_RESOLVED_KEYS, formatItemRetry } from '@/app/helpers/item.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
 import { useItemsStore } from '@/stores/items.store'
 import type { IItem } from '@@/shared/types/item.type'
@@ -67,7 +68,10 @@ const getSourceLabel = (item: IItem | null) => {
 const resolvedKeys = computed(() => {
 	if (!item.value) return []
 	return Object.keys(item.value).filter(
-		(key) => key.includes('resolved') && (item.value as any)[key] !== null
+		(key) =>
+			key.includes('resolved') &&
+			!EXCLUDED_RESOLVED_KEYS.has(key) &&
+			(item.value as any)[key] !== null
 	)
 })
 
@@ -135,15 +139,9 @@ watch(isModalShow, (value) => {
 							<span v-else-if="key === 'resolved_outputs'">{{
 								(item as any)[key]?.length || 0
 							}}</span>
-							<span v-else-if="key === 'resolved_labels'">{{
-								JSON.stringify(getLabels(item))
+							<span v-else-if="key === 'resolved_retry'">{{
+								formatItemRetry((item as any)[key])
 							}}</span>
-							<span
-								v-else-if="
-									key === 'resolved_config' || key === 'resolved_config_embed'
-								"
-								>{{ JSON.stringify(getConfig(item)) }}</span
-							>
 							<span v-else>{{ (item as any)[key] }}</span>
 
 							<UiBadge variant="secondary" class="text-xs">
@@ -204,9 +202,16 @@ watch(isModalShow, (value) => {
 						class="flex flex-col gap-1.5 w-full mt-1"
 						v-if="Object.keys(getConfig(item)).length > 0"
 					>
-						<div class="text-sm font-medium text-muted-foreground">Type Config:</div>
+						<div class="flex items-center gap-2">
+							<div class="text-sm font-medium text-muted-foreground">
+								Type Config:
+							</div>
+							<UiBadge variant="secondary" class="text-xs">
+								{{ getSourceLabel(item) }}
+							</UiBadge>
+						</div>
 						<div
-							class="text-xs bg-muted p-3 rounded-lg max-h-40 overflow-auto whitespace-pre-wrap font-mono border"
+							class="text-xs bg-muted p-3 rounded-lg max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono border"
 						>
 							{{ JSON.stringify(getConfig(item), null, 2) }}
 						</div>

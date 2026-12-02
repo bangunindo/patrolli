@@ -119,6 +119,71 @@ test.describe('Configuration Management - Endpoints', () => {
 			}
 		})
 
+		test('clones an endpoint, clears secret credentials, and requires re-entry', async ({
+			hostPage,
+			endpointPage,
+			apiHelper
+		}) => {
+			const hostName = `e2e-h-cln-ep-${Date.now()}`
+			const endpointName = `e2e-cln-ep-${Date.now()}`
+			const clonedEndpointName = `${endpointName} - CLONE`
+
+			try {
+				await hostPage.gotoHosts()
+				await hostPage.openCreateModal()
+				await hostPage.fillHostName(hostName)
+				await hostPage.submitForm()
+				await expect(hostPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await endpointPage.gotoEndpoints()
+				await endpointPage.openCreateModal()
+				await endpointPage.fillEndpointName(endpointName)
+				await endpointPage.selectHost(hostName)
+				await endpointPage.fillSnmpV1OrV2c('192.168.1.105:161', 'source-secret')
+				await endpointPage.submitForm()
+				await expect(endpointPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await endpointPage.searchEndpoint(endpointName)
+				await expect(await endpointPage.getRowByName(endpointName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				await endpointPage.openClone(endpointName)
+				await expect(endpointPage.modalDialog).toContainText(/clone endpoint/i)
+				await expect(endpointPage.cloneWarningBanner).toBeVisible()
+				await expect(endpointPage.cloneWarningBanner).toContainText(/secret credentials/i)
+				await expect(endpointPage.formNameInput).toHaveValue(clonedEndpointName)
+				await expect(endpointPage.modalDialog).not.toContainText(/configured on server/i)
+				await expect(endpointPage.formCommunityInput).toHaveValue('')
+
+				// Submitting without re-entering required secret should keep modal open
+				await endpointPage.submitClone()
+				await expect(endpointPage.modalDialog).toBeVisible()
+
+				// Re-enter secret and save clone
+				await endpointPage.formCommunityInput.fill('cloned-secret')
+				await endpointPage.submitClone()
+				await expect(endpointPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await endpointPage.clearSearch()
+				await endpointPage.searchEndpoint(clonedEndpointName)
+				await expect(await endpointPage.getRowByName(clonedEndpointName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				// Verify source endpoint remains intact
+				await endpointPage.clearSearch()
+				await endpointPage.searchEndpoint(endpointName)
+				await expect(await endpointPage.getRowByName(endpointName)).toBeVisible({
+					timeout: 10_000
+				})
+			} finally {
+				await apiHelper.deleteEndpointByName(clonedEndpointName)
+				await apiHelper.deleteEndpointByName(endpointName)
+				await apiHelper.deleteHostByName(hostName)
+			}
+		})
+
 		test('filters endpoints using filter dropdown', async ({ endpointPage }) => {
 			await endpointPage.gotoEndpoints()
 

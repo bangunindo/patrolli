@@ -82,6 +82,74 @@ test.describe('Configuration Management - Templates', () => {
 			}
 		})
 
+		test('clones a template and duplicates its direct template items', async ({
+			templatePage,
+			templateItemsPage,
+			apiHelper
+		}) => {
+			test.setTimeout(90_000)
+			const templateName = `e2e-cln-tmpl-${Date.now()}`
+			const clonedTemplateName = `${templateName} - CLONE`
+			const templateItemName = `e2e-cln-titem-${Date.now()}`
+
+			try {
+				await templatePage.gotoTemplates()
+				await templatePage.openCreateModal()
+				await templatePage.fillTemplateName(templateName)
+				await templatePage.submitForm()
+				await expect(templatePage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				// Add a direct item to the source template
+				await templatePage.searchTemplate(templateName)
+				await templatePage.clickItemsLink(templateName)
+				await templateItemsPage.openCreateModal()
+				await templateItemsPage.fillItemForm({
+					name: templateItemName,
+					schedule: '60',
+					timeout: '2000',
+					oid: '1.3.6.1.2.1.1.1.0'
+				})
+				await templateItemsPage.submitForm()
+				await expect(templateItemsPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await templatePage.goBackFromItems()
+				await templatePage.searchTemplate(templateName)
+				await expect(await templatePage.getRowByName(templateName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				await templatePage.openClone(templateName)
+				await expect(templatePage.modalDialog).toContainText(/clone template/i)
+				await expect(templatePage.cloneWarningBanner).not.toBeVisible()
+				await expect(templatePage.formNameInput).toHaveValue(clonedTemplateName)
+
+				await templatePage.submitClone()
+				await expect(templatePage.modalDialog).not.toBeVisible({ timeout: 20_000 })
+
+				await templatePage.clearSearch()
+				await templatePage.searchTemplate(clonedTemplateName)
+				const clonedRow = await templatePage.getRowByName(clonedTemplateName)
+				await expect(clonedRow).toBeVisible({ timeout: 10_000 })
+				await expect(clonedRow).toContainText('1 Items')
+
+				// Verify duplicated template item exists inside cloned template
+				await templatePage.clickItemsLink(clonedTemplateName)
+				await expect(await templateItemsPage.getRowByName(templateItemName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				// Verify source template remains intact
+				await templatePage.goBackFromItems()
+				await templatePage.searchTemplate(templateName)
+				await expect(await templatePage.getRowByName(templateName)).toBeVisible({
+					timeout: 10_000
+				})
+			} finally {
+				await apiHelper.deleteTemplateByName(clonedTemplateName)
+				await apiHelper.deleteTemplateByName(templateName)
+			}
+		})
+
 		test('navigates to template items subpage and back', async ({
 			templatePage,
 			apiHelper

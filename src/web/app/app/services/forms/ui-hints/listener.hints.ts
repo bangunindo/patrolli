@@ -34,6 +34,7 @@ export const listenerHints: Record<string, UiHint> = {
 			},
 			internal_logs: {
 				buffer_size: 10000,
+				enable_throttle: false,
 				level: 'info',
 				include: [],
 				exclude: []
@@ -587,6 +588,11 @@ export const listenerHints: Record<string, UiHint> = {
 		label: 'Buffer Size',
 		defaultValue: 10000,
 		placeholder: '10000'
+	},
+	'config.internal_logs.enable_throttle': {
+		label: 'Enable Throttle',
+		widget: 'switch',
+		defaultValue: false
 	},
 	'config.internal_logs.level': {
 		label: 'Log Level',

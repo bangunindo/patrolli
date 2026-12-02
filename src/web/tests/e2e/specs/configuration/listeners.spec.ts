@@ -84,6 +84,51 @@ test.describe('Configuration Management - Listeners', () => {
 			}
 		})
 
+		test('clones a listener with warning banner and preserves source', async ({
+			listenerPage,
+			apiHelper
+		}) => {
+			const listenerName = `e2e-cln-lsn-${Date.now()}`
+			const clonedListenerName = `${listenerName} - CLONE`
+
+			try {
+				await listenerPage.gotoListeners()
+				await listenerPage.openCreateModal()
+				await listenerPage.fillListenerName(listenerName)
+				await listenerPage.submitForm()
+				await expect(listenerPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await listenerPage.searchListener(listenerName)
+				await expect(await listenerPage.getRowByName(listenerName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				await listenerPage.openClone(listenerName)
+				await expect(listenerPage.modalDialog).toContainText(/clone listener/i)
+				await expect(listenerPage.cloneWarningBanner).toBeVisible()
+				await expect(listenerPage.cloneWarningBanner).toContainText(/secret credentials/i)
+				await expect(listenerPage.formNameInput).toHaveValue(clonedListenerName)
+
+				await listenerPage.submitClone()
+				await expect(listenerPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await listenerPage.clearSearch()
+				await listenerPage.searchListener(clonedListenerName)
+				await expect(await listenerPage.getRowByName(clonedListenerName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				await listenerPage.clearSearch()
+				await listenerPage.searchListener(listenerName)
+				await expect(await listenerPage.getRowByName(listenerName)).toBeVisible({
+					timeout: 10_000
+				})
+			} finally {
+				await apiHelper.deleteListenerByName(clonedListenerName)
+				await apiHelper.deleteListenerByName(listenerName)
+			}
+		})
+
 		test('filters listeners using filter dropdown', async ({ listenerPage }) => {
 			await listenerPage.gotoListeners()
 
