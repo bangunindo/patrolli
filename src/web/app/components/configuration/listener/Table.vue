@@ -198,6 +198,19 @@ watchDebounced(
 								<UiIcon name="pencil-outline" size="16px" />
 								<span>Edit Listener</span>
 							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="cursor-pointer gap-2"
+								@click="
+									listenersStore.toggleListenerModalForm(
+										true,
+										FormMode.CLONE,
+										prop.data
+									)
+								"
+							>
+								<UiIcon name="content-copy" size="16px" />
+								<span>Clone Listener</span>
+							</UiDropdownMenuItem>
 							<UiDropdownMenuSeparator />
 							<UiDropdownMenuItem
 								class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"

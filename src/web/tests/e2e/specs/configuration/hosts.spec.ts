@@ -76,6 +76,58 @@ test.describe('Configuration Management - Hosts', () => {
 			}
 		})
 
+		test('clones a host without affecting the source host', async ({
+			hostPage,
+			page,
+			apiHelper
+		}) => {
+			const hostName = `e2e-clone-host-${Date.now()}`
+			const defaultClonedName = `${hostName} - CLONE`
+			const editedClonedName = `${hostName}-cloned-ed`
+
+			try {
+				await hostPage.gotoHosts()
+				await hostPage.openCreateModal()
+				await hostPage.fillHostName(hostName)
+				await hostPage.setStatus(true)
+				await hostPage.addLabel('env', 'source')
+				await hostPage.submitForm()
+				await expect(hostPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await hostPage.searchHost(hostName)
+				await expect(await hostPage.getRowByName(hostName)).toBeVisible({ timeout: 10_000 })
+
+				await hostPage.openClone(hostName)
+				await expect(hostPage.modalDialog).toContainText(/clone host/i)
+				await expect(hostPage.cloneWarningBanner).not.toBeVisible()
+				await expect(hostPage.formNameInput).toHaveValue(defaultClonedName)
+
+				await hostPage.fillHostName(editedClonedName)
+				await hostPage.submitClone()
+				await expect(hostPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await hostPage.clearSearch()
+				await hostPage.searchHost(editedClonedName)
+				await expect(await hostPage.getRowByName(editedClonedName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				// Verify source host remains untouched
+				await hostPage.clearSearch()
+				await hostPage.searchHost(hostName)
+				await expect(await hostPage.getRowByName(hostName)).toBeVisible({ timeout: 10_000 })
+				await hostPage.openDetail(hostName)
+				await expect(hostPage.modalDetail).toContainText(hostName)
+				await expect(hostPage.modalDetail).toContainText('source')
+				await page.keyboard.press('Escape')
+				await expect(hostPage.modalDetail).not.toBeVisible()
+			} finally {
+				await apiHelper.deleteHostByName(editedClonedName)
+				await apiHelper.deleteHostByName(defaultClonedName)
+				await apiHelper.deleteHostByName(hostName)
+			}
+		})
+
 		test('handles template unapply choice modal during host update', async ({
 			hostPage,
 			apiHelper

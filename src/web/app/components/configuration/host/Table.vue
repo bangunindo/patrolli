@@ -260,6 +260,20 @@ hostsStore.$onAction((context) => {
 									<span>Edit Host</span>
 								</UiDropdownMenuItem>
 
+								<UiDropdownMenuItem
+									class="cursor-pointer gap-2"
+									@click="
+										hostsStore.toggleHostModalForm(
+											true,
+											FormMode.CLONE,
+											prop.data
+										)
+									"
+								>
+									<UiIcon name="content-copy" size="16px" />
+									<span>Clone Host</span>
+								</UiDropdownMenuItem>
+
 								<UiDropdownMenuSeparator />
 
 								<UiDropdownMenuItem

@@ -30,7 +30,7 @@ describe('Dynamic Zod Form (TanStack Form + Zod + BTJ UI)', () => {
 		const configSchema = jsonSchema.properties.config
 		expect(configSchema.anyOf || configSchema.oneOf).toBeDefined()
 		const branches = configSchema.anyOf || configSchema.oneOf
-		expect(branches.length).toBe(4)
+		expect(branches.length).toBe(5)
 	})
 
 	it('should introspect Zod schema with UI Hints into ordered FieldDescriptors', () => {

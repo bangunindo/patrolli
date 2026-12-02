@@ -5,8 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { isCreateLikeMode } from '@/app/helpers/clone.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
 import AppInputEndpoint from '@/components/app/input/AppInputEndpoint.vue'
 import AppInputHost from '@/components/app/input/AppInputHost.vue'
@@ -93,10 +94,12 @@ watch(
 	}
 )
 
+const isCloneMode = computed(() => itemsFormMode.value === FormMode.CLONE)
+
 const triggerSubmit = () => {
 	let hasCustomError = false
 
-	if (!props.isTemplateContext && itemsFormMode.value === FormMode.ADD && !form.host_id) {
+	if (!props.isTemplateContext && isCreateLikeMode(itemsFormMode.value) && !form.host_id) {
 		hostError.value = 'Host is required'
 		hasCustomError = true
 	} else {
@@ -150,6 +153,7 @@ defineExpose({
 				<template v-if="itemsFormMode === FormMode.ADD">
 					{{ isTemplateContext ? 'Create Item for Template' : 'Create Item for Host' }}
 				</template>
+				<template v-else-if="itemsFormMode === FormMode.CLONE"> Clone Item </template>
 				<template v-else>
 					Edit Item
 					<span class="text-muted-foreground font-normal">({{ categoryLabel }})</span>
@@ -370,7 +374,7 @@ defineExpose({
 					class="animate-spin mr-1.5"
 					size="14px"
 				/>
-				Save
+				{{ isCloneMode ? 'Save Clone' : 'Save' }}
 			</UiButton>
 		</div>
 	</form>

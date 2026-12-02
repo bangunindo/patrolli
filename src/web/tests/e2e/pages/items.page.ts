@@ -26,7 +26,9 @@ export class ItemsPage extends BasePage {
 	readonly formTimeoutInput: Locator
 	readonly formOidInput: Locator
 	readonly formSaveButton: Locator
+	readonly formSaveCloneButton: Locator
 	readonly formCancelButton: Locator
+	readonly cloneWarningBanner: Locator
 
 	// Select Host Dialog
 	readonly selectHostDialog: Locator
@@ -88,9 +90,13 @@ export class ItemsPage extends BasePage {
 			.filter({ has: page.locator('label:has-text("OID")') })
 			.locator('input')
 		this.formSaveButton = page.locator('#item-form').getByRole('button', { name: /^save$/i })
+		this.formSaveCloneButton = page
+			.locator('#item-form')
+			.getByRole('button', { name: /^save clone$/i })
 		this.formCancelButton = page
 			.locator('#item-form')
 			.getByRole('button', { name: /^cancel$/i })
+		this.cloneWarningBanner = page.locator('[role="dialog"] [role="alert"]')
 
 		this.selectHostDialog = page
 			.locator('[role="dialog"]')
@@ -238,6 +244,10 @@ export class ItemsPage extends BasePage {
 		await this.formSaveButton.click()
 	}
 
+	async submitClone() {
+		await this.formSaveCloneButton.click()
+	}
+
 	async cancelForm() {
 		await this.formCancelButton.click()
 		await this.modalDialog.waitFor({ state: 'hidden', timeout: 5_000 })
@@ -352,6 +362,23 @@ export class ItemsPage extends BasePage {
 			{ timeout: 10_000 }
 		)
 		await editOption.click()
+		await itemFetchPromise
+		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
+	}
+
+	async openClone(itemName: string) {
+		const row = await this.getRowByName(itemName)
+		await row.waitFor({ state: 'visible', timeout: 10_000 })
+		const actionButton = row.locator('button').last()
+		await actionButton.click()
+
+		const cloneOption = this.page.getByRole('menuitem', { name: /clone item/i })
+		await cloneOption.waitFor({ state: 'visible', timeout: 5_000 })
+		const itemFetchPromise = this.page.waitForResponse(
+			(res) => res.url().includes('/api/items/') && res.status() === 200,
+			{ timeout: 10_000 }
+		)
+		await cloneOption.click()
 		await itemFetchPromise
 		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
 	}

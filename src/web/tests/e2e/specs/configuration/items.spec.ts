@@ -137,6 +137,79 @@ test.describe('Configuration Management - Items', () => {
 			}
 		})
 
+		test('clones a host item without affecting the source item', async ({
+			hostPage,
+			endpointPage,
+			itemsPage,
+			apiHelper
+		}) => {
+			test.setTimeout(90_000)
+			const hostName = `e2e-cln-ihost-${Date.now()}`
+			const endpointName = `e2e-cln-iep-${Date.now()}`
+			const itemName = `e2e-cln-item-${Date.now()}`
+			const clonedItemName = `${itemName} - CLONE`
+
+			try {
+				await hostPage.gotoHosts()
+				await hostPage.openCreateModal()
+				await hostPage.fillHostName(hostName)
+				await hostPage.submitForm()
+				await expect(hostPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await endpointPage.gotoEndpoints()
+				await endpointPage.openCreateModal()
+				await endpointPage.fillEndpointName(endpointName)
+				await endpointPage.selectHost(hostName)
+				await endpointPage.fillSnmpV1OrV2c('192.168.10.55:161', 'public')
+				await endpointPage.submitForm()
+				await expect(endpointPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await itemsPage.gotoItems()
+				await itemsPage.openCreateModal()
+				await itemsPage.selectHost(hostName)
+				await itemsPage.selectEndpoint(endpointName)
+				await itemsPage.fillItemForm({
+					name: itemName,
+					schedule: '30',
+					timeout: '1000',
+					oid: '1.3.6.1.2.1.1.1.0'
+				})
+				await itemsPage.submitForm()
+				await expect(itemsPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await itemsPage.searchItem(itemName)
+				await expect(await itemsPage.getRowByName(itemName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				await itemsPage.openClone(itemName)
+				await expect(itemsPage.modalDialog).toContainText(/clone item/i)
+				await expect(itemsPage.cloneWarningBanner).not.toBeVisible()
+				await expect(itemsPage.formNameInput).toHaveValue(clonedItemName)
+
+				await itemsPage.submitClone()
+				await expect(itemsPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await itemsPage.clearSearch()
+				await itemsPage.searchItem(clonedItemName)
+				const clonedRow = await itemsPage.getRowByName(clonedItemName)
+				await expect(clonedRow).toBeVisible({ timeout: 10_000 })
+				await expect(clonedRow).toContainText(hostName)
+
+				// Verify source item remains untouched
+				await itemsPage.clearSearch()
+				await itemsPage.searchItem(itemName)
+				await expect(await itemsPage.getRowByName(itemName)).toBeVisible({
+					timeout: 10_000
+				})
+			} finally {
+				await apiHelper.deleteItemByName(clonedItemName)
+				await apiHelper.deleteItemByName(itemName)
+				await apiHelper.deleteEndpointByName(endpointName)
+				await apiHelper.deleteHostByName(hostName)
+			}
+		})
+
 		test('verifies applied template item, template navigation link, detail, and override lifecycle', async ({
 			hostPage,
 			endpointPage,

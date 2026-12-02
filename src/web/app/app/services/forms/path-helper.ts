@@ -85,6 +85,7 @@ export function formatFieldLabel(name: string): string {
 		url: 'URL',
 		uri: 'URI',
 		http: 'HTTP',
+		icmp: 'ICMP',
 		snmp: 'SNMP',
 		oid: 'OID',
 		tls: 'TLS',

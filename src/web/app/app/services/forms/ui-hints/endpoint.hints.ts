@@ -19,6 +19,8 @@ export const endpointHints: Record<string, UiHint> = {
 
 	// SNMP v1, v2c, v3 addresses & communities
 	'config.config.address': { placeholder: '192.168.1.1:161', defaultValue: '' },
+	// ICMP address (host or IP without port)
+	'config.icmp.address': { placeholder: '192.168.1.1', defaultValue: '' },
 	'config.config.community': {
 		widget: 'password',
 		sensitive: true,
