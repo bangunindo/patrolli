@@ -4,3 +4,5 @@
 
 .idea
 target
+.config-backend.yaml
+/data/
