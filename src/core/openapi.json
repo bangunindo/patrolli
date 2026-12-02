@@ -1515,6 +1515,97 @@
         ]
       }
     },
+    "/api/v1/items/{item_id}/execute-now": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Schedule an item on its owning node's next tick, without waiting for completion.",
+        "operationId": "execute_now",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "description": "Item UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Item scheduled for the next tick, not completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_ExecuteNowResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid item UUID"
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item not found in any node's cache",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Item is already running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Item is not schedulable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Some nodes did not answer; error.data.failed_nodes contains the count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{item_id}/host": {
       "put": {
         "tags": [
@@ -6917,6 +7008,23 @@
           }
         }
       },
+      "ExecuteNowResponse": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "node_id"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Failure": {
         "type": "object",
         "description": "`PartialEq` compares `at` by instant, not by rendered offset — that is what\n`DateTime` equality means, and it is the right notion here: the wire form carries\nan instant and no offset, so two failures that differ only in the zone they are\ndisplayed in are the same failure.",
@@ -11829,6 +11937,42 @@
               },
               "username": {
                 "type": "string"
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResponseData_ExecuteNowResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "item_id",
+              "node_id"
+            ],
+            "properties": {
+              "item_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "node_id": {
+                "type": "string",
+                "format": "uuid"
               }
             }
           },
