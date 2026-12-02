@@ -9381,6 +9381,8 @@
           "pipeline_id",
           "name",
           "visibility",
+          "sink_count",
+          "host_count",
           "adm_status",
           "created_at",
           "last_updated"
@@ -9393,6 +9395,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "host_count": {
+            "type": "integer",
+            "format": "int64"
           },
           "last_updated": {
             "type": "string",
@@ -9411,6 +9417,10 @@
           "pipeline_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "sink_count": {
+            "type": "integer",
+            "format": "int64"
           },
           "visibility": {
             "type": "integer",

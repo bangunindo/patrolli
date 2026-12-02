@@ -162,6 +162,7 @@ pub async fn list_listeners(
     query.limit(params.limit).offset(params.offset);
 
     let (sql, values) = query.build_postgres(PostgresQueryBuilder);
+
     let rows = client
         .query(sql.as_str(), &values.as_params())
         .await
@@ -187,6 +188,7 @@ pub async fn list_listeners(
                 adm_status: row
                     .try_get::<_, i16>(ListenerColumn::AdmStatus.as_str())?
                     .try_into()?,
+
                 labels: row
                     .try_get::<_, Option<serde_json::Value>>(ListenerColumn::Labels.as_str())?
                     .unwrap_or_default(),
