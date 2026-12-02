@@ -185,6 +185,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
             put(items::update_applied_template_item),
         )
         .route("/items/{item_id}", delete(items::delete_item))
+        .route("/items/{item_id}/execute-now", post(items::execute_now))
         // Endpoints
         .route("/endpoints", get(endpoints::list_endpoints))
         .route("/endpoints", post(endpoints::create_endpoint))
