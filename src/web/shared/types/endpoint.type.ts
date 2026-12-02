@@ -7,24 +7,11 @@ import {
 	ListEndpointsQueryParams,
 	ListEndpointsResponse
 } from '@@/shared/generated/endpoints.type'
-import {
-	type Http,
-	type SnmpV1,
-	type SnmpV2C,
-	type SnmpV3
-} from '@@/shared/generated/patrolliAPI.schemas.type'
 import z from 'zod'
 import type { IBaseResponse, IFilterParam } from '@@/shared/types/api.type'
 
 export const ZodEndpoint = ListEndpointsResponse.shape.data.unwrap().shape.endpoints.element
 const ZodEndpointConfig = ZodEndpoint.shape.config
-
-export type EndpointConfigMap = {
-	snmp_v1: SnmpV1
-	snmp_v2c: SnmpV2C
-	snmp_v3: SnmpV3
-	http: Http
-}
 
 export type EndpointType = z.infer<typeof ZodEndpointConfig>['type']
 

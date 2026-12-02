@@ -228,20 +228,31 @@ watch(
 		<div v-else class="flex flex-col gap-3 p-3 border border-border rounded-lg bg-muted/30">
 			<!-- Mode 1: Checkbox for null | single-object -->
 			<template v-if="isOptionalObjectUnion">
-				<div class="flex items-center gap-2 py-1">
-					<UiCheckbox
-						:id="`union-check-${path}`"
-						:checked="isCheckboxActive"
-						:disabled="disabled"
-						@update:checked="onCheckboxToggle"
-					/>
-					<label
-						:for="`union-check-${path}`"
-						class="text-sm font-medium leading-none cursor-pointer select-none text-foreground"
-						:class="{ 'opacity-50 cursor-not-allowed': disabled }"
+				<div class="flex items-center justify-between gap-2 py-1">
+					<div class="flex items-center gap-2">
+						<UiCheckbox
+							:id="`union-check-${path}`"
+							:checked="isCheckboxActive"
+							:disabled="disabled"
+							@update:checked="onCheckboxToggle"
+						/>
+						<label
+							:for="`union-check-${path}`"
+							class="text-sm font-medium leading-none cursor-pointer select-none text-foreground"
+							:class="{ 'opacity-50 cursor-not-allowed': disabled }"
+						>
+							{{ checkboxLabel }}
+						</label>
+					</div>
+					<button
+						v-if="isCheckboxActive && !disabled && hint.resetLabel"
+						type="button"
+						data-testid="union-reset-btn"
+						class="text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-2 transition-colors cursor-pointer"
+						@click="onCheckboxToggle(false)"
 					>
-						{{ checkboxLabel }}
-					</label>
+						{{ hint.resetLabel }}
+					</button>
 				</div>
 
 				<div

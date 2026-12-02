@@ -20,7 +20,7 @@ export default defineConfig({
 			}
 		},
 		hooks: {
-			afterAllFilesWrite: 'prettier --write'
+			afterAllFilesWrite: ['node ./dev/scripts/fix-orval-schemas.mjs', 'prettier --write']
 		}
 	},
 	apischema: {
@@ -38,7 +38,7 @@ export default defineConfig({
 			}
 		},
 		hooks: {
-			afterAllFilesWrite: 'prettier --write'
+			afterAllFilesWrite: ['node ./dev/scripts/fix-orval-schemas.mjs', 'prettier --write']
 		}
 	},
 	patrolliapischema: {
@@ -56,7 +56,7 @@ export default defineConfig({
 			}
 		},
 		hooks: {
-			afterAllFilesWrite: 'prettier --write'
+			afterAllFilesWrite: ['node ./dev/scripts/fix-orval-schemas.mjs', 'prettier --write']
 		}
 	}
 })

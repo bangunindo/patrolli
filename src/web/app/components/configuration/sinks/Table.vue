@@ -219,6 +219,16 @@ watchDebounced(
 								<span>Edit Sink</span>
 							</UiDropdownMenuItem>
 
+							<UiDropdownMenuItem
+								class="cursor-pointer gap-2"
+								@click="
+									sinksStore.toggleSinkModalForm(true, FormMode.CLONE, prop.data)
+								"
+							>
+								<UiIcon name="content-copy" size="16px" />
+								<span>Clone Sink</span>
+							</UiDropdownMenuItem>
+
 							<UiDropdownMenuSeparator />
 
 							<UiDropdownMenuItem

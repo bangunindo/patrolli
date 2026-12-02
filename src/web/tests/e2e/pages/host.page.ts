@@ -23,7 +23,9 @@ export class HostPage extends BasePage {
 	readonly formAddLabelButton: Locator
 	readonly formTemplateSelect: Locator
 	readonly formSaveButton: Locator
+	readonly formSaveCloneButton: Locator
 	readonly formCancelButton: Locator
+	readonly cloneWarningBanner: Locator
 
 	constructor(page: Page) {
 		super(page)
@@ -56,9 +58,13 @@ export class HostPage extends BasePage {
 		this.formSaveButton = page
 			.locator('[role="dialog"]')
 			.getByRole('button', { name: /^save$/i })
+		this.formSaveCloneButton = page
+			.locator('[role="dialog"]')
+			.getByRole('button', { name: /^save clone$/i })
 		this.formCancelButton = page
 			.locator('[role="dialog"]')
 			.getByRole('button', { name: /^cancel$/i })
+		this.cloneWarningBanner = page.locator('[role="dialog"] [role="alert"]')
 	}
 
 	async gotoHosts() {
@@ -142,6 +148,10 @@ export class HostPage extends BasePage {
 		await this.formSaveButton.click()
 	}
 
+	async submitClone() {
+		await this.formSaveCloneButton.click()
+	}
+
 	async getRowByName(name: string): Promise<Locator> {
 		return this.tableRows.filter({ hasText: name }).first()
 	}
@@ -222,6 +232,13 @@ export class HostPage extends BasePage {
 		await this.openRowMenu(hostName)
 		const editItem = this.page.getByRole('menuitem', { name: /edit host/i })
 		await editItem.click()
+		await this.modalDialog.waitFor({ state: 'visible', timeout: 10_000 })
+	}
+
+	async openClone(hostName: string) {
+		await this.openRowMenu(hostName)
+		const cloneItem = this.page.getByRole('menuitem', { name: /clone host/i })
+		await cloneItem.click()
 		await this.modalDialog.waitFor({ state: 'visible', timeout: 10_000 })
 	}
 
