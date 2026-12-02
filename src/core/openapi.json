@@ -8485,7 +8485,8 @@
           "stats": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ItemsStatsResponse"
+                "$ref": "#/components/schemas/ItemsStatsResponse",
+                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead."
               },
               {
                 "type": "null"
@@ -9228,7 +9229,8 @@
           "stats": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ItemsStatsResponse"
+                "$ref": "#/components/schemas/ItemsStatsResponse",
+                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead."
               },
               {
                 "type": "null"
@@ -12414,7 +12416,8 @@
               "stats": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/ItemsStatsResponse"
+                    "$ref": "#/components/schemas/ItemsStatsResponse",
+                    "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead."
                   },
                   {
                     "type": "null"
