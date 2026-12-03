@@ -29,7 +29,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-	<div :class="cn('flex items-center justify-between gap-4 w-full', props.class)">
+	<div :class="cn('flex items-center justify-between gap-4 w-full shrink-0', props.class)">
 		<div class="flex items-center gap-3">
 			<UiButton
 				v-if="props.showBack"
