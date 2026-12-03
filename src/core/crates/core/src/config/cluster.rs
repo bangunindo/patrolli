@@ -12,15 +12,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Forwarder {
-    #[serde(default = "super::default_worker_count")]
     pub worker_count: usize,
-    #[serde(flatten, default)]
+    #[serde(flatten)]
     pub batch: super::Batch,
-    #[serde(default)]
     pub channel: super::Channel,
-    #[serde(default)]
     pub compression: super::OtapCompression,
 }
 
@@ -38,27 +35,18 @@ impl Forwarder {
 
 impl Default for Forwarder {
     fn default() -> Self {
-        default_forwarder()
+        Self {
+            worker_count: super::default_worker_count(),
+            batch: super::Batch::default(),
+            channel: super::Channel::default(),
+            compression: super::OtapCompression::default(),
+        }
     }
-}
-
-fn default_forwarder() -> Forwarder {
-    Forwarder {
-        worker_count: super::default_worker_count(),
-        batch: super::Batch::default(),
-        channel: super::Channel::default(),
-        compression: super::OtapCompression::default(),
-    }
-}
-
-fn default_grpc_address() -> SocketAddr {
-    "0.0.0.0:4636".parse().unwrap()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Grpc {
-    #[serde(default = "default_grpc_address")]
     pub address: SocketAddr,
     pub tls: Option<super::Tls>,
     pub bearer: Option<String>,
@@ -77,26 +65,19 @@ impl Grpc {
 
 impl Default for Grpc {
     fn default() -> Self {
-        default_grpc()
+        Self {
+            address: "0.0.0.0:4636".parse().unwrap(),
+            tls: None,
+            bearer: None,
+        }
     }
 }
 
-fn default_grpc() -> Grpc {
-    Grpc {
-        address: default_grpc_address(),
-        tls: None,
-        bearer: None,
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct InterNode {
-    #[serde(default = "default_forwarder")]
     pub forwarder: Forwarder,
-    #[serde(default = "default_grpc")]
     pub grpc: Grpc,
-    #[serde(default)]
     pub link_check: LinkCheck,
 }
 
@@ -112,35 +93,21 @@ impl InterNode {
 /// How a main node checks that it can reach each peer's inter-node gRPC port
 /// (`cluster_node_links`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct LinkCheck {
     /// Between two rounds, one probe per peer.
-    #[serde(
-        with = "crate::common::serde::duration_seconds",
-        default = "default_link_check_interval"
-    )]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub interval: Duration,
     /// For one probe, connect and answer together.
-    #[serde(
-        with = "crate::common::serde::duration_seconds",
-        default = "default_link_check_timeout"
-    )]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub timeout: Duration,
-}
-
-fn default_link_check_interval() -> Duration {
-    Duration::from_secs(15)
-}
-
-fn default_link_check_timeout() -> Duration {
-    Duration::from_secs(5)
 }
 
 impl Default for LinkCheck {
     fn default() -> Self {
         Self {
-            interval: default_link_check_interval(),
-            timeout: default_link_check_timeout(),
+            interval: Duration::from_secs(15),
+            timeout: Duration::from_secs(5),
         }
     }
 }
@@ -177,20 +144,6 @@ impl NodeMetadata {
     }
 }
 
-impl Default for InterNode {
-    fn default() -> Self {
-        default_internode()
-    }
-}
-
-fn default_internode() -> InterNode {
-    InterNode {
-        grpc: default_grpc(),
-        forwarder: default_forwarder(),
-        link_check: LinkCheck::default(),
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cluster {
@@ -214,7 +167,7 @@ pub struct Cluster {
     )]
     pub heartbeat_stale_after: Duration,
     pub metadata: NodeMetadata,
-    #[serde(default = "default_internode")]
+    #[serde(default)]
     pub inter_node: InterNode,
 }
 
@@ -253,11 +206,10 @@ impl Cluster {
 /// Cluster-wide balancing policy, stored in the database under `configs.cluster`
 /// and read by the leader every tick.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct ClusterPolicy {
     /// How many live nodes may carry hosts; the rest are kept empty as spares
     /// that a failed node's hosts move to as one block. `0` means every live node.
-    #[serde(default)]
     pub max_active_nodes: usize,
 }
 
@@ -279,14 +231,10 @@ fn default_heartbeat_interval() -> Duration {
     Duration::from_secs(5)
 }
 
-fn default_api_addr() -> SocketAddr {
-    "0.0.0.0:8080".parse().unwrap()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct CorsConfig {
-    #[serde(default, with = "crate::common::serde::header_value_vec")]
+    #[serde(with = "crate::common::serde::header_value_vec")]
     pub allow_origins: Vec<HeaderValue>,
 }
 
@@ -300,15 +248,14 @@ impl CorsConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Api {
+    // not the `Default` below: see there
     #[serde(default = "default_true")]
     pub enabled: bool,
-    #[serde(default = "default_api_addr")]
     pub addr: SocketAddr,
     pub tls: Option<super::Tls>,
     pub cors: Option<CorsConfig>,
-    #[serde(default)]
     pub auth: BackendAuth,
 }
 
@@ -319,7 +266,7 @@ impl Default for Api {
     fn default() -> Self {
         Self {
             enabled: false,
-            addr: default_api_addr(),
+            addr: "0.0.0.0:8080".parse().unwrap(),
             tls: None,
             cors: None,
             auth: BackendAuth::default(),
@@ -346,37 +293,29 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct LocalAuth {
     /// Used as `iss` claim
-    #[serde(default = "default_jwt_issuer")]
     pub jwt_issuer: String,
-    #[serde(
-        with = "crate::common::serde::duration_seconds",
-        default = "default_access_token_ttl"
-    )]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub access_token_ttl: Duration,
-    #[serde(
-        with = "crate::common::serde::duration_seconds",
-        default = "default_refresh_token_ttl"
-    )]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub refresh_token_ttl: Duration,
 }
 
 impl Default for LocalAuth {
     fn default() -> Self {
         Self {
-            jwt_issuer: default_jwt_issuer(),
-            access_token_ttl: default_access_token_ttl(),
-            refresh_token_ttl: default_refresh_token_ttl(),
+            jwt_issuer: "patrolli".into(),
+            access_token_ttl: Duration::from_secs(15 * 60),
+            refresh_token_ttl: Duration::from_secs(7 * 24 * 60 * 60),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct BackendAuth {
-    #[serde(default)]
     pub local: LocalAuth,
     pub oidc: Option<OidcAuth>,
 }
@@ -419,10 +358,6 @@ fn default_watcher_interval() -> Duration {
     Duration::from_secs(5)
 }
 
-fn default_jwt_issuer() -> String {
-    "patrolli".into()
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OidcAuth {
@@ -459,14 +394,6 @@ impl OidcAuth {
         }
         Ok(())
     }
-}
-
-fn default_access_token_ttl() -> Duration {
-    Duration::from_secs(15 * 60)
-}
-
-fn default_refresh_token_ttl() -> Duration {
-    Duration::from_secs(7 * 24 * 60 * 60)
 }
 
 impl Backend {

@@ -12,21 +12,14 @@ use tracing_subscriber::filter::LevelFilter;
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Logger {
-    #[serde(default)]
     pub level: Level,
-    #[serde(default = "default_output")]
     pub output: String,
-    #[serde(default)]
     pub format: Format,
-    #[serde(default)]
     pub print_trace: bool,
-    #[serde(default)]
     pub modules: Vec<LogModule>,
-    #[serde(default)]
     pub disable_color: bool,
-    #[serde(default)]
     pub disable_throttle: bool,
 }
 
@@ -47,7 +40,7 @@ impl Default for Logger {
     fn default() -> Self {
         Logger {
             level: Level::default(),
-            output: default_output(),
+            output: "stderr".to_string(),
             format: Format::default(),
             print_trace: false,
             disable_color: false,
@@ -55,10 +48,6 @@ impl Default for Logger {
             modules: vec![],
         }
     }
-}
-
-fn default_output() -> String {
-    "stderr".to_string()
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
@@ -113,13 +102,10 @@ impl ProcessorConfig {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct MibConfig {
-    #[serde(default)]
     pub disabled: bool,
-    #[serde(default)]
     pub dirs: Vec<String>,
-    #[serde(default)]
     pub disable_system_mib: bool,
 }
 
@@ -130,46 +116,28 @@ impl MibConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct DiskChannel {
-    #[serde(default = "default_disk_channel_data_dir")]
     pub data_dir: String,
-    #[serde(default = "default_disk_max_journal_size")]
     pub max_journal_size: u64,
-    #[serde(default = "default_cache_size")]
     pub cache_size: u64,
 }
 
 impl Default for DiskChannel {
     fn default() -> Self {
         Self {
-            data_dir: default_disk_channel_data_dir(),
-            max_journal_size: default_disk_max_journal_size(),
-            cache_size: default_cache_size(),
+            data_dir: "/var/lib/patrolli/channel/".to_string(),
+            max_journal_size: 512 * 1024 * 1024,
+            cache_size: 128 * 1024 * 1024,
         }
     }
 }
 
-fn default_disk_channel_data_dir() -> String {
-    "/var/lib/patrolli/channel/".to_string()
-}
-
-fn default_disk_max_journal_size() -> u64 {
-    512 * 1024 * 1024
-}
-
-fn default_cache_size() -> u64 {
-    128 * 1024 * 1024
-}
-
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Prometheus {
-    #[serde(default = "default_prometheus_address")]
     pub address: SocketAddr,
-    #[serde(default)]
     pub bearer_token: Option<String>,
-    #[serde(default)]
     pub tls: Option<super::Tls>,
 }
 
@@ -189,7 +157,7 @@ impl fmt::Debug for Prometheus {
 impl Default for Prometheus {
     fn default() -> Self {
         Self {
-            address: default_prometheus_address(),
+            address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9464),
             bearer_token: None,
             tls: None,
         }
@@ -219,36 +187,21 @@ impl Prometheus {
     }
 }
 
-fn default_prometheus_address() -> SocketAddr {
-    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9464)
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Global {
-    #[serde(default)]
     pub disk_channel: DiskChannel,
-    #[serde(
-        default = "default_internal_metrics_interval",
-        with = "crate::common::serde::duration_millis"
-    )]
+    #[serde(with = "crate::common::serde::duration_millis")]
     pub internal_metrics_interval: Duration,
     /// How long a shutdown may take from the signal. Every teardown step is
     /// cut short to end by then; past it plus a short grace the process
     /// exits regardless. 0 is the default.
-    #[serde(
-        default = "default_shutdown_timeout",
-        with = "crate::common::serde::duration_millis"
-    )]
+    #[serde(with = "crate::common::serde::duration_millis")]
     pub shutdown_timeout: Duration,
-    #[serde(default)]
     pub logger: Logger,
-    #[serde(default)]
     pub processor: ProcessorConfig,
-    #[serde(default)]
     pub mib: MibConfig,
     /// The resolver behind the `dns_lookup` processor.
-    #[serde(default)]
     pub dns: super::dns::Dns,
     pub prometheus: Option<Prometheus>,
     pub backend: Option<super::cluster::Backend>,

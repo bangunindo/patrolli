@@ -192,13 +192,12 @@ pub enum NameFormat {
 /// MIB match — a bare numeric OID such as `1.3.6.1.2.1.2.2.1.2.33` — comes out
 /// as its first arc (`1`) and so matches no column, which is the intent.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct SnmpObjectFormat {
     /// Also drop the instance suffix after the object name: `ifDescr.33` ->
     /// `ifDescr`, `sysName.0` -> `sysName`. With `false` the column is named
     /// `ifDescr.33`. Defaults to `true`: for a table walked in `table_format`
     /// the instance is already carried by the row's `snmp.id`.
-    #[serde(default = "default_true")]
     #[schema(default = true)]
     pub strip_instance: bool,
 }
@@ -253,12 +252,12 @@ impl From<RegexPattern> for String {
 /// One column's source: an exact attribute key, or — without `key` and with a
 /// `pivot` on the rule — the field of an array element selected by name.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct AttributeCollectInput {
     /// Only with `key`. Defaults to the rule's source table. A record rule may
     /// also read a resource attribute through the record's resource ID. No
     /// other cross-table read is supported.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub table: Option<AttributeTable>,
     /// Dotted attribute key, matched byte for byte. A flattened array element
     /// is addressed by its literal index, such as `interfaces.0.ifIndex`; no
@@ -267,17 +266,17 @@ pub struct AttributeCollectInput {
     /// key-column values.
     ///
     /// Omitted, the binding is pivoted and the rule must set `pivot`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// Pivoted bindings only: the element field supplying the cell instead of
     /// `pivot.value`, for instance `value` to store the raw SNMP value where
     /// the default is the MIB-formatted one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
     /// Pivoted bindings only: the normalized element name to bind when it
     /// differs from the lookup-table column name, so a column `description`
     /// can be fed by the object `ifDescr`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Explicit conversion before writing. Without a cast the input must
     /// already match the column's declared type. A conversion failure skips the
@@ -290,7 +289,7 @@ pub struct AttributeCollectInput {
     /// arrives as a string and would otherwise fail the column's type check and
     /// skip the row. A missing or contradicting cast is rejected when the table
     /// resolves.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cast: Option<AttributeCollectCast>,
 }
 
@@ -307,8 +306,12 @@ pub enum AttributeCollectCast {
     Ip,
 }
 
-fn default_true() -> bool {
-    true
+impl Default for SnmpObjectFormat {
+    fn default() -> Self {
+        Self {
+            strip_instance: true,
+        }
+    }
 }
 
 pub(super) fn default_group() -> usize {

@@ -622,11 +622,10 @@ pub struct ClickhouseCreateSchema {
     /// Emits `ON CLUSTER <name>` in the generated DDL. Note this only spreads
     /// the *DDL* across the cluster — it does not shard writes.
     pub cluster_name: Option<String>,
-    #[serde(default)]
     pub table_engine: ClickhouseTableEngine,
     /// Retention in seconds, applied as a `TTL` clause in the generated DDL.
     /// 0 disables it.
-    #[serde(with = "crate::common::serde::duration_seconds", default)]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     #[schema(value_type = u64, default = 0)]
     pub ttl: Duration,
 }
