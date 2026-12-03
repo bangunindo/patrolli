@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.15
+ * OpenAPI spec version: 0.1.0-beta.16
  */
 import * as zod from 'zod'
 
@@ -2939,6 +2939,14 @@ export const ErrorBody = zod.object({
 export type ErrorBody = zod.input<typeof ErrorBody>
 export type ErrorBodyOutput = zod.output<typeof ErrorBody>
 
+export const ExecuteNowResponse = zod.object({
+	item_id: zod.uuid(),
+	node_id: zod.uuid()
+})
+
+export type ExecuteNowResponse = zod.input<typeof ExecuteNowResponse>
+export type ExecuteNowResponseOutput = zod.output<typeof ExecuteNowResponse>
+
 export const FailureKind = zod.enum([
 	'timeout',
 	'unreachable',
@@ -3608,7 +3616,14 @@ export const ItemSchema = zod.object({
 	root_template_id: zod.uuid().nullish(),
 	root_template_name: zod.string().nullish(),
 	schedule: zod.string().nullish(),
-	stats: zod.union([ItemsStatsResponse, zod.null()]).optional(),
+	stats: zod
+		.union([
+			ItemsStatsResponse.describe(
+				'Deprecated. Use `\/ws\/v1\/items\/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint.'
+			),
+			zod.null()
+		])
+		.optional(),
 	template_id: zod.uuid().nullish(),
 	template_item_id: zod.uuid().nullish(),
 	template_name: zod.string().nullish(),
@@ -3984,7 +3999,14 @@ export const ListItemResponseInner = zod.object({
 	root_template_id: zod.uuid().nullish(),
 	root_template_name: zod.string().nullish(),
 	schedule: zod.string().nullish(),
-	stats: zod.union([ItemsStatsResponse, zod.null()]).optional(),
+	stats: zod
+		.union([
+			ItemsStatsResponse.describe(
+				'Deprecated. Use `\/ws\/v1\/items\/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint.'
+			),
+			zod.null()
+		])
+		.optional(),
 	template_id: zod.uuid().nullish(),
 	template_item_id: zod.uuid().nullish(),
 	template_item_name: zod.string().nullish(),
@@ -4068,10 +4090,12 @@ export type ListNodesResponseOutput = zod.output<typeof ListNodesResponse>
 export const ListPipelineResponseInner = zod.object({
 	adm_status: zod.int(),
 	created_at: zod.iso.datetime({ offset: true }),
+	host_count: zod.int(),
 	last_updated: zod.iso.datetime({ offset: true }),
 	name: zod.string(),
 	owner_user_id: zod.uuid().nullish(),
 	pipeline_id: zod.uuid(),
+	sink_count: zod.int(),
 	visibility: zod.int()
 })
 
@@ -4584,6 +4608,24 @@ export const ResponseDataCreateUserResponse = zod
 export type ResponseDataCreateUserResponse = zod.input<typeof ResponseDataCreateUserResponse>
 export type ResponseDataCreateUserResponseOutput = zod.output<typeof ResponseDataCreateUserResponse>
 
+export const responseDataExecuteNowResponseStatusCodeMin = 0
+
+export const ResponseDataExecuteNowResponse = zod
+	.object({
+		data: zod
+			.object({
+				item_id: zod.uuid(),
+				node_id: zod.uuid()
+			})
+			.optional(),
+		status_code: zod.int().min(responseDataExecuteNowResponseStatusCodeMin),
+		success: zod.boolean()
+	})
+	.describe('Successful response')
+
+export type ResponseDataExecuteNowResponse = zod.input<typeof ResponseDataExecuteNowResponse>
+export type ResponseDataExecuteNowResponseOutput = zod.output<typeof ResponseDataExecuteNowResponse>
+
 export const responseDataGetPipelineGraphResponseStatusCodeMin = 0
 
 export const ResponseDataGetPipelineGraphResponse = zod
@@ -4802,7 +4844,14 @@ export const ResponseDataItemSchema = zod
 				root_template_id: zod.uuid().nullish(),
 				root_template_name: zod.string().nullish(),
 				schedule: zod.string().nullish(),
-				stats: zod.union([ItemsStatsResponse, zod.null()]).optional(),
+				stats: zod
+					.union([
+						ItemsStatsResponse.describe(
+							'Deprecated. Use `\/ws\/v1\/items\/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint.'
+						),
+						zod.null()
+					])
+					.optional(),
 				template_id: zod.uuid().nullish(),
 				template_item_id: zod.uuid().nullish(),
 				template_name: zod.string().nullish(),

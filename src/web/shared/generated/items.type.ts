@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.15
+ * OpenAPI spec version: 0.1.0-beta.16
  */
 import * as zod from 'zod'
 
@@ -14,6 +14,7 @@ import {
 	ItemKind,
 	ResponseDataCreateHostItemResponse,
 	ResponseDataCreateTemplateItemResponse,
+	ResponseDataExecuteNowResponse,
 	ResponseDataItemSchema,
 	ResponseDataListItemResponse,
 	ResponseDataTupleUnit,
@@ -36,6 +37,30 @@ export const listItemsQueryLimitMin = 0
 export const listItemsQueryOffsetMin = 0
 
 export const ListItemsQueryParams = zod.object({
+	adm_status: zod
+		.int()
+		.optional()
+		.describe(
+			'Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.'
+		),
+	resolved_adm_status: zod
+		.int()
+		.optional()
+		.describe(
+			'Filter by effective administrative status computed from the item, endpoint, and host, not health. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.'
+		),
+	monitored_by: zod
+		.uuid()
+		.optional()
+		.describe(
+			"Filter by the node ID assigned to the item's host. Omitted or empty values impose no restriction."
+		),
+	labels: zod
+		.string()
+		.optional()
+		.describe(
+			'JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.'
+		),
 	item_ids: zod.array(zod.uuid()).optional(),
 	name: zod.string().optional(),
 	limit: zod.int().min(listItemsQueryLimitMin).optional(),
@@ -157,6 +182,15 @@ export const UpdateAppliedTemplateItemParams = zod.object({
 export const UpdateAppliedTemplateItemBody = UpdateAppliedTemplateItemRequest
 
 export const UpdateAppliedTemplateItemResponse = ResponseDataUpdateAppliedTemplateItemRequest
+
+/**
+ * @summary Schedule an item on its owning node's next tick, without waiting for completion.
+ */
+export const ExecuteNowParams = zod.object({
+	item_id: zod.uuid().describe('Item UUID')
+})
+
+export const ExecuteNowResponse = ResponseDataExecuteNowResponse
 
 /**
  * Only accepts items that belong directly to a host, i.e. items that are not
