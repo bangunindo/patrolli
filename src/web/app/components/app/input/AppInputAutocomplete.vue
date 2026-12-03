@@ -442,7 +442,7 @@ const { elRef, errorMessage, showMessages, resetFormSubmitState, handleAlertClos
 				<div
 					:class="
 						cn(
-							'flex min-h-9 w-full flex-wrap items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-within:ring-1 focus-within:ring-ring',
+							'flex h-9 w-full flex-nowrap items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-within:ring-1 focus-within:ring-ring',
 							props.disabled && 'cursor-not-allowed opacity-50',
 							props.readonly && 'bg-muted/40',
 							errorMessage && showMessages
@@ -458,65 +458,77 @@ const { elRef, errorMessage, showMessages, resetFormSubmitState, handleAlertClos
 						class="text-muted-foreground shrink-0"
 					/>
 
-					<template v-if="props.multiple && hasValue">
-						<UiBadge
-							v-for="val in tagDisplay.visible"
-							:key="String(val)"
-							variant="secondary"
-							class="gap-1 pr-1 font-normal max-w-full"
-						>
-							<span class="truncate">{{ getLabelForValue(val) }}</span>
-							<button
-								v-if="isInteractive"
-								type="button"
-								class="ml-0.5 rounded-sm p-0.5 hover:bg-muted-foreground/20 focus:outline-none"
-								:aria-label="`Remove ${getLabelForValue(val)}`"
-								@click.stop="removeSelectedValue(val)"
+					<div class="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">
+						<template v-if="props.multiple && hasValue">
+							<UiBadge
+								v-for="val in tagDisplay.visible"
+								:key="String(val)"
+								variant="secondary"
+								class="h-6 min-w-0 shrink gap-1 pr-1 font-normal"
 							>
-								<UiIcon name="close" size="12px" />
-							</button>
-						</UiBadge>
+								<span class="truncate">{{ getLabelForValue(val) }}</span>
+								<button
+									v-if="isInteractive"
+									type="button"
+									class="ml-0.5 shrink-0 rounded-sm p-0.5 hover:bg-muted-foreground/20 focus:outline-none"
+									:aria-label="`Remove ${getLabelForValue(val)}`"
+									@click.stop="removeSelectedValue(val)"
+								>
+									<UiIcon name="close" size="12px" />
+								</button>
+							</UiBadge>
 
-						<UiTooltipProvider v-if="tagDisplay.hiddenCount > 0" :delay-duration="200">
-							<UiTooltip>
-								<UiTooltipTrigger as-child>
-									<UiBadge
-										variant="outline"
-										class="font-normal text-muted-foreground cursor-default"
-									>
-										+{{ tagDisplay.hiddenCount }} more
-									</UiBadge>
-								</UiTooltipTrigger>
-								<UiTooltipContent side="top" class="max-w-64 pr-1.5">
-									<ul
-										class="autocomplete-tooltip-scroll max-h-60 overflow-y-auto overscroll-contain space-y-0.5 pr-1.5 text-xs"
-									>
-										<li
-											v-for="(itemLabel, idx) in tagDisplay.hiddenLabels"
-											:key="idx"
-											class="truncate"
+							<UiTooltipProvider
+								v-if="tagDisplay.hiddenCount > 0"
+								:delay-duration="200"
+							>
+								<UiTooltip>
+									<UiTooltipTrigger as-child>
+										<UiBadge
+											variant="outline"
+											class="h-6 shrink-0 whitespace-nowrap font-normal text-muted-foreground cursor-default"
 										>
-											{{ itemLabel }}
-										</li>
-									</ul>
-								</UiTooltipContent>
-							</UiTooltip>
-						</UiTooltipProvider>
-					</template>
+											+{{ tagDisplay.hiddenCount }} more
+										</UiBadge>
+									</UiTooltipTrigger>
+									<UiTooltipContent side="top" class="max-w-64 pr-1.5">
+										<ul
+											class="autocomplete-tooltip-scroll max-h-60 overflow-y-auto overscroll-contain space-y-0.5 pr-1.5 text-xs"
+										>
+											<li
+												v-for="(itemLabel, idx) in tagDisplay.hiddenLabels"
+												:key="idx"
+												class="truncate"
+											>
+												{{ itemLabel }}
+											</li>
+										</ul>
+									</UiTooltipContent>
+								</UiTooltip>
+							</UiTooltipProvider>
+						</template>
 
-					<UiComboboxInput
-						:id="inputId"
-						:model-value="searchTerm"
-						:display-value="() => searchTerm"
-						:placeholder="props.multiple && hasValue ? '' : props.placeholder"
-						:disabled="props.disabled"
-						:readonly="props.readonly"
-						class="h-7 min-w-[80px] flex-1 border-0 p-0 shadow-none focus-visible:ring-0"
-						@input="handleSearchInput"
-						@keydown="handleKeydown"
-					/>
+						<UiComboboxInput
+							:id="inputId"
+							:model-value="searchTerm"
+							:display-value="() => searchTerm"
+							:placeholder="props.multiple && hasValue ? '' : props.placeholder"
+							:disabled="props.disabled"
+							:readonly="props.readonly"
+							:class="
+								cn(
+									'h-7 border-0 p-0 shadow-none focus-visible:ring-0',
+									props.multiple && hasValue
+										? 'w-auto min-w-[24px] flex-1'
+										: 'w-full min-w-0 flex-1'
+								)
+							"
+							@input="handleSearchInput"
+							@keydown="handleKeydown"
+						/>
+					</div>
 
-					<div class="ml-auto flex items-center gap-1 shrink-0">
+					<div class="flex items-center gap-1 shrink-0">
 						<button
 							v-if="props.clearable && hasValue && isInteractive"
 							type="button"
