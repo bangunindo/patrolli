@@ -90,3 +90,33 @@
 @import '@vue-flow/core/dist/style.css';
 @import '@vue-flow/core/dist/theme-default.css';
 @import '@vue-flow/controls/dist/style.css';
+
+/* Full-viewport table layout lock (desktop with sufficient height) */
+@media (min-width: 1024px) and (min-height: 620px) {
+	.viewport-lock-page {
+		height: 100%;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+	}
+
+	.viewport-lock-body {
+		flex: 1 1 0%;
+		min-height: 0;
+		overflow: hidden;
+	}
+
+	.viewport-lock-card {
+		max-height: 100%;
+		min-height: 0;
+	}
+
+	.viewport-lock-fill {
+		height: 100%;
+		min-height: 0;
+	}
+
+	.viewport-lock-page .viewport-lock-table {
+		max-height: none;
+	}
+}

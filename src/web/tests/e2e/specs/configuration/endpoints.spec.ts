@@ -184,16 +184,18 @@ test.describe('Configuration Management - Endpoints', () => {
 			}
 		})
 
-		test('filters endpoints using filter dropdown', async ({ endpointPage }) => {
+		test('displays inline type and host filters beside search', async ({ endpointPage }) => {
 			await endpointPage.gotoEndpoints()
 
-			await endpointPage.filterDropdownButton.click()
-			const filterMenu = endpointPage.page.locator('[role="menu"]')
-			await expect(filterMenu).toBeVisible({ timeout: 5_000 })
+			await expect(endpointPage.typeFilterInput).toBeVisible({ timeout: 5_000 })
+			await expect(endpointPage.hostFilterInput).toBeVisible({ timeout: 5_000 })
 
-			// Close filter menu by pressing Escape
+			await endpointPage.typeFilterInput.click()
+			const listbox = endpointPage.page.locator('[role="listbox"]')
+			await expect(listbox).toBeVisible({ timeout: 5_000 })
+
 			await endpointPage.page.keyboard.press('Escape')
-			await expect(filterMenu).not.toBeVisible({ timeout: 5_000 })
+			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
 		})
 	})
 

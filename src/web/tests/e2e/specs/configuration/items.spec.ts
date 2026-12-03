@@ -13,17 +13,18 @@ test.describe('Configuration Management - Items', () => {
 
 			await expect(itemsPage.createItemButton).toBeVisible()
 			await expect(itemsPage.searchInput).toBeVisible()
-			await expect(itemsPage.filterDropdownButton).toBeVisible()
+			await expect(itemsPage.typeFilterInput).toBeVisible()
+			await expect(itemsPage.hostFilterInput).toBeVisible()
+			await expect(itemsPage.endpointFilterInput).toBeVisible()
+			await expect(itemsPage.listenerFilterInput).toBeVisible()
 			await expect(itemsPage.table).toBeVisible()
 
-			// Test opening filter dropdown
-			await itemsPage.filterDropdownButton.click()
-			const filterMenu = itemsPage.page.locator('[role="menu"]')
-			await expect(filterMenu).toBeVisible({ timeout: 5_000 })
+			await itemsPage.typeFilterInput.click()
+			const listbox = itemsPage.page.locator('[role="listbox"]')
+			await expect(listbox).toBeVisible({ timeout: 5_000 })
 
-			// Close filter menu by pressing Escape
 			await itemsPage.page.keyboard.press('Escape')
-			await expect(filterMenu).not.toBeVisible({ timeout: 5_000 })
+			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
 		})
 
 		test('validates required fields in create item form and handles modal cancel', async ({

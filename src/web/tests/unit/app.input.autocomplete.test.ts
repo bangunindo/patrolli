@@ -369,4 +369,28 @@ describe('AppInputAutocomplete', () => {
 		expect(wrapper.emitted('update:modelValue')).toBeUndefined()
 		expect((input.element as HTMLInputElement).value).toBe('Alpha')
 	})
+
+	it('keeps a single-line h-9 non-wrapping layout when multiple tags are selected', async () => {
+		const wrapper = mountAutocomplete({
+			options: ['HTTP', 'SNMP', 'ICMP'],
+			modelValue: ['HTTP', 'SNMP', 'ICMP'],
+			multiple: true,
+			clearable: true
+		})
+
+		const anchorBox = wrapper.find('.border-input')
+		expect(anchorBox.classes()).toContain('h-9')
+		expect(anchorBox.classes()).toContain('flex-nowrap')
+		expect(anchorBox.classes()).not.toContain('flex-wrap')
+
+		const input = wrapper.find('input')
+		expect(input.classes()).toContain('w-auto')
+		expect(input.classes()).toContain('min-w-[24px]')
+		expect(input.classes()).not.toContain('w-full')
+
+		expect(wrapper.find('[aria-label="Remove HTTP"]').exists()).toBe(true)
+		expect(wrapper.find('[aria-label="Remove SNMP"]').exists()).toBe(true)
+		expect(wrapper.text()).toContain('+1 more')
+		expect(wrapper.find('[aria-label="Clear selection"]').exists()).toBe(true)
+	})
 })

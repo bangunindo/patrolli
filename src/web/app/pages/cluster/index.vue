@@ -17,7 +17,7 @@ const clusterStore = useClusterStore()
 </script>
 
 <template>
-	<div class="p-4 md:p-6 w-full">
+	<div class="p-4 md:p-6 w-full viewport-lock-page">
 		<AppLayoutPageContainer>
 			<AppLayoutPageHeader
 				title="Clusters"

@@ -2,6 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+export const ADM_STATUS_OPTIONS = [
+	{ label: 'Active', value: 1 },
+	{ label: 'Inactive', value: 0 }
+]
+
 export default {
 	// AGPL-3.0 section 13: users interacting over the network must be offered
 	// the source. Point this at your fork if you run a modified version.

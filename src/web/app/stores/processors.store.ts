@@ -61,19 +61,39 @@ export const useProcessorStore = defineStore(
 			}))
 		})
 
+		let tableRequestId = 0
+
+		const resetFilter = () => {
+			tableRequestId++
+			filter.name = undefined
+			filter.types = undefined
+			filter.order_by = undefined
+			filter.order_dir = undefined
+			filter.limit = 10
+			filter.offset = 0
+			pagination.rows = 10
+			pagination.currentPage = 1
+			loading.table = false
+		}
+
 		const fetchProcessors = async (clusterURLs?: string[]) => {
+			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
 			try {
 				const response = await processorApi.get(filter, clusterURLs)
+				if (requestId !== tableRequestId) return
 				if (response?.success) {
 					processors.value = response.data.processors
 					pagination.totalRecords = response.data.total ?? 0
 				}
 			} catch (err: any) {
+				if (requestId !== tableRequestId) return
 				error.value = err.message || 'Failed to fetch processors'
 			} finally {
-				loading.table = false
+				if (requestId === tableRequestId) {
+					loading.table = false
+				}
 			}
 		}
 
@@ -203,6 +223,7 @@ export const useProcessorStore = defineStore(
 			currentProcessor,
 			loading,
 			error,
+			resetFilter,
 			fetchProcessors,
 			fetchProcessorById,
 			createProcessor,

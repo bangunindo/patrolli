@@ -9,6 +9,7 @@ export class HostPage extends BasePage {
 	readonly createHostButton: Locator
 	readonly searchInput: Locator
 	readonly nodeFilterSelect: Locator
+	readonly resetFilterButton: Locator
 	readonly table: Locator
 	readonly tableRows: Locator
 	readonly modalDialog: Locator
@@ -32,10 +33,8 @@ export class HostPage extends BasePage {
 
 		this.createHostButton = page.getByRole('button', { name: /create host/i })
 		this.searchInput = page.getByPlaceholder(/search by name/i)
-		this.nodeFilterSelect = page
-			.locator('.select-trigger')
-			.filter({ hasText: /select node/i })
-			.first()
+		this.nodeFilterSelect = page.getByPlaceholder(/all nodes/i)
+		this.resetFilterButton = page.getByRole('button', { name: /^reset$/i })
 		this.table = page.locator('table')
 		this.tableRows = page.locator('table tbody tr')
 		this.modalDialog = page.locator('[role="dialog"]')

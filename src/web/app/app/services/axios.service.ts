@@ -138,7 +138,7 @@ export class AxiosService {
 						try {
 							const authStore = useAuthStore()
 							if (authStore.hasActiveSession()) {
-								await authStore.logout()
+								await authStore.logout({ preserveRedirect: true })
 							}
 						} catch {
 							// Ignore if Pinia store is not active in isolated contexts

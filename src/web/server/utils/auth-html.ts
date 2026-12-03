@@ -2,7 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-export function renderOidcSuccessHtml(): string {
+import { sanitizeRedirectPath } from '@@/shared/utils/redirect'
+
+export function renderOidcSuccessHtml(redirectPath = '/'): string {
+	const safeTarget = sanitizeRedirectPath(redirectPath) ?? '/'
+	const serializedTarget = JSON.stringify(safeTarget)
+		.replace(/</g, '\\u003c')
+		.replace(/>/g, '\\u003e')
+		.replace(/\u2028/g, '\\u2028')
+		.replace(/\u2029/g, '\\u2029')
 	return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -52,7 +60,7 @@ export function renderOidcSuccessHtml(): string {
 		<p>Please wait while we redirect you to your dashboard.</p>
 	</div>
 	<script>
-		window.location.replace('/');
+		window.location.replace(${serializedTarget});
 	</script>
 </body>
 </html>`

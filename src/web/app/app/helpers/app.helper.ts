@@ -57,41 +57,67 @@ export default {
 		return defaultURLs
 	},
 
-	getClusterName(clusterURL?: string) {
-		if (!clusterURL) return ''
+	normalizeClusterParam(value?: string | (string | null)[] | null): string | undefined {
+		if (value === undefined || value === null) return undefined
+		if (Array.isArray(value)) {
+			const first = value.find(
+				(item): item is string => typeof item === 'string' && item.trim() !== ''
+			)
+			return first?.trim()
+		}
+		if (typeof value !== 'string') return undefined
+		const trimmed = value.trim()
+		return trimmed || undefined
+	},
+
+	getClusterName(clusterURL?: string | (string | null)[] | null) {
+		const normalized = this.normalizeClusterParam(clusterURL)
+		if (!normalized) return ''
 		const clusters = this.getBaseURLs()
-		const cleanKey = clusterURL.replace(/^\//, '')
+		const cleanKey = normalized.replace(/^\//, '')
 		const matched = clusters.find(
 			(c) =>
-				c.value === clusterURL ||
+				c.value === normalized ||
 				c.value === cleanKey ||
-				c.name === clusterURL ||
+				c.name === normalized ||
 				c.name === cleanKey ||
-				c.alias === clusterURL ||
+				c.alias === normalized ||
 				c.alias === cleanKey
 		)
 		return matched?.name ?? matched?.label ?? cleanKey
 	},
 
-	getClusterValue(clusterName?: string) {
-		if (!clusterName) return ''
+	resolveClusterValue(clusterName?: string | (string | null)[] | null): string | null {
+		const normalized = this.normalizeClusterParam(clusterName)
+		if (!normalized) return null
 		const clusters = this.getBaseURLs()
-		const cleanKey = clusterName.replace(/^\//, '')
+		const cleanKey = normalized.replace(/^\//, '')
 		const matched = clusters.find(
 			(c) =>
-				c.name === clusterName ||
+				c.name === normalized ||
 				c.name === cleanKey ||
-				c.alias === clusterName ||
+				c.alias === normalized ||
 				c.alias === cleanKey ||
-				c.label === clusterName ||
+				c.label === normalized ||
 				c.label === cleanKey ||
-				c.value === clusterName ||
+				c.value === normalized ||
 				c.value === cleanKey
 		)
-		return matched?.value ?? clusterName
+		return matched?.value ?? null
 	},
 
-	getClusterUrls(clusterName?: string): string[] | undefined {
+	getClusterValue(clusterName?: string | (string | null)[] | null) {
+		const normalized = this.normalizeClusterParam(clusterName)
+		if (!normalized) return ''
+		return this.resolveClusterValue(normalized) ?? normalized
+	},
+
+	getClusterUrls(clusterName?: string | (string | null)[] | null): string[] | undefined {
+		const available = this.getBaseURLs()
+		if (available.length > 0) {
+			const resolved = this.resolveClusterValue(clusterName)
+			return resolved ? [resolved] : undefined
+		}
 		const clusterUrl = this.getClusterValue(clusterName)
 		return clusterUrl ? [clusterUrl] : undefined
 	}

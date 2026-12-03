@@ -5,25 +5,57 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { storeToRefs } from 'pinia'
 
 import appHelper from '@/app/helpers/app.helper'
+import AppFilterLabels from '@/components/app/AppFilterLabels.vue'
+import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalListenerForm from '@/components/configuration/listener/ModalForm.vue'
 
 import ModalDetail from '@/components/configuration/listener/ModalDetail.vue'
 import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useFilterModel } from '@/composables/useFilterModel'
+import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useListenerStore } from '@/stores/listeners.store'
+import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
 import { FormMode } from '@@/shared/types/app.type'
-import type { IListener } from '@@/shared/types/listener.type'
+import { ListenerType, type IListener } from '@@/shared/types/listener.type'
 import { watchDebounced } from '@vueuse/core'
 
 const route = useRoute()
 const listenersStore = useListenerStore()
+
+const listenerUrlSync = useUrlFilterSync(
+	{
+		name: { type: 'string' },
+		adm_status: { type: 'number', allowed: [0, 1] },
+		types: { type: 'string[]', allowed: Object.values(ListenerType) },
+		labels: { type: 'json-object' }
+	},
+	{
+		allowedSortKeys: ['name', 'adm_status']
+	}
+)
+
+function syncUrl() {
+	listenerUrlSync.syncToRoute({
+		filters: {
+			name: listenersStore.filter.name,
+			adm_status: listenersStore.filter.adm_status,
+			types: listenersStore.filter.types,
+			labels: listenersStore.filter.labels
+		},
+		page: listenersStore.pagination.currentPage,
+		limit: listenersStore.pagination.rows,
+		order_by: listenersStore.filter.order_by,
+		order_dir: listenersStore.filter.order_dir
+	})
+}
 
 const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
@@ -66,8 +98,16 @@ function onChangePage(payload: { limit: number; offset: number; page: number }) 
 	) {
 		listenersStore.filter.limit = payload.limit
 		listenersStore.filter.offset = payload.offset
+		syncUrl()
 		listenersStore.fetchListeners(getClusterUrls())
 	}
+}
+
+function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null }) {
+	listenersStore.filter.order_by = payload.key ?? undefined
+	listenersStore.filter.order_dir = payload.order ?? undefined
+	syncUrl()
+	listenersStore.fetchListeners(getClusterUrls())
 }
 
 function toggleModalDetail(listener: IListener | null = null) {
@@ -90,17 +130,74 @@ async function onDelete() {
 	listenersStore.fetchListeners(getClusterUrls())
 }
 
-onMounted(() => {
+let lastFetchedName = listenersStore.filter.name ?? ''
+
+const hasActiveFilter = computed(
+	() =>
+		Boolean(listenersStore.filter.name?.trim()) ||
+		listenersStore.filter.adm_status !== undefined ||
+		(listenersStore.filter.types?.length ?? 0) > 0 ||
+		Boolean(listenersStore.filter.labels?.trim())
+)
+
+function onFilter() {
+	lastFetchedName = (listenersStore.filter.name ?? '').trim()
 	listenersStore.pagination.currentPage = 1
 	listenersStore.filter.offset = 0
+	syncUrl()
+	listenersStore.fetchListeners(getClusterUrls())
+}
+
+const { statusModel, optionalStringModel, arrayModel } = useFilterModel(
+	listenersStore.filter,
+	onFilter
+)
+const selectedStatus = statusModel()
+const selectedTypes = arrayModel<ListenerType>('types')
+const selectedLabels = optionalStringModel('labels')
+
+function resetFilter() {
+	listenersStore.filter.name = undefined
+	lastFetchedName = ''
+	listenersStore.filter.adm_status = undefined
+	listenersStore.filter.types = undefined
+	listenersStore.filter.labels = undefined
+	onFilter()
+}
+
+function applyRouteState(parsed: ReturnType<typeof listenerUrlSync.readFromRoute>) {
+	listenersStore.filter.name = parsed.filters.name
+	lastFetchedName = parsed.filters.name ?? ''
+	listenersStore.filter.adm_status = parsed.filters.adm_status
+	listenersStore.filter.types = parsed.filters.types as ListenerType[] | undefined
+	listenersStore.filter.labels = parsed.filters.labels
+	listenersStore.pagination.currentPage = parsed.page
+	listenersStore.pagination.rows = parsed.limit
+	listenersStore.filter.limit = parsed.limit
+	listenersStore.filter.offset = (parsed.page - 1) * parsed.limit
+	listenersStore.filter.order_by = parsed.order_by
+	listenersStore.filter.order_dir = parsed.order_dir
+}
+
+listenerUrlSync.watchExternalRouteChange((parsed) => {
+	applyRouteState(parsed)
+	listenersStore.fetchListeners(getClusterUrls())
+})
+
+onMounted(() => {
+	applyRouteState(listenerUrlSync.readFromRoute())
 	listenersStore.fetchListeners(getClusterUrls())
 })
 
 watchDebounced(
 	() => listenersStore.filter.name,
-	async () => {
+	async (newName) => {
+		const normalized = (newName ?? '').trim()
+		if (normalized === lastFetchedName) return
+		lastFetchedName = normalized
 		listenersStore.pagination.currentPage = 1
 		listenersStore.filter.offset = 0
+		syncUrl()
 		listenersStore.fetchListeners(getClusterUrls())
 	},
 	{
@@ -110,9 +207,11 @@ watchDebounced(
 </script>
 
 <template>
-	<div class="w-full space-y-4">
-		<div class="flex flex-col sm:flex-row items-center justify-between gap-3 w-full">
-			<div class="relative w-full sm:w-80">
+	<div class="w-full flex flex-col gap-4 lg:min-h-0">
+		<div
+			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
+		>
+			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
 				<UiIcon
 					name="magnify"
 					size="18px"
@@ -124,14 +223,53 @@ watchDebounced(
 					class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
 				/>
 			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedStatus"
+					placeholder="All Status"
+					:options="ADM_STATUS_OPTIONS"
+					clearable
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedTypes"
+					placeholder="All Types"
+					:options="listenersStore.selection.types"
+					:max-visible-tags="1"
+					multiple
+					clearable
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppFilterLabels v-model="selectedLabels" placeholder="All Labels" clearable />
+			</div>
+
+			<UiButton
+				v-if="hasActiveFilter"
+				variant="ghost"
+				size="sm"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
+				@click="resetFilter"
+			>
+				<UiIcon name="close" size="16px" />
+				<span>Reset</span>
+			</UiButton>
 		</div>
 
 		<AppTable
 			:columns="headerTable"
 			:data="listenersStore.listeners"
 			:loading="listenersStore.loading.table"
+			:has-error="Boolean(listenersStore.error)"
 			:pagination="listenersStore.pagination"
+			:sort-key="listenersStore.filter.order_by ?? null"
+			:sort-order="listenersStore.filter.order_dir ?? null"
 			@update:page="onChangePage"
+			@update:sort="onSort"
 		>
 			<template #col.name="prop">
 				<div class="font-semibold">{{ prop.data.name }}</div>

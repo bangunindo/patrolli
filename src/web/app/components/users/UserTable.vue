@@ -13,9 +13,20 @@ import appHelper from '@/app/helpers/app.helper'
 import type { IUserRecord } from '@@/shared/types/user.type'
 import { storeToRefs } from 'pinia'
 
+const emit = defineEmits<{
+	paginate: [payload: { limit: number; offset: number; page: number }]
+	sort: [payload: { key: string | null; order: 'asc' | 'desc' | null }]
+}>()
+
 const usersStore = useUsersStore()
 const appStore = useAppStore()
 const { filteredUsers, loading, pagination } = storeToRefs(usersStore)
+
+const currentSortColumnKey = computed(() => {
+	if (usersStore.filter.order_by === 'username') return 'user'
+	if (usersStore.filter.order_by === 'last_updated') return 'last_updated'
+	return null
+})
 
 const columns = [
 	{
@@ -97,23 +108,11 @@ const formatDate = (isoString?: string | null): string => {
 }
 
 const onPagination = (payload: { limit: number; offset: number; page: number }) => {
-	usersStore.filter.limit = payload.limit
-	usersStore.filter.offset = payload.offset
-	usersStore.pagination.currentPage = payload.page
-	usersStore.pagination.rows = payload.limit
-	usersStore.fetchUsers()
+	emit('paginate', payload)
 }
 
 const onSort = (payload: { key: string | null; order: 'asc' | 'desc' | null }) => {
-	if (payload.key === 'user') {
-		usersStore.filter.order_by = 'username'
-	} else if (payload.key === 'last_updated') {
-		usersStore.filter.order_by = 'last_updated'
-	} else {
-		usersStore.filter.order_by = undefined
-	}
-	usersStore.filter.order_dir = payload.order ?? undefined
-	usersStore.fetchUsers()
+	emit('sort', payload)
 }
 
 const onView = (user: IUserRecord) => {
@@ -135,15 +134,18 @@ const onDelete = (user: IUserRecord) => {
 </script>
 
 <template>
-	<div>
+	<div class="flex flex-col lg:min-h-0">
 		<AppTable
 			:columns="columns"
 			:data="filteredUsers"
 			:loading="loading.table"
+			:has-error="Boolean(usersStore.error)"
 			:use-selection="false"
 			:use-action="true"
 			:pagination="pagination"
 			entity-label="users"
+			:sort-key="currentSortColumnKey"
+			:sort-order="usersStore.filter.order_dir ?? null"
 			@update:page="onPagination"
 			@update:sort="onSort"
 		>

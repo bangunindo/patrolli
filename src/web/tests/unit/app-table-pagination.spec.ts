@@ -18,33 +18,46 @@ describe('AppTable Pagination State Management', () => {
 		name: `Item ${i + 1}`
 	}))
 
-	it('computes currentPage and pagination info correctly', () => {
-		const pagination = {
-			rows: 10,
-			currentPage: 2,
-			totalRecords: 25
-		}
+	const defaultStubs: Record<string, any> = {
+		UiIcon: true,
+		UiPagination: true,
+		UiPaginationList: true,
+		UiPaginationFirst: true,
+		UiPaginationPrev: true,
+		UiPaginationNext: true,
+		UiPaginationLast: true,
+		UiPaginationListItem: true,
+		UiPaginationEllipsis: true,
+		UiButton: true,
+		UiCheckbox: true,
+		UiSelect: true,
+		UiSelectTrigger: true,
+		UiSelectValue: true,
+		UiSelectContent: true,
+		UiSelectItem: true
+	}
 
-		const wrapper = mount(AppTable, {
+	const mountAppTable = (props: Record<string, any>, customStubs: Record<string, any> = {}) =>
+		mount(AppTable, {
 			props: {
 				columns,
-				data: sampleData.slice(10, 20),
-				pagination
+				...props
 			},
 			global: {
 				stubs: {
-					UiIcon: true,
-					UiPagination: true,
-					UiPaginationList: true,
-					UiPaginationFirst: true,
-					UiPaginationPrev: true,
-					UiPaginationNext: true,
-					UiPaginationLast: true,
-					UiPaginationListItem: true,
-					UiPaginationEllipsis: true,
-					UiButton: true,
-					UiCheckbox: true
+					...defaultStubs,
+					...customStubs
 				}
+			}
+		})
+
+	it('computes currentPage and pagination info correctly', () => {
+		const wrapper = mountAppTable({
+			data: sampleData.slice(10, 20),
+			pagination: {
+				rows: 10,
+				currentPage: 2,
+				totalRecords: 25
 			}
 		})
 
@@ -54,32 +67,12 @@ describe('AppTable Pagination State Management', () => {
 	})
 
 	it('derives currentPage from offset and rows if currentPage is undefined', () => {
-		const pagination = {
-			limit: 10,
-			offset: 20,
-			total: 35
-		}
-
-		const wrapper = mount(AppTable, {
-			props: {
-				columns,
-				data: sampleData.slice(20, 25),
-				pagination
-			},
-			global: {
-				stubs: {
-					UiIcon: true,
-					UiPagination: true,
-					UiPaginationList: true,
-					UiPaginationFirst: true,
-					UiPaginationPrev: true,
-					UiPaginationNext: true,
-					UiPaginationLast: true,
-					UiPaginationListItem: true,
-					UiPaginationEllipsis: true,
-					UiButton: true,
-					UiCheckbox: true
-				}
+		const wrapper = mountAppTable({
+			data: sampleData.slice(20, 25),
+			pagination: {
+				limit: 10,
+				offset: 20,
+				total: 35
 			}
 		})
 
@@ -95,40 +88,26 @@ describe('AppTable Pagination State Management', () => {
 			totalRecords: 25
 		})
 
-		const wrapper = mount(AppTable, {
-			props: {
-				columns,
+		const wrapper = mountAppTable(
+			{
 				data: sampleData.slice(0, 10),
 				pagination
 			},
-			global: {
-				stubs: {
-					UiIcon: true,
-					UiPagination: {
-						props: ['page', 'total', 'itemsPerPage'],
-						template: `
-							<div class="ui-pagination-stub">
-								<button class="goto-page-2" @click="$emit('update:page', 2)">Page 2</button>
-							</div>
-						`
-					},
-					UiPaginationList: true,
-					UiPaginationFirst: true,
-					UiPaginationPrev: true,
-					UiPaginationNext: true,
-					UiPaginationLast: true,
-					UiPaginationListItem: true,
-					UiPaginationEllipsis: true,
-					UiButton: true,
-					UiCheckbox: true
+			{
+				UiPagination: {
+					props: ['page', 'total', 'itemsPerPage'],
+					template: `
+						<div class="ui-pagination-stub">
+							<button class="goto-page-2" @click="$emit('update:page', 2)">Page 2</button>
+						</div>
+					`
 				}
 			}
-		})
+		)
 
 		await wrapper.find('.goto-page-2').trigger('click')
 		await flushPromises()
 
-		// Emitted event payload verification
 		expect(wrapper.emitted('update:page')).toBeTruthy()
 		expect(wrapper.emitted('update:page')![0][0]).toEqual({
 			limit: 10,
@@ -136,7 +115,6 @@ describe('AppTable Pagination State Management', () => {
 			page: 2
 		})
 
-		// Internal pagination text reflects page 2
 		expect(wrapper.find('.pagination-info').text()).toContain('11-20')
 	})
 
@@ -147,27 +125,9 @@ describe('AppTable Pagination State Management', () => {
 			totalRecords: 30
 		})
 
-		const wrapper = mount(AppTable, {
-			props: {
-				columns,
-				data: sampleData.slice(20, 25),
-				pagination
-			},
-			global: {
-				stubs: {
-					UiIcon: true,
-					UiPagination: true,
-					UiPaginationList: true,
-					UiPaginationFirst: true,
-					UiPaginationPrev: true,
-					UiPaginationNext: true,
-					UiPaginationLast: true,
-					UiPaginationListItem: true,
-					UiPaginationEllipsis: true,
-					UiButton: true,
-					UiCheckbox: true
-				}
-			}
+		const wrapper = mountAppTable({
+			data: sampleData.slice(20, 25),
+			pagination
 		})
 
 		// Simulate deletion: totalRecords decreases from 30 to 15 (maxPage becomes 2)
@@ -183,5 +143,129 @@ describe('AppTable Pagination State Management', () => {
 			page: 2
 		})
 		expect(wrapper.find('.pagination-info').text()).toContain('11-15')
+	})
+
+	it('emits update:page with page 1 and new limit when changing rows per page', async () => {
+		const pagination = reactive({
+			rows: 10,
+			currentPage: 2,
+			totalRecords: 50
+		})
+
+		const wrapper = mountAppTable(
+			{
+				data: sampleData.slice(10, 20),
+				pagination
+			},
+			{
+				UiSelect: {
+					props: ['modelValue'],
+					template: `
+						<div class="ui-select-stub" :data-value="modelValue">
+							<button class="select-25" @click="$emit('update:modelValue', '25')">25</button>
+							<slot />
+						</div>
+					`
+				},
+				UiSelectTrigger: { template: '<div><slot /></div>' },
+				UiSelectContent: { template: '<div><slot /></div>' },
+				UiSelectItem: {
+					props: ['value'],
+					template: '<span :data-size="value"><slot /></span>'
+				}
+			}
+		)
+
+		const sizes = wrapper.findAll('[data-size]').map((el) => el.attributes('data-size'))
+		expect(sizes).toEqual(['10', '25', '50', '100'])
+
+		await wrapper.find('.select-25').trigger('click')
+		await flushPromises()
+
+		expect(wrapper.emitted('update:page')?.[0][0]).toEqual({
+			limit: 25,
+			offset: 0,
+			page: 1
+		})
+
+		await wrapper.setProps({ hidePageSizeSelector: true })
+		expect(wrapper.find('.pagination-size-selector').exists()).toBe(false)
+	})
+
+	it('applies desktop internal scroll container, sticky thead, and fixed pagination footer classes', () => {
+		const wrapper = mountAppTable({
+			data: sampleData.slice(0, 10),
+			pagination: {
+				rows: 10,
+				currentPage: 1,
+				totalRecords: 25
+			}
+		})
+
+		expect(wrapper.find('.patrolli-table').classes()).toEqual(
+			expect.arrayContaining(['flex', 'flex-col', 'min-h-0'])
+		)
+		expect(wrapper.find('.patrolli-table-container').classes()).toEqual(
+			expect.arrayContaining([
+				'flex',
+				'flex-col',
+				'min-h-0',
+				'max-h-[65dvh]',
+				'viewport-lock-table'
+			])
+		)
+		expect(wrapper.find('thead').classes()).toEqual(
+			expect.arrayContaining(['sticky', 'top-0', 'z-10'])
+		)
+		expect(wrapper.find('.patrolli-pagination-footer').classes()).toContain('shrink-0')
+	})
+
+	it('does not reset hydrated page to 1 while loading is true and totalRecords is 0', async () => {
+		const pagination = reactive({
+			rows: 10,
+			currentPage: 1,
+			totalRecords: 0
+		})
+
+		const wrapper = mountAppTable({
+			data: [],
+			loading: false,
+			pagination
+		})
+
+		// Simulate reload hydrating ?page=2&limit=25 while fetch starts (loading=true, totalRecords=0)
+		pagination.currentPage = 2
+		pagination.rows = 25
+		await wrapper.setProps({ loading: true })
+		await flushPromises()
+
+		expect(wrapper.emitted('update:page')).toBeUndefined()
+
+		// Simulate fetch completing with 40 records (page 2 of 25 is valid)
+		pagination.totalRecords = 40
+		await wrapper.setProps({ loading: false })
+		await flushPromises()
+
+		expect(wrapper.emitted('update:page')).toBeUndefined()
+	})
+
+	it('does not clamp hydrated page to 1 when fetch fails with hasError=true', async () => {
+		const pagination = reactive({
+			rows: 10,
+			currentPage: 3,
+			totalRecords: 0
+		})
+
+		const wrapper = mountAppTable({
+			data: [],
+			loading: true,
+			hasError: false,
+			pagination
+		})
+
+		await wrapper.setProps({ loading: false, hasError: true })
+		await flushPromises()
+
+		expect(wrapper.emitted('update:page')).toBeUndefined()
 	})
 })

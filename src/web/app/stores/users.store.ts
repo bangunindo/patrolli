@@ -140,7 +140,10 @@ export const useUsersStore = defineStore('users', () => {
 
 	const fetchUserStats = fetchUserSummary
 
+	let tableRequestId = 0
+
 	const fetchUsers = async (clusterURLs?: string[]) => {
+		const requestId = ++tableRequestId
 		loading.table = true
 		error.value = null
 		try {
@@ -151,6 +154,7 @@ export const useUsersStore = defineStore('users', () => {
 				usersApi.getUsers(filter, clusterURLs),
 				fetchUserSummary(clusterURLs)
 			])
+			if (requestId !== tableRequestId) return
 			if (response?.success) {
 				users.value = (response.data?.users ?? []).map((u: any) => ({
 					...u,
@@ -163,10 +167,13 @@ export const useUsersStore = defineStore('users', () => {
 			}
 			return response
 		} catch (err: any) {
+			if (requestId !== tableRequestId) return
 			error.value = err.message || 'Failed to fetch users'
 			throw err
 		} finally {
-			loading.table = false
+			if (requestId === tableRequestId) {
+				loading.table = false
+			}
 		}
 	}
 
@@ -283,11 +290,15 @@ export const useUsersStore = defineStore('users', () => {
 	}
 
 	const resetFilter = () => {
+		tableRequestId++
 		filter.username = undefined
+		filter.limit = 10
 		filter.offset = 0
 		filter.order_by = undefined
 		filter.order_dir = undefined
+		pagination.rows = 10
 		pagination.currentPage = 1
+		loading.table = false
 	}
 
 	return {
