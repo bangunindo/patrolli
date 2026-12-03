@@ -8,7 +8,9 @@ import { BasePage } from './base.page'
 export class ListenerPage extends BasePage {
 	readonly createListenerButton: Locator
 	readonly searchInput: Locator
-	readonly filterDropdownButton: Locator
+	readonly statusFilterInput: Locator
+	readonly typeFilterInput: Locator
+	readonly resetFilterButton: Locator
 	readonly table: Locator
 	readonly tableRows: Locator
 	readonly modalDialog: Locator
@@ -30,7 +32,9 @@ export class ListenerPage extends BasePage {
 
 		this.createListenerButton = page.getByRole('button', { name: /create listener/i })
 		this.searchInput = page.getByPlaceholder(/search by name/i)
-		this.filterDropdownButton = page.getByRole('button', { name: /^filter$/i })
+		this.statusFilterInput = page.getByPlaceholder(/all status/i)
+		this.typeFilterInput = page.getByPlaceholder(/all types/i)
+		this.resetFilterButton = page.getByRole('button', { name: /^reset$/i })
 		this.table = page.locator('table')
 		this.tableRows = page.locator('table tbody tr')
 		this.modalDialog = page.locator('[role="dialog"]')

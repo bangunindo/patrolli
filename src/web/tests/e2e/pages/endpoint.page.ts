@@ -9,7 +9,10 @@ import { BasePage } from './base.page'
 export class EndpointPage extends BasePage {
 	readonly createEndpointButton: Locator
 	readonly searchInput: Locator
-	readonly filterDropdownButton: Locator
+	readonly statusFilterInput: Locator
+	readonly typeFilterInput: Locator
+	readonly hostFilterInput: Locator
+	readonly resetFilterButton: Locator
 	readonly table: Locator
 	readonly tableRows: Locator
 	readonly modalDialog: Locator
@@ -40,7 +43,10 @@ export class EndpointPage extends BasePage {
 
 		this.createEndpointButton = page.getByRole('button', { name: /create endpoint/i })
 		this.searchInput = page.getByPlaceholder(/search by name/i)
-		this.filterDropdownButton = page.getByRole('button', { name: /^filter$/i })
+		this.statusFilterInput = page.getByPlaceholder(/all status/i)
+		this.typeFilterInput = page.getByPlaceholder(/all types/i)
+		this.hostFilterInput = page.getByPlaceholder(/all hosts/i)
+		this.resetFilterButton = page.getByRole('button', { name: /^reset$/i })
 		this.table = page.locator('table')
 		this.tableRows = page.locator('table tbody tr')
 		this.modalDialog = page.locator('[role="dialog"]')

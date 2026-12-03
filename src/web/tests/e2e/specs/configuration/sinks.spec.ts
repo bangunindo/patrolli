@@ -13,7 +13,7 @@ test.describe('Configuration Management - Sinks', () => {
 
 			await expect(sinkPage.createSinkButton).toBeVisible()
 			await expect(sinkPage.searchInput).toBeVisible()
-			await expect(sinkPage.filterDropdownButton).toBeVisible()
+			await expect(sinkPage.typeFilterInput).toBeVisible()
 			await expect(sinkPage.table).toBeVisible()
 		})
 
@@ -178,16 +178,17 @@ test.describe('Configuration Management - Sinks', () => {
 			}
 		})
 
-		test('filters sinks using type filter dropdown', async ({ sinkPage }) => {
+		test('displays inline type filter beside search', async ({ sinkPage }) => {
 			await sinkPage.gotoSinks()
 
-			await sinkPage.filterDropdownButton.click()
-			const filterMenu = sinkPage.page.locator('[role="menu"]')
-			await expect(filterMenu).toBeVisible({ timeout: 5_000 })
+			await expect(sinkPage.typeFilterInput).toBeVisible({ timeout: 5_000 })
 
-			// Close filter menu by pressing Escape
+			await sinkPage.typeFilterInput.click()
+			const listbox = sinkPage.page.locator('[role="listbox"]')
+			await expect(listbox).toBeVisible({ timeout: 5_000 })
+
 			await sinkPage.page.keyboard.press('Escape')
-			await expect(filterMenu).not.toBeVisible({ timeout: 5_000 })
+			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
 		})
 	})
 

@@ -129,16 +129,17 @@ test.describe('Configuration Management - Listeners', () => {
 			}
 		})
 
-		test('filters listeners using filter dropdown', async ({ listenerPage }) => {
+		test('displays inline type filter beside search', async ({ listenerPage }) => {
 			await listenerPage.gotoListeners()
 
-			await listenerPage.filterDropdownButton.click()
-			const filterMenu = listenerPage.page.locator('[role="menu"]')
-			await expect(filterMenu).toBeVisible({ timeout: 5_000 })
+			await expect(listenerPage.typeFilterInput).toBeVisible({ timeout: 5_000 })
 
-			// Close filter menu by pressing Escape
+			await listenerPage.typeFilterInput.click()
+			const listbox = listenerPage.page.locator('[role="listbox"]')
+			await expect(listbox).toBeVisible({ timeout: 5_000 })
+
 			await listenerPage.page.keyboard.press('Escape')
-			await expect(filterMenu).not.toBeVisible({ timeout: 5_000 })
+			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
 		})
 	})
 

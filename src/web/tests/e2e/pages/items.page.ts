@@ -9,7 +9,14 @@ import { BasePage } from './base.page'
 export class ItemsPage extends BasePage {
 	readonly createItemButton: Locator
 	readonly searchInput: Locator
-	readonly filterDropdownButton: Locator
+	readonly statusFilterInput: Locator
+	readonly nodeFilterInput: Locator
+	readonly typeFilterInput: Locator
+	readonly hostFilterInput: Locator
+	readonly endpointFilterInput: Locator
+	readonly listenerFilterInput: Locator
+	readonly templateFilterInput: Locator
+	readonly resetFilterButton: Locator
 	readonly table: Locator
 	readonly tableRows: Locator
 	readonly modalDialog: Locator
@@ -45,7 +52,14 @@ export class ItemsPage extends BasePage {
 
 		this.createItemButton = page.getByRole('button', { name: /create item for host/i })
 		this.searchInput = page.getByPlaceholder(/search by name/i)
-		this.filterDropdownButton = page.getByRole('button', { name: /^filter$/i })
+		this.statusFilterInput = page.getByPlaceholder(/all status/i)
+		this.nodeFilterInput = page.getByPlaceholder(/all nodes/i)
+		this.typeFilterInput = page.getByPlaceholder(/all types/i)
+		this.hostFilterInput = page.getByPlaceholder(/all hosts/i)
+		this.endpointFilterInput = page.getByPlaceholder(/all endpoints/i)
+		this.listenerFilterInput = page.getByPlaceholder(/all listeners/i)
+		this.templateFilterInput = page.getByPlaceholder(/all templates/i)
+		this.resetFilterButton = page.getByRole('button', { name: /^reset$/i })
 		this.table = page.locator('table')
 		this.tableRows = page.locator('table tbody tr')
 		this.modalDialog = page.locator('[role="dialog"]')
