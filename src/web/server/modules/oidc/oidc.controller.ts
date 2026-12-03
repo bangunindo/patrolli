@@ -7,6 +7,7 @@ import { getQuery, readBody, setResponseHeader, setResponseStatus } from 'h3'
 import { establishAuthSession } from '@@/server/modules/auth/auth.controller'
 import { renderOidcErrorHtml, renderOidcSuccessHtml } from '@@/server/utils/auth-html'
 import type { IOidcPublicConfig } from '@@/shared/types/oidc.type'
+import { sanitizeRedirectPath } from '@@/shared/utils/redirect'
 import { createOidcAuthorizationRequest, exchangeOidcAuthorizationCode } from './oidc.service'
 import {
 	buildOidcCallbackUrl,
@@ -76,6 +77,8 @@ export function handleOidcPublicConfig(event?: H3Event): {
 	}
 }
 
+const MAX_OIDC_RETURN_TO_LENGTH = 1500
+
 export async function handleOidcLogin(event: H3Event) {
 	const { config: oidcConfig, errorPayload } = getValidatedOidcConfig()
 	if (!oidcConfig) {
@@ -90,8 +93,18 @@ export async function handleOidcLogin(event: H3Event) {
 	}
 
 	try {
+		const query = getQuery(event)
+		const candidateReturnTo = sanitizeRedirectPath(query.redirect)
+		const safeReturnTo =
+			candidateReturnTo && candidateReturnTo.length <= MAX_OIDC_RETURN_TO_LENGTH
+				? candidateReturnTo
+				: null
 		const { url, transaction } = await createOidcAuthorizationRequest(oidcConfig, redirectUri)
-		setOidcTransactionCookie(event, transaction, oidcConfig)
+		setOidcTransactionCookie(
+			event,
+			safeReturnTo ? { ...transaction, returnTo: safeReturnTo } : transaction,
+			oidcConfig
+		)
 
 		return {
 			status_code: 200,
@@ -165,7 +178,8 @@ export async function handleOidcCallback(event: H3Event) {
 		}
 
 		establishAuthSession(event, authTokens, 'oidc')
-		return respondOidcHtml(event, 200, renderOidcSuccessHtml())
+		const safeReturnTo = sanitizeRedirectPath(transaction.returnTo) ?? '/'
+		return respondOidcHtml(event, 200, renderOidcSuccessHtml(safeReturnTo))
 	} catch (err: any) {
 		const status = resolveOidcErrorStatus(err)
 		return respondOidcHtml(event, status, renderOidcErrorHtml(formatOidcConnectionError(err)))

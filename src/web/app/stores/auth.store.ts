@@ -16,6 +16,7 @@ import cookieHelper from '@/app/helpers/cookie.helper'
 import { useAppStore } from '@/stores/app.store'
 import type { AuthProvider, IAuthUser, ILoginBody } from '@@/shared/types/auth.type'
 import { normalizeAuthProvider } from '@@/shared/utils/auth'
+import { buildLoginRedirectRoute, isAccountPath } from '@@/shared/utils/redirect'
 
 const PREFLIGHT_REFRESH_LEEWAY_MS = 30 * 1000
 export const AUTH_REFRESH_LOCK_NAME = 'patrolli-auth-refresh'
@@ -198,7 +199,7 @@ export const useAuthStore = defineStore(
 					return null
 				} catch (err: any) {
 					if (isSessionInvalidError(err) && hasActiveSession()) {
-						await logout()
+						await logout({ preserveRedirect: true })
 					}
 					return null
 				} finally {
@@ -314,7 +315,7 @@ export const useAuthStore = defineStore(
 				} catch (err: any) {
 					console.error('Failed to refresh token in Nitro:', err)
 					if (isSessionInvalidError(err)) {
-						await logout()
+						await logout({ preserveRedirect: true })
 					}
 					return false
 				} finally {
@@ -331,9 +332,20 @@ export const useAuthStore = defineStore(
 			return refreshAccessToken({ skipIfFresh: true })
 		}
 
-		async function logout() {
+		async function logout(options?: { preserveRedirect?: boolean }) {
 			if (activeLogoutPromise) {
 				return activeLogoutPromise
+			}
+
+			let currentFullPath: string | undefined
+			if (options?.preserveRedirect && typeof window !== 'undefined') {
+				const { pathname, search, hash } = window.location
+				if (isAccountPath(pathname)) {
+					const existingRedirect = new URLSearchParams(search).get('redirect')
+					currentFullPath = existingRedirect || undefined
+				} else {
+					currentFullPath = `${pathname}${search}${hash}`
+				}
 			}
 
 			activeLogoutPromise = (async () => {
@@ -347,7 +359,11 @@ export const useAuthStore = defineStore(
 					clearLocalSessionState()
 
 					if (typeof navigateTo === 'function') {
-						await navigateTo('/account/login')
+						await navigateTo(
+							currentFullPath
+								? buildLoginRedirectRoute(currentFullPath)
+								: '/account/login'
+						)
 					}
 					activeLogoutPromise = null
 				}

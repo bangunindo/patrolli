@@ -29,4 +29,5 @@ export interface IOidcTransaction {
 	nonce: string
 	redirectUri: string
 	expiresAt?: number
+	returnTo?: string
 }

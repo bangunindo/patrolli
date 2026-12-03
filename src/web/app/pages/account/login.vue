@@ -12,15 +12,20 @@ import { useAppStore } from '@/stores/app.store'
 import { useAuthStore } from '@/stores/auth.store'
 import type { ILoginBody } from '@@/shared/types/auth.type'
 import type { IOidcPublicConfig } from '@@/shared/types/oidc.type'
+import { extractClusterFromRedirectPath, sanitizeRedirectPath } from '@@/shared/utils/redirect'
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 
 definePageMeta({
 	layout: 'auth',
 	requiresAuth: false
 })
 
+const route = useRoute()
 const appStore = useAppStore()
 const authStore = useAuthStore()
+
+const safeRedirect = computed(() => sanitizeRedirectPath(route.query.redirect))
 
 const formLoading = ref<boolean>(false)
 const selectedCluster = ref<string | null>(null)
@@ -66,7 +71,11 @@ onMounted(async () => {
 	if (appStore.availableClusters.length === 0) {
 		await authStore.refreshUserClusters()
 	}
-	const defaultCluster = appHelper.getDefaultClusterValue()
+	const redirectCluster = extractClusterFromRedirectPath(safeRedirect.value)
+	const resolvedRedirectCluster = redirectCluster
+		? appHelper.resolveClusterValue(redirectCluster)
+		: null
+	const defaultCluster = resolvedRedirectCluster || appHelper.getDefaultClusterValue()
 	if (defaultCluster) {
 		selectedCluster.value = defaultCluster
 	}
@@ -82,7 +91,21 @@ const doLogin = async () => {
 
 		await authStore.login(payload, selectedCluster.value || undefined)
 		if (authStore.authenticated) {
-			await navigateTo('/')
+			const redirectCluster = extractClusterFromRedirectPath(safeRedirect.value)
+			const resolvedRedirectCluster = redirectCluster
+				? appHelper.resolveClusterValue(redirectCluster)
+				: null
+			const hasUnresolvedRedirectCluster =
+				Boolean(redirectCluster) && !resolvedRedirectCluster
+			const changedClusterFromRedirect =
+				Boolean(resolvedRedirectCluster) &&
+				Boolean(selectedCluster.value) &&
+				selectedCluster.value !== resolvedRedirectCluster
+			await navigateTo(
+				hasUnresolvedRedirectCluster || changedClusterFromRedirect
+					? '/'
+					: safeRedirect.value || '/'
+			)
 		}
 	} catch (error) {
 		console.error(error)
@@ -95,7 +118,7 @@ const oidcLoading = ref<boolean>(false)
 const loginWithOidc = async () => {
 	try {
 		oidcLoading.value = true
-		const response = await authApi.getOidcLoginUrl()
+		const response = await authApi.getOidcLoginUrl(safeRedirect.value ?? undefined)
 		if (response && response.data?.url) {
 			window.location.href = response.data.url
 		} else {
