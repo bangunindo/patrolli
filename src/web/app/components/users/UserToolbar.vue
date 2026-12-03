@@ -5,47 +5,46 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import AppInputText from '@/components/app/input/AppInputText.vue'
 import { useUsersStore } from '@/stores/users.store'
-import { watchDebounced } from '@vueuse/core'
+import { computed } from 'vue'
+
+const emit = defineEmits<{
+	reset: []
+}>()
 
 const usersStore = useUsersStore()
 
-const onAddUser = () => {
-	usersStore.toggleModalForm(true)
-}
+const hasActiveFilter = computed(() => Boolean(usersStore.filter.username?.trim()))
 
-watchDebounced(
-	() => usersStore.filter.username,
-	() => {
-		usersStore.filter.offset = 0
-		usersStore.pagination.currentPage = 1
-		usersStore.fetchUsers()
-	},
-	{
-		debounce: 500
-	}
-)
+function resetFilter() {
+	emit('reset')
+}
 </script>
 
 <template>
-	<div class="flex flex-col sm:flex-row gap-3 items-center justify-between w-full">
-		<!-- Left: Search User matching Host table search -->
-		<div class="w-full sm:w-80">
-			<AppInputText
+	<div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full">
+		<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+			<UiIcon
+				name="magnify"
+				size="18px"
+				class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+			/>
+			<UiInput
 				v-model="usersStore.filter.username"
-				variant="outline"
-				placeholder="Search by username ..."
-				post-icon="magnify"
+				placeholder="Search by username..."
+				class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
 			/>
 		</div>
 
-		<!-- Right: Action Button matching Host / Endpoint / Pipeline toolbar -->
-		<div class="flex items-center gap-2 self-end sm:self-auto">
-			<UiButton variant="outline" class="text-primary" @click="onAddUser">
-				<UiIcon name="plus" class="w-4 h-4 mr-2" />
-				Create User
-			</UiButton>
-		</div>
+		<UiButton
+			v-if="hasActiveFilter"
+			variant="ghost"
+			size="sm"
+			class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
+			@click="resetFilter"
+		>
+			<UiIcon name="close" size="16px" />
+			<span>Reset</span>
+		</UiButton>
 	</div>
 </template>

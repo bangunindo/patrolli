@@ -5,10 +5,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import { useItemsStore } from '@/stores/items.store'
 
+import AppFilterLabels from '@/components/app/AppFilterLabels.vue'
+import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import ModalItemsForm from '@/components/configuration/items/ModalForm.vue'
 import ModalItemsTemplateForm from '@/components/configuration/items/ModalFormTemplate.vue'
@@ -17,9 +19,12 @@ import appHelper from '@/app/helpers/app.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
 import ModalDetail from '@/components/configuration/items/ModalDetail.vue'
 import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useFilterModel } from '@/composables/useFilterModel'
+import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
+import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
 import itemsConstant, { STATE_META_MAP } from '@@/shared/constants/items.constant'
 import { FormMode } from '@@/shared/types/app.type'
-import type { IItem } from '@@/shared/types/item.type'
+import { ItemType, type IItem } from '@@/shared/types/item.type'
 import type { ITemplate } from '@@/shared/types/template.type'
 import { watchDebounced } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
@@ -29,13 +34,48 @@ const route = useRoute()
 const router = useRouter()
 const itemsStore = useItemsStore()
 
+const itemUrlSync = useUrlFilterSync(
+	{
+		name: { type: 'string' },
+		adm_status: { type: 'number', allowed: [0, 1] },
+		monitored_by: { type: 'string' },
+		types: { type: 'string[]', allowed: Object.values(ItemType) },
+		host_ids: { type: 'string[]' },
+		endpoint_ids: { type: 'string[]' },
+		listener_ids: { type: 'string[]' },
+		template_ids: { type: 'string[]' },
+		labels: { type: 'json-object' }
+	},
+	{
+		allowedSortKeys: ['name']
+	}
+)
+
+function syncUrl() {
+	itemUrlSync.syncToRoute({
+		filters: {
+			name: itemsStore.filter.name,
+			adm_status: itemsStore.filter.adm_status,
+			monitored_by: itemsStore.filter.monitored_by,
+			types: itemsStore.filter.types,
+			host_ids: itemsStore.filter.host_ids,
+			endpoint_ids: itemsStore.filter.endpoint_ids,
+			listener_ids: itemsStore.filter.listener_ids,
+			template_ids: itemsStore.filter.template_ids,
+			labels: itemsStore.filter.labels
+		},
+		page: itemsStore.pagination.currentPage,
+		limit: itemsStore.pagination.rows,
+		order_by: itemsStore.filter.order_by,
+		order_dir: itemsStore.filter.order_dir
+	})
+}
+
 const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
 
-const getClusterUrls = (): string[] | undefined => {
-	const clusterUrl = appHelper.getClusterValue(route.query.cluster as string)
-	return clusterUrl ? [clusterUrl] : undefined
-}
+const getClusterUrls = (): string[] | undefined =>
+	appHelper.getClusterUrls(route.query.cluster as string)
 
 const headerTable = [
 	{
@@ -75,8 +115,16 @@ function onChangePage(payload: { offset: number; limit: number; page: number }) 
 	if (itemsStore.filter.offset !== payload.offset || itemsStore.filter.limit !== payload.limit) {
 		itemsStore.filter.limit = payload.limit
 		itemsStore.filter.offset = payload.offset
-		itemsStore.fetchItems()
+		syncUrl()
+		itemsStore.fetchItems(getClusterUrls())
 	}
+}
+
+function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null }) {
+	itemsStore.filter.order_by = (payload.key as 'name' | undefined) ?? undefined
+	itemsStore.filter.order_dir = payload.order ?? undefined
+	syncUrl()
+	itemsStore.fetchItems(getClusterUrls())
 }
 
 let detailCloseTimer: ReturnType<typeof setTimeout> | null = null
@@ -121,19 +169,18 @@ function toggleModalDelete(item: IItem | null = null) {
 
 async function onDelete() {
 	const current = itemsStore.currentItem
-	const clusterUrl =
-		current?.cluster_url || appHelper.getClusterValue(route.query.cluster as string)
-	const urls = clusterUrl ? [clusterUrl] : undefined
+	const urls = current?.cluster_url ? [current.cluster_url] : getClusterUrls()
 	await itemsStore.deleteItem(current?.item_id ?? '', urls)
 	showModalDelete.value = false
-	itemsStore.fetchItems()
+	itemsStore.fetchItems(getClusterUrls())
 }
 
 function navigateToItems(template: ITemplate) {
 	if (template.template_id == null) return
-	router.push(
-		`/configuration/template/${template.template_id}/items?cluster=${template.cluster_name}`
-	)
+	router.push({
+		path: `/configuration/template/${template.template_id}/items`,
+		query: template.cluster_name ? { cluster: template.cluster_name } : undefined
+	})
 }
 
 function getIconFromState(state?: string) {
@@ -144,19 +191,185 @@ function getIconFromState(state?: string) {
 
 const formatCount = (val?: number | null) => (val ?? 0).toLocaleString()
 
-onMounted(() => {
+// Tracks endpoint_id -> host_id across remote searches so host changes can prune invalid endpoints
+const endpointHostMap = new Map<string, string>()
+
+watch(
+	() => itemsStore.selection.endpoints,
+	(endpoints) => {
+		for (const endpoint of endpoints ?? []) {
+			if (endpoint.endpoint_id && endpoint.host_id) {
+				endpointHostMap.set(endpoint.endpoint_id, endpoint.host_id)
+			}
+		}
+	},
+	{ immediate: true }
+)
+
+let lastFetchedName = itemsStore.filter.name ?? ''
+
+const hasActiveFilter = computed(
+	() =>
+		Boolean(itemsStore.filter.name?.trim()) ||
+		itemsStore.filter.adm_status !== undefined ||
+		Boolean(itemsStore.filter.monitored_by?.trim()) ||
+		(itemsStore.filter.types?.length ?? 0) > 0 ||
+		(itemsStore.filter.host_ids?.length ?? 0) > 0 ||
+		(itemsStore.filter.endpoint_ids?.length ?? 0) > 0 ||
+		(itemsStore.filter.listener_ids?.length ?? 0) > 0 ||
+		(itemsStore.filter.template_ids?.length ?? 0) > 0 ||
+		Boolean(itemsStore.filter.labels?.trim())
+)
+
+function onFilter() {
+	lastFetchedName = (itemsStore.filter.name ?? '').trim()
 	itemsStore.pagination.currentPage = 1
 	itemsStore.filter.offset = 0
-	itemsStore.fetchItems()
+	syncUrl()
+	itemsStore.fetchItems(getClusterUrls())
+}
+
+const { statusModel, stringModel, optionalStringModel, arrayModel } = useFilterModel(
+	itemsStore.filter,
+	onFilter
+)
+
+const selectedStatus = statusModel()
+const selectedNode = stringModel('monitored_by')
+const selectedTypes = arrayModel<ItemType>('types')
+const selectedHostIds = arrayModel('host_ids', {
+	onChange: (nextHostIds) => {
+		if (nextHostIds?.length && itemsStore.filter.endpoint_ids?.length) {
+			const selectedHostSet = new Set(nextHostIds)
+			const pruned = itemsStore.filter.endpoint_ids.filter((endpointId) => {
+				const hostId = endpointHostMap.get(endpointId)
+				return hostId === undefined || selectedHostSet.has(hostId)
+			})
+			itemsStore.filter.endpoint_ids = pruned.length > 0 ? pruned : undefined
+		}
+
+		itemsStore.fetchEndpoints(
+			getClusterUrls(),
+			undefined,
+			nextHostIds,
+			itemsStore.filter.endpoint_ids
+		)
+	}
+})
+const selectedEndpointIds = arrayModel('endpoint_ids')
+const selectedListenerIds = arrayModel('listener_ids')
+const selectedTemplateIds = arrayModel('template_ids')
+const selectedLabels = optionalStringModel('labels')
+
+function onSearchHosts(query: string) {
+	itemsStore.fetchHosts(getClusterUrls(), query, itemsStore.filter.host_ids)
+}
+
+function onSearchEndpoints(query: string) {
+	itemsStore.fetchEndpoints(
+		getClusterUrls(),
+		query,
+		itemsStore.filter.host_ids,
+		itemsStore.filter.endpoint_ids
+	)
+}
+
+function onSearchListeners(query: string) {
+	itemsStore.fetchListeners(getClusterUrls(), query, itemsStore.filter.listener_ids)
+}
+
+function onSearchTemplates(query: string) {
+	itemsStore.fetchFilterTemplates(getClusterUrls(), query, itemsStore.filter.template_ids)
+}
+
+function resetFilter() {
+	const hadHostFilter = (itemsStore.filter.host_ids?.length ?? 0) > 0
+	itemsStore.filter.name = undefined
+	lastFetchedName = ''
+	itemsStore.filter.adm_status = undefined
+	itemsStore.filter.monitored_by = undefined
+	itemsStore.filter.types = undefined
+	itemsStore.filter.host_ids = undefined
+	itemsStore.filter.endpoint_ids = undefined
+	itemsStore.filter.listener_ids = undefined
+	itemsStore.filter.template_ids = undefined
+	itemsStore.filter.labels = undefined
+	if (hadHostFilter) {
+		itemsStore.fetchEndpoints(getClusterUrls(), undefined, undefined)
+	}
+	onFilter()
+}
+
+function applyRouteState(parsed: ReturnType<typeof itemUrlSync.readFromRoute>) {
+	itemsStore.filter.name = parsed.filters.name
+	lastFetchedName = parsed.filters.name ?? ''
+	itemsStore.filter.adm_status = parsed.filters.adm_status
+	itemsStore.filter.monitored_by = parsed.filters.monitored_by
+	itemsStore.filter.types = parsed.filters.types as ItemType[] | undefined
+	itemsStore.filter.host_ids = parsed.filters.host_ids
+	itemsStore.filter.endpoint_ids = parsed.filters.endpoint_ids
+	itemsStore.filter.listener_ids = parsed.filters.listener_ids
+	itemsStore.filter.template_ids = parsed.filters.template_ids
+	itemsStore.filter.labels = parsed.filters.labels
+	itemsStore.pagination.currentPage = parsed.page
+	itemsStore.pagination.rows = parsed.limit
+	itemsStore.filter.limit = parsed.limit
+	itemsStore.filter.offset = (parsed.page - 1) * parsed.limit
+	itemsStore.filter.order_by = parsed.order_by as 'name' | undefined
+	itemsStore.filter.order_dir = parsed.order_dir
+}
+
+itemUrlSync.watchExternalRouteChange((parsed) => {
+	const hadHostFilter = (itemsStore.filter.host_ids?.length ?? 0) > 0
+	applyRouteState(parsed)
+	const urls = getClusterUrls()
+	itemsStore.fetchItems(urls)
+	if (parsed.filters.host_ids?.length) {
+		itemsStore.fetchHosts(urls, undefined, parsed.filters.host_ids)
+	}
+	if (parsed.filters.endpoint_ids?.length || parsed.filters.host_ids?.length || hadHostFilter) {
+		itemsStore.fetchEndpoints(
+			urls,
+			undefined,
+			parsed.filters.host_ids,
+			parsed.filters.endpoint_ids
+		)
+	}
+	if (parsed.filters.listener_ids?.length) {
+		itemsStore.fetchListeners(urls, undefined, parsed.filters.listener_ids)
+	}
+	if (parsed.filters.template_ids?.length) {
+		itemsStore.fetchFilterTemplates(urls, undefined, parsed.filters.template_ids)
+	}
 })
 
-// search
+onMounted(() => {
+	const parsed = itemUrlSync.readFromRoute()
+	applyRouteState(parsed)
+	const urls = getClusterUrls()
+	itemsStore.fetchItems(urls)
+	itemsStore.fetchNodes(urls)
+	itemsStore.fetchHosts(urls, undefined, parsed.filters.host_ids)
+	itemsStore.fetchEndpoints(
+		urls,
+		undefined,
+		itemsStore.filter.host_ids,
+		parsed.filters.endpoint_ids
+	)
+	itemsStore.fetchListeners(urls, undefined, parsed.filters.listener_ids)
+	itemsStore.fetchFilterTemplates(urls, undefined, parsed.filters.template_ids)
+})
+
 watchDebounced(
 	() => itemsStore.filter.name,
-	async () => {
+	async (newName) => {
+		const normalized = (newName ?? '').trim()
+		if (normalized === lastFetchedName) return
+		lastFetchedName = normalized
 		itemsStore.pagination.currentPage = 1
 		itemsStore.filter.offset = 0
-		itemsStore.fetchItems()
+		syncUrl()
+		itemsStore.fetchItems(getClusterUrls())
 	},
 	{
 		debounce: 500
@@ -165,9 +378,11 @@ watchDebounced(
 </script>
 
 <template>
-	<div class="w-full space-y-4">
-		<div class="flex flex-col sm:flex-row items-center justify-between gap-3 w-full">
-			<div class="relative w-full sm:w-80">
+	<div class="w-full flex flex-col gap-4 lg:min-h-0">
+		<div
+			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
+		>
+			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
 				<UiIcon
 					name="magnify"
 					size="18px"
@@ -179,6 +394,112 @@ watchDebounced(
 					class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
 				/>
 			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedNode"
+					placeholder="All Nodes"
+					:options="itemsStore.selection.nodes"
+					sub-label-key="cluster_name"
+					:loading="itemsStore.loading.nodes"
+					clearable
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedStatus"
+					placeholder="All Status"
+					:options="ADM_STATUS_OPTIONS"
+					clearable
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedTypes"
+					placeholder="All Types"
+					:options="itemsStore.selection.types"
+					:max-visible-tags="1"
+					multiple
+					clearable
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedHostIds"
+					placeholder="All Hosts"
+					:options="itemsStore.selection.hosts"
+					sub-label-key="cluster_name"
+					:max-visible-tags="1"
+					multiple
+					remote
+					:loading="itemsStore.loading.hosts"
+					clearable
+					@search="onSearchHosts"
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedEndpointIds"
+					placeholder="All Endpoints"
+					:options="itemsStore.selection.endpoints"
+					sub-label-key="cluster_name"
+					:max-visible-tags="1"
+					multiple
+					remote
+					:loading="itemsStore.loading.endpoints"
+					clearable
+					@search="onSearchEndpoints"
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedListenerIds"
+					placeholder="All Listeners"
+					:options="itemsStore.selection.listeners"
+					sub-label-key="cluster_name"
+					:max-visible-tags="1"
+					multiple
+					remote
+					:loading="itemsStore.loading.listeners"
+					clearable
+					@search="onSearchListeners"
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedTemplateIds"
+					placeholder="All Templates"
+					:options="itemsStore.selection.filterTemplates"
+					sub-label-key="cluster_name"
+					:max-visible-tags="1"
+					multiple
+					remote
+					:loading="itemsStore.loading.filterTemplates"
+					clearable
+					@search="onSearchTemplates"
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppFilterLabels v-model="selectedLabels" placeholder="All Labels" clearable />
+			</div>
+
+			<UiButton
+				v-if="hasActiveFilter"
+				variant="ghost"
+				size="sm"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
+				@click="resetFilter"
+			>
+				<UiIcon name="close" size="16px" />
+				<span>Reset</span>
+			</UiButton>
 		</div>
 
 		<AppTable
@@ -186,9 +507,13 @@ watchDebounced(
 				columns: headerTable,
 				data: itemsStore.items,
 				loading: itemsStore.loading.table,
+				hasError: Boolean(itemsStore.error),
 				pagination: itemsStore.pagination
 			}"
+			:sort-key="itemsStore.filter.order_by ?? null"
+			:sort-order="itemsStore.filter.order_dir ?? null"
 			@update:page="onChangePage"
+			@update:sort="onSort"
 		>
 			<template #col.name="prop">
 				<section class="flex items-center gap-2">

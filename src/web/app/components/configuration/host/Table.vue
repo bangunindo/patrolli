@@ -5,13 +5,18 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
+import appHelper from '@/app/helpers/app.helper'
+import { useFilterModel } from '@/composables/useFilterModel'
+import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useHostsStore } from '@/stores/hosts.store'
+import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IHost } from '@@/shared/types/host.type'
 import { watchDebounced } from '@vueuse/core'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
+import AppFilterLabels from '@/components/app/AppFilterLabels.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
@@ -22,6 +27,36 @@ import ToggleTemplate from '@/components/configuration/host/ToggleTemplate.vue'
 
 const route = useRoute()
 const hostsStore = useHostsStore()
+const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
+
+const hostUrlSync = useUrlFilterSync(
+	{
+		name: { type: 'string' },
+		monitored_by: { type: 'string' },
+		adm_status: { type: 'number', allowed: [0, 1] },
+		labels: { type: 'json-object' },
+		template_ids: { type: 'string[]' }
+	},
+	{
+		allowedSortKeys: ['name']
+	}
+)
+
+function syncUrl() {
+	hostUrlSync.syncToRoute({
+		filters: {
+			name: hostsStore.filter.name,
+			monitored_by: hostsStore.filter.monitored_by,
+			adm_status: hostsStore.filter.adm_status,
+			labels: hostsStore.filter.labels,
+			template_ids: hostsStore.filter.template_ids
+		},
+		page: hostsStore.pagination.currentPage,
+		limit: hostsStore.pagination.rows,
+		order_by: hostsStore.filter.order_by,
+		order_dir: hostsStore.filter.order_dir
+	})
+}
 
 const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
@@ -66,15 +101,16 @@ function onChangePage(payload: { limit: number; offset: number; page: number }) 
 	if (hostsStore.filter.offset !== payload.offset || hostsStore.filter.limit !== payload.limit) {
 		hostsStore.filter.limit = payload.limit
 		hostsStore.filter.offset = payload.offset
-		hostsStore.fetchHosts()
+		syncUrl()
+		hostsStore.fetchHosts(getClusterUrls())
 	}
 }
 
-function onSort(payload) {
-	hostsStore.filter.order_by = payload.key ?? undefined
+function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null }) {
+	hostsStore.filter.order_by = (payload.key as 'name' | undefined) ?? undefined
 	hostsStore.filter.order_dir = payload.order ?? undefined
-
-	hostsStore.fetchHosts()
+	syncUrl()
+	hostsStore.fetchHosts(getClusterUrls())
 }
 
 function toggleModalDelete(host: IHost | null = null) {
@@ -89,40 +125,91 @@ async function onDelete() {
 		clusterUrl ? [clusterUrl] : undefined
 	)
 	showModalDelete.value = false
-	hostsStore.fetchHosts()
+	hostsStore.fetchHosts(getClusterUrls())
 }
 
-const selectedNode = computed<string>({
-	get: () => hostsStore.filter.monitored_by ?? '',
-	set: (value) => {
-		const normalized = value?.trim() || undefined
-		if (hostsStore.filter.monitored_by === normalized) return
-		hostsStore.filter.monitored_by = normalized
-		onFilter()
-	}
-})
+const { statusModel, stringModel, optionalStringModel, arrayModel } = useFilterModel(
+	hostsStore.filter,
+	onFilter
+)
+
+const selectedNode = stringModel('monitored_by')
+const selectedStatus = statusModel()
+const selectedLabels = optionalStringModel('labels')
+const selectedTemplateIds = arrayModel('template_ids')
+
+function onSearchTemplates(query: string) {
+	hostsStore.fetchFilterTemplates(getClusterUrls(), query, hostsStore.filter.template_ids)
+}
+
+let lastFetchedName = hostsStore.filter.name ?? ''
+
+const hasActiveFilter = computed(
+	() =>
+		Boolean(hostsStore.filter.name?.trim()) ||
+		Boolean(hostsStore.filter.monitored_by?.trim()) ||
+		hostsStore.filter.adm_status !== undefined ||
+		Boolean(hostsStore.filter.labels?.trim()) ||
+		(hostsStore.filter.template_ids?.length ?? 0) > 0
+)
 
 async function onFilter() {
+	lastFetchedName = (hostsStore.filter.name ?? '').trim()
 	hostsStore.pagination.currentPage = 1
 	hostsStore.filter.offset = 0
-	hostsStore.fetchHosts()
+	syncUrl()
+	hostsStore.fetchHosts(getClusterUrls())
 }
 
-onMounted(() => {
-	hostsStore.pagination.currentPage = 1
-	hostsStore.filter.offset = 0
-	if (route.query.monitored_by) {
-		hostsStore.filter.monitored_by = route.query.monitored_by as string
-	}
+function resetFilter() {
+	hostsStore.filter.name = undefined
+	lastFetchedName = ''
+	hostsStore.filter.monitored_by = undefined
+	hostsStore.filter.adm_status = undefined
+	hostsStore.filter.labels = undefined
+	hostsStore.filter.template_ids = undefined
+	onFilter()
+}
 
-	hostsStore.fetchHosts()
-	hostsStore.fetchNodes()
+function applyRouteState(parsed: ReturnType<typeof hostUrlSync.readFromRoute>) {
+	hostsStore.filter.name = parsed.filters.name
+	lastFetchedName = parsed.filters.name ?? ''
+	hostsStore.filter.monitored_by = parsed.filters.monitored_by
+	hostsStore.filter.adm_status = parsed.filters.adm_status
+	hostsStore.filter.labels = parsed.filters.labels
+	hostsStore.filter.template_ids = parsed.filters.template_ids
+	hostsStore.pagination.currentPage = parsed.page
+	hostsStore.pagination.rows = parsed.limit
+	hostsStore.filter.limit = parsed.limit
+	hostsStore.filter.offset = (parsed.page - 1) * parsed.limit
+	hostsStore.filter.order_by = parsed.order_by as 'name' | undefined
+	hostsStore.filter.order_dir = parsed.order_dir
+}
+
+hostUrlSync.watchExternalRouteChange((parsed) => {
+	applyRouteState(parsed)
+	const urls = getClusterUrls()
+	hostsStore.fetchHosts(urls)
+	if (parsed.filters.template_ids?.length) {
+		hostsStore.fetchFilterTemplates(urls, undefined, parsed.filters.template_ids)
+	}
 })
 
-// search
+onMounted(() => {
+	const parsed = hostUrlSync.readFromRoute()
+	applyRouteState(parsed)
+	const urls = getClusterUrls()
+	hostsStore.fetchHosts(urls)
+	hostsStore.fetchNodes(urls)
+	hostsStore.fetchFilterTemplates(urls, undefined, parsed.filters.template_ids)
+})
+
 watchDebounced(
 	() => hostsStore.filter.name,
-	async () => {
+	async (newName) => {
+		const normalized = (newName ?? '').trim()
+		if (normalized === lastFetchedName) return
+		lastFetchedName = normalized
 		onFilter()
 	},
 	{
@@ -145,35 +232,71 @@ hostsStore.$onAction((context) => {
 </script>
 
 <template>
-	<div class="w-full space-y-4">
-		<div class="flex flex-col sm:flex-row items-center justify-between gap-3 w-full">
-			<div class="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto flex-1">
-				<div class="relative w-full sm:w-80">
-					<UiIcon
-						name="magnify"
-						size="18px"
-						class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-					/>
-					<UiInput
-						v-model="hostsStore.filter.name"
-						placeholder="Search by name..."
-						class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
-					/>
-				</div>
-				<div class="w-full sm:w-56">
-					<AppInputAutocomplete
-						v-model="selectedNode"
-						placeholder="Select Node"
-						:options="hostsStore.selection.nodes"
-						sub-label-key="cluster_name"
-						:loading="hostsStore.loading.nodes"
-						clearable
-					/>
-				</div>
+	<div class="w-full flex flex-col gap-4 lg:min-h-0">
+		<div
+			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
+		>
+			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<UiIcon
+					name="magnify"
+					size="18px"
+					class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+				/>
+				<UiInput
+					v-model="hostsStore.filter.name"
+					placeholder="Search by name..."
+					class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
+				/>
 			</div>
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedNode"
+					placeholder="All Nodes"
+					:options="hostsStore.selection.nodes"
+					sub-label-key="cluster_name"
+					:loading="hostsStore.loading.nodes"
+					clearable
+				/>
+			</div>
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedStatus"
+					placeholder="All Status"
+					:options="ADM_STATUS_OPTIONS"
+					clearable
+				/>
+			</div>
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppFilterLabels v-model="selectedLabels" placeholder="All Labels" clearable />
+			</div>
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedTemplateIds"
+					placeholder="All Templates"
+					:options="hostsStore.selection.filterTemplates"
+					sub-label-key="cluster_name"
+					:max-visible-tags="1"
+					multiple
+					remote
+					:loading="hostsStore.loading.filterTemplates"
+					clearable
+					@search="onSearchTemplates"
+				/>
+			</div>
+
+			<UiButton
+				v-if="hasActiveFilter"
+				variant="ghost"
+				size="sm"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
+				@click="resetFilter"
+			>
+				<UiIcon name="close" size="16px" />
+				<span>Reset</span>
+			</UiButton>
 		</div>
 
-		<div class="w-full space-y-3">
+		<div class="w-full flex flex-col gap-3 lg:min-h-0">
 			<ToggleTemplate v-if="selectedHosts.length > 0" :hosts="selectedHosts" />
 
 			<AppTable
@@ -181,11 +304,14 @@ hostsStore.$onAction((context) => {
 					columns: headerTable,
 					data: hostsStore.hosts,
 					loading: hostsStore.loading.table,
+					hasError: Boolean(hostsStore.error),
 					pagination: hostsStore.pagination
 				}"
 				v-model:selected="selectedHosts"
 				selection-key="host_id"
 				use-selection
+				:sort-key="hostsStore.filter.order_by ?? null"
+				:sort-order="hostsStore.filter.order_dir ?? null"
 				@update:sort="onSort"
 				@update:page="onChangePage"
 			>
