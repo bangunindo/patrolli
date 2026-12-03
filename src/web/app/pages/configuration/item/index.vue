@@ -5,29 +5,50 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
+import appHelper from '@/app/helpers/app.helper'
 import { formatUtcDateTimeWithRelative } from '@/app/helpers/date.helper'
 import AppLoading from '@/components/app/loading/AppLoading.vue'
 import ConfigDrawer from '@/components/app/navigation/ConfigDrawer.vue'
+import ExecuteNowButton from '@/components/configuration/items/ExecuteNowButton.vue'
+import ModalExecuteNow from '@/components/configuration/items/ModalExecuteNow.vue'
 import Stats from '@/components/configuration/items/stats/Stats.vue'
 import ItemsTable from '@/components/configuration/items/Table.vue'
 import { useConfigurationStore } from '@/stores/configuration.store'
 import { useItemsStore } from '@/stores/items.store'
 import { storeToRefs } from 'pinia'
 import { onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
 
 definePageMeta({
 	layout: 'configuration',
 	requiresAuth: true
 })
 
+const route = useRoute()
 const itemsStore = useItemsStore()
 const configurationStore = useConfigurationStore()
 
 const { drawerShow } = storeToRefs(configurationStore)
 
+const getClusterUrls = (): string[] | undefined =>
+	appHelper.getClusterUrls(route.query.cluster as string)
+
+async function onItemExecuted() {
+	const urls = getClusterUrls()
+	const refreshes: Promise<unknown>[] = [itemsStore.fetchItems(urls)]
+	if (itemsStore.currentItem?.item_id) {
+		const itemUrls = itemsStore.currentItem.cluster_url
+			? [itemsStore.currentItem.cluster_url]
+			: urls
+		refreshes.push(itemsStore.fetchItemById(itemsStore.currentItem.item_id, itemUrls))
+	}
+	await Promise.allSettled(refreshes)
+}
+
 onUnmounted(() => {
 	itemsStore.resetFilter()
 	itemsStore.currentItem = null
+	itemsStore.closeExecuteModal(true)
 	configurationStore.drawerShow = false
 })
 </script>
@@ -47,7 +68,11 @@ onUnmounted(() => {
 			<items-table @toggle-drawer="drawerShow = true" />
 		</AppLayoutPageContainer>
 
-		<ConfigDrawer v-model="drawerShow" @close="itemsStore.currentItem = null">
+		<ConfigDrawer
+			v-model="drawerShow"
+			:close-on-escape="!itemsStore.executeModalShow"
+			@close="itemsStore.currentItem = null"
+		>
 			<template v-if="itemsStore.loading.form">
 				<AppLoading container-height="32px" />
 			</template>
@@ -66,8 +91,26 @@ onUnmounted(() => {
 						}}
 					</span>
 				</div>
-				<UiButton variant="outline" size="sm" @click="drawerShow = false"> Close </UiButton>
+				<div class="flex items-center gap-2 shrink-0">
+					<ExecuteNowButton
+						:item="itemsStore.currentItem"
+						:loading="itemsStore.loading.form"
+						@execute="itemsStore.openExecuteModal($event)"
+					/>
+					<UiButton variant="outline" size="sm" @click="drawerShow = false">
+						Close
+					</UiButton>
+				</div>
 			</template>
 		</ConfigDrawer>
+
+		<ModalExecuteNow
+			:show-modal="itemsStore.executeModalShow"
+			:item="itemsStore.executeTargetItem"
+			:nodes="itemsStore.selection.nodes"
+			:cluster-urls="getClusterUrls()"
+			@dismiss="itemsStore.closeExecuteModal()"
+			@executed="onItemExecuted"
+		/>
 	</div>
 </template>

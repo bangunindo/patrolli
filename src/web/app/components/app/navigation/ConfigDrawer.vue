@@ -18,11 +18,13 @@ const props = withDefaults(
 		modelValue?: boolean
 		title?: string
 		lastUpdatedText?: string
+		closeOnEscape?: boolean
 	}>(),
 	{
 		modelValue: false,
 		title: 'Item Statistics',
-		lastUpdatedText: 'Last updated: Just now'
+		lastUpdatedText: 'Last updated: Just now',
+		closeOnEscape: true
 	}
 )
 
@@ -54,7 +56,7 @@ watch(
 )
 
 const handleKeyDown = (e: KeyboardEvent) => {
-	if (e.key === 'Escape' && props.modelValue) {
+	if (e.key === 'Escape' && props.modelValue && props.closeOnEscape) {
 		closeDrawer()
 	}
 }

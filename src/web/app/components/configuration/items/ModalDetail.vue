@@ -7,16 +7,23 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script setup lang="ts">
 import { EXCLUDED_RESOLVED_KEYS, formatItemRetry } from '@/app/helpers/item.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
+import ExecuteNowButton from '@/components/configuration/items/ExecuteNowButton.vue'
 import { useItemsStore } from '@/stores/items.store'
 import type { IItem } from '@@/shared/types/item.type'
 import { computed, ref, watch } from 'vue'
 
-const props = defineProps<{
-	showModal: boolean
-	item: IItem | null
-}>()
+const props = withDefaults(
+	defineProps<{
+		showModal: boolean
+		item: IItem | null
+		preventClose?: boolean
+	}>(),
+	{
+		preventClose: false
+	}
+)
 
-const emit = defineEmits(['dismiss'])
+const emit = defineEmits(['dismiss', 'execute'])
 
 const itemsStore = useItemsStore()
 
@@ -82,14 +89,29 @@ watch(
 	}
 )
 
-watch(isModalShow, (value) => {
-	if (!value) emit('dismiss')
-})
+function onOpenChange(open: boolean) {
+	if (!open && props.preventClose) return
+	isModalShow.value = open
+	if (!open) {
+		emit('dismiss')
+	}
+}
+
+function preventDismissIfLocked(event: Event) {
+	if (props.preventClose) {
+		event.preventDefault()
+	}
+}
 </script>
 
 <template>
-	<UiDialog v-model:open="isModalShow">
-		<UiDialogContent class="max-w-lg p-6 max-h-[85vh] flex flex-col gap-4">
+	<UiDialog :open="isModalShow" @update:open="onOpenChange">
+		<UiDialogContent
+			class="max-w-lg p-6 max-h-[85vh] flex flex-col gap-4"
+			@escape-key-down="preventDismissIfLocked"
+			@pointer-down-outside="preventDismissIfLocked"
+			@interact-outside="preventDismissIfLocked"
+		>
 			<UiDialogHeader>
 				<div class="flex items-center gap-3">
 					<div
@@ -245,7 +267,12 @@ watch(isModalShow, (value) => {
 				</div>
 			</div>
 
-			<UiDialogFooter class="flex items-center justify-end pt-3 border-t">
+			<UiDialogFooter class="flex flex-row items-center justify-end gap-2 pt-3 border-t">
+				<ExecuteNowButton
+					:item="item"
+					:loading="itemsStore.loading.form"
+					@execute="emit('execute', $event)"
+				/>
 				<UiButton variant="outline" size="sm" @click="emit('dismiss')"> Close </UiButton>
 			</UiDialogFooter>
 		</UiDialogContent>

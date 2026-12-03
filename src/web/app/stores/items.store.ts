@@ -13,6 +13,7 @@ import hostsApi from '@/app/api/hosts.api'
 import listenerApi from '@/app/api/listeners.api'
 import nodesApi from '@/app/api/nodes.api'
 import templatesApi from '@/app/api/templates.api'
+import { mapExecuteNowError } from '@/app/helpers/item.helper'
 import { hydrateMissingById, hydrateMissingByList } from '@/app/helpers/selection-hydration.helper'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IClusterNodeSelect } from '@@/shared/types/cluster.type'
@@ -20,6 +21,7 @@ import type { IEndpointSelect } from '@@/shared/types/endpoint.type'
 import type { IHostSelect } from '@@/shared/types/host.type'
 import {
 	ItemType,
+	type IExecuteNowResult,
 	type IItem,
 	type IItemForm,
 	type IItemListParams,
@@ -59,6 +61,7 @@ export const useItemsStore = defineStore(
 		const loading = reactive({
 			table: false,
 			form: false,
+			execute: false,
 			nodes: false,
 			hosts: false,
 			endpoints: false,
@@ -534,6 +537,67 @@ export const useItemsStore = defineStore(
 			itemsTemplateModalShow.value = value
 		}
 
+		const executeModalShow = ref<boolean>(false)
+		const executeTargetItem = ref<IItem | IItems | null>(null)
+		let executeCloseTimer: ReturnType<typeof setTimeout> | null = null
+		const openExecuteModal = (item: IItem | IItems | null) => {
+			if (!item) return
+			if (executeCloseTimer) {
+				clearTimeout(executeCloseTimer)
+				executeCloseTimer = null
+			}
+			executeTargetItem.value = item
+			executeModalShow.value = true
+		}
+		const closeExecuteModal = (immediate = false) => {
+			executeModalShow.value = false
+			if (executeCloseTimer) {
+				clearTimeout(executeCloseTimer)
+				executeCloseTimer = null
+			}
+			if (immediate) {
+				executeTargetItem.value = null
+				return
+			}
+			executeCloseTimer = setTimeout(() => {
+				executeCloseTimer = null
+				if (!executeModalShow.value) {
+					executeTargetItem.value = null
+				}
+			}, 250)
+		}
+
+		const executeItemNow = async (
+			item: IItem | IItems,
+			clusterURLs?: string[]
+		): Promise<IExecuteNowResult> => {
+			loading.execute = true
+			try {
+				const targetUrls = item.cluster_url ? [item.cluster_url] : clusterURLs
+				const response = await itemsApi.executeNow(item.item_id, targetUrls)
+				if (response?.success) {
+					return {
+						outcome: 'scheduled',
+						statusCode: response.status_code ?? 202,
+						title: 'Execution Scheduled',
+						message:
+							'The item has been scheduled for the next tick on its owning node (execution has not completed yet) without modifying its schedule.',
+						nodeId: response.data?.node_id
+					}
+				}
+				return {
+					outcome: 'error',
+					statusCode: response?.status_code,
+					title: 'Execution Failed',
+					message: 'The server returned an unexpected response.'
+				}
+			} catch (err: any) {
+				return mapExecuteNowError(err)
+			} finally {
+				loading.execute = false
+			}
+		}
+
 		return {
 			pagination,
 			filter,
@@ -561,7 +625,12 @@ export const useItemsStore = defineStore(
 			itemsFormMode,
 			toggleItemsModalForm,
 			itemsTemplateModalShow,
-			toggleItemsTemplateModalForm
+			toggleItemsTemplateModalForm,
+			executeModalShow,
+			executeTargetItem,
+			openExecuteModal,
+			closeExecuteModal,
+			executeItemNow
 		}
 	},
 	{ persist: false }
