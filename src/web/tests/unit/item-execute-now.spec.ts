@@ -19,7 +19,11 @@ const dialogStubs = {
 		emits: ['update:open'],
 		template: '<div><slot /></div>'
 	},
-	UiDialogContent: { template: '<div><slot /></div>' },
+	UiDialogContent: {
+		name: 'UiDialogContent',
+		props: ['overlayClass'],
+		template: '<div><slot /></div>'
+	},
 	UiDialogHeader: { template: '<div><slot /></div>' },
 	UiDialogTitle: { template: '<div><slot /></div>' },
 	UiDialogFooter: { template: '<div><slot /></div>' },
@@ -323,6 +327,25 @@ describe('ModalExecuteNow', () => {
 		dialog.vm.$emit('update:open', false)
 		await flushPromises()
 		expect(wrapper.emitted('dismiss')).toHaveLength(1)
+	})
+
+	it('renders dialog content and overlay above standard z-50 modals', () => {
+		const wrapper = mount(ModalExecuteNow, {
+			props: {
+				showModal: true,
+				item: {
+					item_id: 'item-1',
+					resolved_name: 'CPU Poll'
+				} as any
+			},
+			global: {
+				stubs: dialogStubs
+			}
+		})
+
+		const content = wrapper.findComponent({ name: 'UiDialogContent' })
+		expect(content.props('overlayClass')).toContain('z-[60]')
+		expect(content.attributes('class')).toContain('z-[60]')
 	})
 })
 

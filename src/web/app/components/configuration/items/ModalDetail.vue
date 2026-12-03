@@ -273,7 +273,14 @@ function preventDismissIfLocked(event: Event) {
 					:loading="itemsStore.loading.form"
 					@execute="emit('execute', $event)"
 				/>
-				<UiButton variant="outline" size="sm" @click="emit('dismiss')"> Close </UiButton>
+				<UiButton
+					variant="outline"
+					size="sm"
+					:disabled="preventClose"
+					@click="onOpenChange(false)"
+				>
+					Close
+				</UiButton>
 			</UiDialogFooter>
 		</UiDialogContent>
 	</UiDialog>

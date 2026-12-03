@@ -165,7 +165,8 @@ async function handleConfirm() {
 <template>
 	<UiDialog :open="isModalShow" @update:open="onOpenChange">
 		<UiDialogContent
-			class="sm:max-w-md p-6 flex flex-col gap-4"
+			class="z-[60] sm:max-w-md p-6 flex flex-col gap-4"
+			overlay-class="z-[60]"
 			@escape-key-down="preventDismissIfBusy"
 			@pointer-down-outside="preventDismissIfBusy"
 			@interact-outside="preventDismissIfBusy"

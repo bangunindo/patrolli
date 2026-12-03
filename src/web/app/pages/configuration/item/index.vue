@@ -105,6 +105,7 @@ onUnmounted(() => {
 		</ConfigDrawer>
 
 		<ModalExecuteNow
+			v-if="itemsStore.executeTargetItem"
 			:show-modal="itemsStore.executeModalShow"
 			:item="itemsStore.executeTargetItem"
 			:nodes="itemsStore.selection.nodes"
