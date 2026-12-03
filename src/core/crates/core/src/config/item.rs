@@ -590,17 +590,15 @@ pub enum ListenerItemMatchStrategy {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Listener {
-    #[serde(default)]
     pub match_strategy: ListenerItemMatchStrategy,
     /// The longest this item's source may stay quiet, in seconds, like an
     /// interval `schedule`. Past it the item reads as `stale`, and the rows
     /// that end the silence log how long it lasted. Unset (the default): the
     /// item is never stale, however long it hears nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub expect_every: Option<u64>,
-    #[serde(default)]
     pub unforwarded: ListenerItemUnforwarded,
 }
 
@@ -639,11 +637,9 @@ impl Listener {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct PrometheusScrape {
-    #[serde(default)]
     pub stream: bool,
-    #[serde(default)]
     pub accept_protobuf: bool,
 }
 
@@ -679,26 +675,20 @@ impl IpVersion {
 /// Every echo request must be answered within the item's `timeout`, which
 /// therefore has to cover `interval × (count − 1)` plus 200 ms.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 #[schema(as = IcmpItem)]
 pub struct Icmp {
     /// Echo requests per check, at most 100.
-    #[serde(default = "default_icmp_count")]
     #[schema(default = 3)]
     pub count: u16,
     /// Time between two echo requests, in milliseconds.
-    #[serde(
-        default = "default_icmp_interval",
-        with = "crate::common::serde::duration_millis"
-    )]
+    #[serde(with = "crate::common::serde::duration_millis")]
     #[schema(value_type = u64, default = 200)]
     pub interval: Duration,
     /// Bytes of payload after the ICMP header, at most 1400.
-    #[serde(default = "default_icmp_payload_size")]
     #[schema(default = 56)]
     pub payload_size: u16,
     /// Which address family of a hostname target to ping.
-    #[serde(default)]
     pub ip_version: IpVersion,
 }
 
@@ -710,8 +700,15 @@ fn default_icmp_interval() -> Duration {
     Duration::from_millis(200)
 }
 
-fn default_icmp_payload_size() -> u16 {
-    56
+impl Default for Icmp {
+    fn default() -> Self {
+        Self {
+            count: default_icmp_count(),
+            interval: default_icmp_interval(),
+            payload_size: 56,
+            ip_version: IpVersion::default(),
+        }
+    }
 }
 
 impl Icmp {

@@ -89,24 +89,24 @@ pub struct AttributeLookupRule {
 /// prefix table its partition columns (possibly none) plus `point`, which
 /// finds the longest stored prefix containing that address. Bindings are
 /// named, so YAML map order does not determine tuple order.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct AttributeLookupMatch {
     /// Lookup-table key/partition column -> input attribute. Empty only for an
     /// unpartitioned prefix lookup. The prefix column is not a probe binding.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, AttributeLookupInput>,
     /// Lookup-table key/partition column -> a constant every record probes
     /// with, such as `vrf: global` on a route table. Parsed as the column's type
     /// when the table resolves, so `router: 192.0.2.1` binds an ip column with
     /// no cast. A column is bound here or in `keys`, never both, and a hash
     /// key needs at least one column from `keys`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub literals: BTreeMap<String, AttributeLookupLiteral>,
     /// Address to look up in a prefix table; absent for a hash lookup. Always
     /// read as an IP (text, or the bare-integer form), so `cast` may be left
     /// out; if set it must be `ip`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub point: Option<AttributeLookupInput>,
 }
 
