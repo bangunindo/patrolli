@@ -8,8 +8,8 @@ import { httpService } from '@/app/services/http.service'
 const nodesApi = {
 	path: '/api/nodes',
 
-	async getNodes(): Promise<IClusterNodeListResponse | undefined> {
-		return httpService.get(this.path)
+	async getNodes(clusterURLs?: string[]): Promise<IClusterNodeListResponse | undefined> {
+		return httpService.get(this.path, undefined, clusterURLs)
 	}
 }
 
