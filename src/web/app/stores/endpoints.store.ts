@@ -9,6 +9,7 @@ import { defineStore } from 'pinia'
 import endpointsApi from '@/app/api/endpoints.api'
 
 import hostsApi from '@/app/api/hosts.api'
+import { hydrateMissingByList } from '@/app/helpers/selection-hydration.helper'
 import { FormMode } from '@@/shared/types/app.type'
 import {
 	EndpointType,
@@ -28,6 +29,7 @@ export const useEndpointsStore = defineStore(
 		})
 		const filter = reactive<IEndpointListParams>({
 			name: undefined,
+			adm_status: undefined,
 			limit: pagination.rows,
 			offset: (pagination.currentPage - 1) * pagination.rows,
 			order_by: undefined,
@@ -51,45 +53,59 @@ export const useEndpointsStore = defineStore(
 			}))
 		})
 
+		let tableRequestId = 0
 		let hostsRequestId = 0
 		let activeClusterURLs: string[] | undefined = undefined
 
 		const resetFilter = () => {
+			tableRequestId++
 			hostsRequestId++
 			activeClusterURLs = undefined
 			filter.name = undefined
+			filter.adm_status = undefined
 			filter.order_by = undefined
 			filter.order_dir = undefined
 			filter.types = undefined
 			filter.host_ids = undefined
+			filter.limit = 10
 			filter.offset = 0
+			pagination.rows = 10
 			pagination.currentPage = 1
 			selection.hosts = []
+			loading.table = false
 			loading.hosts = false
 		}
 
 		const fetchEndpoints = async (clusterURLs?: string[]) => {
+			const requestId = ++tableRequestId
 			activeClusterURLs = clusterURLs ? [...clusterURLs] : undefined
 			loading.table = true
 			error.value = null
 
 			try {
 				const response = await endpointsApi.getEndpoints(filter, clusterURLs)
+				if (requestId !== tableRequestId) return
 				if (response?.success) {
 					endpoints.value = response.data.endpoints
 					pagination.totalRecords = response.data.total ?? 0
 				}
 			} catch (err: any) {
+				if (requestId !== tableRequestId) return
 				error.value = err.message || 'Failed to fetch endpoints'
 			} finally {
-				loading.table = false
+				if (requestId === tableRequestId) {
+					loading.table = false
+				}
 			}
 		}
 
-		const fetchHosts = async (clusterURLs?: string[], search?: string) => {
+		const fetchHosts = async (
+			clusterURLs?: string[],
+			search?: string,
+			selectedIds?: string[]
+		) => {
 			const requestId = ++hostsRequestId
 			loading.hosts = true
-			error.value = null
 
 			try {
 				const trimmed = search?.trim()
@@ -97,7 +113,22 @@ export const useEndpointsStore = defineStore(
 				const response = await hostsApi.getHosts(query, clusterURLs)
 				if (requestId !== hostsRequestId) return
 				if (response?.success) {
-					selection.hosts = response.data.hosts.map((host) => ({
+					const hydrated = await hydrateMissingByList({
+						items: response.data.hosts,
+						selectedIds,
+						getId: (h) => h.host_id,
+						fetchMissing: async (missingIds) => {
+							const selectedRes = await hostsApi.getHosts(
+								{ host_ids: missingIds, limit: missingIds.length },
+								clusterURLs
+							)
+							return selectedRes?.success ? selectedRes.data.hosts : null
+						},
+						isStale: () => requestId !== hostsRequestId
+					})
+					if (requestId !== hostsRequestId) return
+
+					selection.hosts = hydrated.map((host) => ({
 						...host,
 						value: host.host_id,
 						label: host.name
@@ -105,7 +136,7 @@ export const useEndpointsStore = defineStore(
 				}
 			} catch (err: any) {
 				if (requestId !== hostsRequestId) return
-				error.value = err.message || 'Failed to fetch hosts'
+				console.error('Failed to fetch hosts:', err)
 			} finally {
 				if (requestId === hostsRequestId) {
 					loading.hosts = false

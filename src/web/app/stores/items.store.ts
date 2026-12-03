@@ -11,8 +11,11 @@ import itemsApi from '@/app/api/items.api'
 import endpointsApi from '@/app/api/endpoints.api'
 import hostsApi from '@/app/api/hosts.api'
 import listenerApi from '@/app/api/listeners.api'
+import nodesApi from '@/app/api/nodes.api'
 import templatesApi from '@/app/api/templates.api'
+import { hydrateMissingById, hydrateMissingByList } from '@/app/helpers/selection-hydration.helper'
 import { FormMode } from '@@/shared/types/app.type'
+import type { IClusterNodeSelect } from '@@/shared/types/cluster.type'
 import type { IEndpointSelect } from '@@/shared/types/endpoint.type'
 import type { IHostSelect } from '@@/shared/types/host.type'
 import {
@@ -35,6 +38,9 @@ export const useItemsStore = defineStore(
 		})
 		const filter = reactive<IItemListParams>({
 			name: undefined,
+			adm_status: undefined,
+			monitored_by: undefined,
+			labels: undefined,
 			limit: pagination.rows,
 			offset: (pagination.currentPage - 1) * pagination.rows,
 			order_by: undefined,
@@ -43,6 +49,7 @@ export const useItemsStore = defineStore(
 			host_ids: undefined,
 			listener_ids: undefined,
 			endpoint_ids: undefined,
+			template_ids: undefined,
 			exclusivity: ['host', 'template_on_host'],
 			collect_item_stats: true
 		})
@@ -52,20 +59,26 @@ export const useItemsStore = defineStore(
 		const loading = reactive({
 			table: false,
 			form: false,
+			nodes: false,
 			hosts: false,
 			endpoints: false,
-			listeners: false
+			listeners: false,
+			filterTemplates: false
 		})
 		const error = ref<string | null>(null)
 		const selection = reactive<{
+			nodes: IClusterNodeSelect[]
 			hosts?: IHostSelect[]
 			templates?: ITemplateSelect[]
+			filterTemplates: ITemplateSelect[]
 			types?: any[]
 			endpoints?: IEndpointSelect[]
 			listeners?: IListenerSelect[]
 		}>({
+			nodes: [],
 			hosts: undefined,
 			templates: undefined,
+			filterTemplates: [],
 			types: Object.entries(ItemType).map(([key, value]) => ({
 				label: key,
 				value: value
@@ -74,32 +87,131 @@ export const useItemsStore = defineStore(
 			listeners: undefined
 		})
 
+		let tableRequestId = 0
+		let nodesRequestId = 0
+		let filterTemplatesRequestId = 0
+		const selectionRequestIds = { hosts: 0, endpoints: 0, listeners: 0 }
+
 		const resetFilter = () => {
+			tableRequestId++
+			nodesRequestId++
+			filterTemplatesRequestId++
+			selectionRequestIds.hosts++
+			selectionRequestIds.endpoints++
+			selectionRequestIds.listeners++
 			filter.name = undefined
+			filter.adm_status = undefined
+			filter.monitored_by = undefined
+			filter.labels = undefined
 			filter.order_by = undefined
 			filter.order_dir = undefined
 			filter.types = undefined
 			filter.host_ids = undefined
 			filter.listener_ids = undefined
 			filter.endpoint_ids = undefined
+			filter.template_ids = undefined
+			filter.limit = 10
 			filter.offset = 0
+			pagination.rows = 10
 			pagination.currentPage = 1
+			selection.nodes = []
+			selection.filterTemplates = []
+			selection.hosts = undefined
+			selection.endpoints = undefined
+			selection.listeners = undefined
+			loading.table = false
+			loading.nodes = false
+			loading.filterTemplates = false
+			loading.hosts = false
+			loading.endpoints = false
+			loading.listeners = false
+		}
+
+		const fetchFilterTemplates = async (
+			clusterURLs?: string[],
+			search?: string,
+			selectedIds?: string[]
+		) => {
+			const requestId = ++filterTemplatesRequestId
+			loading.filterTemplates = true
+
+			try {
+				const trimmed = search?.trim()
+				const query = { limit: 100, ...(trimmed ? { name: trimmed } : {}) }
+				const response = await templatesApi.getTemplates(query, clusterURLs)
+				if (requestId !== filterTemplatesRequestId) return
+				if (response?.success) {
+					const hydrated = await hydrateMissingById({
+						items: response.data.templates,
+						selectedIds,
+						getId: (t) => t.template_id,
+						fetchById: async (id) => {
+							const res = await templatesApi.getTemplateById(id, clusterURLs)
+							return res?.success ? res.data : null
+						},
+						isStale: () => requestId !== filterTemplatesRequestId
+					})
+					if (requestId !== filterTemplatesRequestId) return
+
+					selection.filterTemplates = hydrated.map((template) => ({
+						...template,
+						value: template.template_id,
+						label: template.name
+					}))
+				}
+			} catch (err: any) {
+				if (requestId !== filterTemplatesRequestId) return
+				console.error('Failed to fetch templates:', err)
+			} finally {
+				if (requestId === filterTemplatesRequestId) {
+					loading.filterTemplates = false
+				}
+			}
+		}
+
+		const fetchNodes = async (clusterURLs?: string[]) => {
+			const requestId = ++nodesRequestId
+			loading.nodes = true
+
+			try {
+				const response = await nodesApi.getNodes(clusterURLs)
+				if (requestId !== nodesRequestId) return
+				if (response?.success) {
+					selection.nodes = response.data.nodes.map((node) => ({
+						...node,
+						value: node.node_id,
+						label: node.name
+					}))
+				}
+			} catch (err: any) {
+				if (requestId !== nodesRequestId) return
+				console.error('Failed to fetch nodes:', err)
+			} finally {
+				if (requestId === nodesRequestId) {
+					loading.nodes = false
+				}
+			}
 		}
 
 		const fetchItems = async (clusterURLs?: string[]) => {
+			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
 
 			try {
 				const response = await itemsApi.getItems(filter, clusterURLs)
+				if (requestId !== tableRequestId) return
 				if (response?.success) {
 					items.value = response.data.items
 					pagination.totalRecords = response.data.total ?? 0
 				}
 			} catch (err: any) {
+				if (requestId !== tableRequestId) return
 				error.value = err.message || 'Failed to fetch items'
 			} finally {
-				loading.table = false
+				if (requestId === tableRequestId) {
+					loading.table = false
+				}
 			}
 		}
 
@@ -123,42 +235,56 @@ export const useItemsStore = defineStore(
 			}
 		}
 
-		const selectionRequestIds = { hosts: 0, endpoints: 0, listeners: 0 }
-
 		const fetchSelection = async <T>(
 			key: 'hosts' | 'endpoints' | 'listeners',
 			search: string | undefined,
-			fetcher: (query: { limit: number; name?: string }) => Promise<T[] | null>,
+			fetcher: (
+				query: { limit: number; name?: string },
+				isStale: () => boolean
+			) => Promise<T[] | null>,
 			onSuccess: (data: T[]) => void,
 			fallbackError: string
 		) => {
 			const requestId = ++selectionRequestIds[key]
+			const isStale = () => requestId !== selectionRequestIds[key]
 			loading[key] = true
-			error.value = null
 
 			try {
 				const trimmed = search?.trim()
 				const query = { limit: 100, ...(trimmed ? { name: trimmed } : {}) }
-				const data = await fetcher(query)
-				if (requestId !== selectionRequestIds[key]) return
+				const data = await fetcher(query, isStale)
+				if (isStale()) return
 				if (data) onSuccess(data)
 			} catch (err: any) {
-				if (requestId !== selectionRequestIds[key]) return
-				error.value = err.message || fallbackError
+				if (isStale()) return
+				console.error(fallbackError, err)
 			} finally {
-				if (requestId === selectionRequestIds[key]) {
+				if (!isStale()) {
 					loading[key] = false
 				}
 			}
 		}
 
-		const fetchHosts = (clusterURLs?: string[], search?: string) =>
+		const fetchHosts = (clusterURLs?: string[], search?: string, selectedIds?: string[]) =>
 			fetchSelection(
 				'hosts',
 				search,
-				async (query) => {
+				async (query, isStale) => {
 					const response = await hostsApi.getHosts(query, clusterURLs)
-					return response?.success ? response.data.hosts : null
+					if (isStale() || !response?.success) return null
+					return hydrateMissingByList({
+						items: response.data.hosts,
+						selectedIds,
+						getId: (h) => h.host_id,
+						fetchMissing: async (missingIds) => {
+							const selectedRes = await hostsApi.getHosts(
+								{ host_ids: missingIds, limit: missingIds.length },
+								clusterURLs
+							)
+							return selectedRes?.success ? selectedRes.data.hosts : null
+						},
+						isStale
+					})
 				},
 				(hosts) => {
 					selection.hosts = hosts.map((host) => ({
@@ -170,16 +296,34 @@ export const useItemsStore = defineStore(
 				'Failed to fetch hosts'
 			)
 
-		const fetchEndpoints = (clusterURLs?: string[], search?: string, hostIds?: string[]) =>
+		const fetchEndpoints = (
+			clusterURLs?: string[],
+			search?: string,
+			hostIds?: string[],
+			selectedIds?: string[]
+		) =>
 			fetchSelection(
 				'endpoints',
 				search,
-				async (query) => {
+				async (query, isStale) => {
 					const response = await endpointsApi.getEndpoints(
 						{ ...query, ...(hostIds?.length ? { host_ids: hostIds } : {}) },
 						clusterURLs
 					)
-					return response?.success ? response.data.endpoints : null
+					if (isStale() || !response?.success) return null
+					return hydrateMissingByList({
+						items: response.data.endpoints,
+						selectedIds,
+						getId: (e) => e.endpoint_id,
+						fetchMissing: async (missingIds) => {
+							const selectedRes = await endpointsApi.getEndpoints(
+								{ endpoint_ids: missingIds, limit: missingIds.length },
+								clusterURLs
+							)
+							return selectedRes?.success ? selectedRes.data.endpoints : null
+						},
+						isStale
+					})
 				},
 				(endpoints) => {
 					selection.endpoints = endpoints.map((endpoint) => ({
@@ -191,13 +335,26 @@ export const useItemsStore = defineStore(
 				'Failed to fetch endpoints'
 			)
 
-		const fetchListeners = (clusterURLs?: string[], search?: string) =>
+		const fetchListeners = (clusterURLs?: string[], search?: string, selectedIds?: string[]) =>
 			fetchSelection(
 				'listeners',
 				search,
-				async (query) => {
+				async (query, isStale) => {
 					const response = await listenerApi.getListeners(query, clusterURLs)
-					return response?.success ? response.data.listeners : null
+					if (isStale() || !response?.success) return null
+					return hydrateMissingByList({
+						items: response.data.listeners,
+						selectedIds,
+						getId: (l) => l.listener_id,
+						fetchMissing: async (missingIds) => {
+							const selectedRes = await listenerApi.getListeners(
+								{ listener_ids: missingIds, limit: missingIds.length },
+								clusterURLs
+							)
+							return selectedRes?.success ? selectedRes.data.listeners : null
+						},
+						isStale
+					})
 				},
 				(listeners) => {
 					selection.listeners = listeners.map((listener) => ({
@@ -387,8 +544,10 @@ export const useItemsStore = defineStore(
 			selection,
 			resetFilter,
 			fetchItems,
+			fetchNodes,
 			fetchHosts,
 			fetchTemplates,
+			fetchFilterTemplates,
 			fetchEndpoints,
 			fetchListeners,
 			createItemForHost,

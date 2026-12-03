@@ -31,6 +31,8 @@ export const useSinksStore = defineStore(
 		})
 		const filter = reactive<ISinkListParams>({
 			name: undefined,
+			adm_status: undefined,
+			labels: undefined,
 			limit: pagination.rows,
 			offset: (pagination.currentPage - 1) * pagination.rows,
 			order_by: undefined,
@@ -67,33 +69,45 @@ export const useSinksStore = defineStore(
 			processors: undefined
 		})
 
+		let tableRequestId = 0
 		let activeClusterURLs: string[] | undefined = undefined
 
 		const resetFilter = () => {
+			tableRequestId++
 			activeClusterURLs = undefined
 			filter.name = undefined
+			filter.adm_status = undefined
+			filter.labels = undefined
 			filter.order_by = undefined
 			filter.order_dir = undefined
 			filter.types = undefined
+			filter.limit = 10
 			filter.offset = 0
+			pagination.rows = 10
 			pagination.currentPage = 1
+			loading.table = false
 		}
 
 		const fetchSinks = async (clusterURLs?: string[]) => {
+			const requestId = ++tableRequestId
 			activeClusterURLs = clusterURLs ? [...clusterURLs] : undefined
 			loading.table = true
 			error.value = null
 
 			try {
 				const response = await sinksApi.getSinks(filter, clusterURLs)
+				if (requestId !== tableRequestId) return
 				if (response?.success) {
 					sinks.value = response.data.sinks
-					pagination.totalRecords = response.data.total
+					pagination.totalRecords = response.data.total ?? 0
 				}
 			} catch (err: any) {
+				if (requestId !== tableRequestId) return
 				error.value = err.message || 'Failed to fetch sinks'
 			} finally {
-				loading.table = false
+				if (requestId === tableRequestId) {
+					loading.table = false
+				}
 			}
 		}
 

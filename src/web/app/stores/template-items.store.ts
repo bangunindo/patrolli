@@ -26,6 +26,8 @@ export const useTemplateItemsStore = defineStore(
 		})
 		const filter = reactive<IItemListParams>({
 			name: undefined,
+			adm_status: undefined,
+			labels: undefined,
 			limit: pagination.rows,
 			offset: (pagination.currentPage - 1) * pagination.rows,
 			order_by: undefined,
@@ -57,36 +59,50 @@ export const useTemplateItemsStore = defineStore(
 			filter.template_ids = [id]
 		}
 
+		let templateRequestId = 0
+
 		const fetchTemplate = async (clusterURLs?: string[]) => {
+			const requestId = ++templateRequestId
 			loading.template = true
 			error.value = null
 			try {
 				const response = await templatesApi.getTemplateById(templateId.value, clusterURLs)
+				if (requestId !== templateRequestId) return
 				if (response?.success) {
 					currentTemplate.value = response.data ?? null
 					return response.data
 				}
 			} catch (err: any) {
+				if (requestId !== templateRequestId) return
 				error.value = err.message || 'Failed to fetch template'
 			} finally {
-				loading.template = false
+				if (requestId === templateRequestId) {
+					loading.template = false
+				}
 			}
 		}
 
+		let tableRequestId = 0
+
 		const fetchItems = async (clusterURLs?: string[]) => {
+			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
 
 			try {
 				const response = await itemsApi.getItems(filter, clusterURLs)
+				if (requestId !== tableRequestId) return
 				if (response?.success) {
 					items.value = response.data.items
 					pagination.totalRecords = response.data.total ?? 0
 				}
 			} catch (err: any) {
+				if (requestId !== tableRequestId) return
 				error.value = err.message || 'Failed to fetch items'
 			} finally {
-				loading.table = false
+				if (requestId === tableRequestId) {
+					loading.table = false
+				}
 			}
 		}
 
@@ -136,18 +152,26 @@ export const useTemplateItemsStore = defineStore(
 		}
 
 		const resetStore = () => {
+			tableRequestId++
+			templateRequestId++
 			templateId.value = ''
 			currentTemplate.value = null
 			items.value = []
 			currentItem.value = null
+			pagination.rows = 10
 			pagination.currentPage = 1
 			pagination.totalRecords = 0
 			filter.name = undefined
+			filter.adm_status = undefined
+			filter.labels = undefined
 			filter.order_by = undefined
 			filter.order_dir = undefined
 			filter.types = undefined
 			filter.template_ids = undefined
+			filter.limit = 10
 			filter.offset = 0
+			loading.table = false
+			loading.template = false
 			error.value = null
 		}
 
