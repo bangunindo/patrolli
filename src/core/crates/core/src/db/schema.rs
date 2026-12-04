@@ -177,6 +177,7 @@ pub enum Hosts {
     Labels,
     LastUpdated,
     MonitoredBy,
+    StickyMonitoredBy,
     Timezone,
 }
 
