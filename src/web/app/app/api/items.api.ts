@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type {
+	IExecuteNowResponse,
 	IItemForm,
 	IItemListParams,
 	IItemListResponse,
@@ -91,6 +92,21 @@ const itemsApi = {
 		} catch (error: any) {
 			throw new Error(error.message || 'Failed to delete item')
 		}
+	},
+
+	async executeNow(
+		itemId: string,
+		clusterURLs?: string[]
+	): Promise<IExecuteNowResponse | undefined> {
+		return httpService.post<IExecuteNowResponse>(
+			`${this.path}/${itemId}/execute-now`,
+			undefined,
+			{
+				suppressSuccessToast: true,
+				suppressErrorToast: true
+			},
+			clusterURLs
+		)
 	}
 }
 

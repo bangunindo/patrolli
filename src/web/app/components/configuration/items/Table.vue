@@ -16,9 +16,16 @@ import ModalItemsForm from '@/components/configuration/items/ModalForm.vue'
 import ModalItemsTemplateForm from '@/components/configuration/items/ModalFormTemplate.vue'
 
 import appHelper from '@/app/helpers/app.helper'
+import { getItemExecuteDisabledReason } from '@/app/helpers/item.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
 import ModalDetail from '@/components/configuration/items/ModalDetail.vue'
 import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import {
+	Tooltip as UiTooltip,
+	TooltipContent as UiTooltipContent,
+	TooltipProvider as UiTooltipProvider,
+	TooltipTrigger as UiTooltipTrigger
+} from '@/components/ui/tooltip'
 import { useFilterModel } from '@/composables/useFilterModel'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
@@ -642,6 +649,35 @@ watchDebounced(
 								<UiIcon name="chart-line" size="16px" />
 								<span>View Stats</span>
 							</UiDropdownMenuItem>
+							<UiTooltipProvider
+								v-if="getItemExecuteDisabledReason(prop.data)"
+								:delay-duration="200"
+							>
+								<UiTooltip>
+									<UiTooltipTrigger as-child>
+										<div class="w-full">
+											<UiDropdownMenuItem
+												class="gap-2 opacity-50 cursor-not-allowed"
+												disabled
+											>
+												<UiIcon name="play-circle-outline" size="16px" />
+												<span>Execute Now</span>
+											</UiDropdownMenuItem>
+										</div>
+									</UiTooltipTrigger>
+									<UiTooltipContent side="left" class="max-w-56">
+										{{ getItemExecuteDisabledReason(prop.data) }}
+									</UiTooltipContent>
+								</UiTooltip>
+							</UiTooltipProvider>
+							<UiDropdownMenuItem
+								v-else
+								class="cursor-pointer gap-2 text-emerald-600 focus:text-emerald-700 focus:bg-emerald-500/10 dark:text-emerald-400 dark:focus:text-emerald-300"
+								@click="itemsStore.openExecuteModal(prop.data)"
+							>
+								<UiIcon name="play-circle-outline" size="16px" />
+								<span>Execute Now</span>
+							</UiDropdownMenuItem>
 							<UiDropdownMenuItem
 								class="cursor-pointer gap-2"
 								@click="
@@ -686,7 +722,9 @@ watchDebounced(
 		v-if="showModalDetail"
 		:show-modal="showModalDetail"
 		:item="itemsStore.currentItem ?? null"
+		:prevent-close="itemsStore.executeModalShow"
 		@dismiss="toggleModalDetail(null)"
+		@execute="itemsStore.openExecuteModal($event)"
 	/>
 
 	<ModalConfirmationDelete

@@ -471,4 +471,46 @@ describe('axios.service suppressErrorStatuses', () => {
 		expect(appStore.notificationItems).toHaveLength(1)
 		expect(appStore.notificationItems[0].title).toBe('Patch Failed')
 	})
+
+	it('suppresses success toast when suppressSuccessToast is true in response interceptor', async () => {
+		const { AxiosService } = await import('@/app/services/axios.service')
+		const appStore = useAppStore()
+		const service = new AxiosService()
+		const responseInterceptor = (service.instance.interceptors.response as any).handlers[0]
+			.fulfilled
+
+		responseInterceptor({
+			status: 202,
+			statusText: 'Accepted',
+			headers: {},
+			data: { success: true, data: { item_id: 'item-1', node_id: 'node-1' } },
+			config: {
+				method: 'post',
+				url: '/api/items/item-1/execute-now',
+				suppressSuccessToast: true
+			}
+		})
+
+		await vi.advanceTimersByTimeAsync(500)
+		expect(appStore.notificationItems).toHaveLength(0)
+	})
+
+	it('suppresses all error toasts when suppressErrorToast is true in post()', async () => {
+		const { AxiosService } = await import('@/app/services/axios.service')
+		const appStore = useAppStore()
+		const service = new AxiosService()
+
+		vi.spyOn(service.instance, 'post').mockRejectedValueOnce({
+			status: 503,
+			message: 'Service Unavailable',
+			data: { error: { title: 'Some nodes did not answer', data: { failed_nodes: 1 } } }
+		})
+
+		await expect(
+			service.post('/api/items/item-1/execute-now', undefined, { suppressErrorToast: true })
+		).rejects.toMatchObject({ status: 503 })
+
+		await vi.advanceTimersByTimeAsync(500)
+		expect(appStore.notificationItems).toHaveLength(0)
+	})
 })

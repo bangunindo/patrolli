@@ -12,11 +12,13 @@ import { computed, type HTMLAttributes } from 'vue'
 import { cn } from '@/app/lib/utils'
 import Icon from '@/components/ui/icon/Icon.vue'
 
-const props = defineProps<DialogContentProps & { class?: HTMLAttributes['class'] }>()
+const props = defineProps<
+	DialogContentProps & { class?: HTMLAttributes['class']; overlayClass?: HTMLAttributes['class'] }
+>()
 const emits = defineEmits<DialogContentEmits>()
 
 const delegatedProps = computed(() => {
-	const { class: _, ...delegated } = props
+	const { class: _, overlayClass: __, ...delegated } = props
 	return delegated
 })
 
@@ -37,7 +39,12 @@ function preventOutsideDismiss(event: any) {
 <template>
 	<DialogPortal>
 		<DialogOverlay
-			class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
+			:class="
+				cn(
+					'fixed inset-0 z-50 bg-black/60 backdrop-blur-xs data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+					props.overlayClass
+				)
+			"
 		/>
 		<DialogContent
 			v-bind="forwarded"

@@ -11,6 +11,10 @@ import {
 	ListItemsResponse
 } from '@@/shared/generated/items.type'
 import { z } from 'zod'
+import type {
+	ExecuteNowResponse,
+	ResponseDataExecuteNowResponse
+} from '@@/shared/generated/patrolliAPI.schemas.type'
 import type { IBaseResponse, IFilterParam } from '@@/shared/types/api.type'
 
 export const ZodItem = GetItemResponse.shape.data.unwrap()
@@ -130,6 +134,27 @@ export interface IItemListResponse extends IBaseResponse {
 
 export interface IItemResponse extends IBaseResponse {
 	data?: IItem
+}
+
+export type IExecuteNowData = ExecuteNowResponse
+
+export type IExecuteNowResponse = ResponseDataExecuteNowResponse
+
+export type ExecuteNowOutcome =
+	| 'scheduled'
+	| 'already_running'
+	| 'not_schedulable'
+	| 'not_found'
+	| 'unreachable'
+	| 'error'
+
+export interface IExecuteNowResult {
+	outcome: ExecuteNowOutcome
+	statusCode?: number
+	title: string
+	message: string
+	nodeId?: string
+	failedNodes?: number
 }
 
 export interface IItemSelect extends IItem {

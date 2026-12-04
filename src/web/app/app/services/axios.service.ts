@@ -18,11 +18,14 @@ export type { AxiosInstance }
 declare module 'axios' {
 	export interface AxiosRequestConfig {
 		suppressErrorStatuses?: number[]
+		suppressErrorToast?: boolean
+		suppressSuccessToast?: boolean
 		rethrowErrors?: boolean
 	}
 }
 
 function shouldShowErrorToast(error: unknown, config?: AxiosRequestConfig): boolean {
+	if (config?.suppressErrorToast) return false
 	const status = (error as ApiError | undefined)?.status
 	return typeof status !== 'number' || !config?.suppressErrorStatuses?.includes(status)
 }
@@ -113,7 +116,9 @@ export class AxiosService {
 			}
 		}
 
-		showSuccessMessage(response)
+		if (!response.config?.suppressSuccessToast) {
+			showSuccessMessage(response)
+		}
 		return {
 			data: response.data,
 			status: response.status,
