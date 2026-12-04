@@ -44,6 +44,7 @@ pub struct ResponseHost {
     #[serde(serialize_with = "serialize_utc_as_local")]
     pub last_updated: DateTime<Utc>,
     pub monitored_by: Option<Uuid>,
+    pub sticky_monitored_by: bool,
     pub monitored_by_node_name: Option<String>,
     #[schema(value_type = Vec<ResponseHostTemplate>)]
     pub templates: Json<Vec<ResponseHostTemplate>>,
@@ -213,6 +214,7 @@ pub async fn list_hosts(
             (Hosts::Table, Hosts::Labels),
             (Hosts::Table, Hosts::LastUpdated),
             (Hosts::Table, Hosts::MonitoredBy),
+            (Hosts::Table, Hosts::StickyMonitoredBy),
         ])
         .expr_as(
             Func::coalesce(vec![
@@ -339,9 +341,10 @@ pub async fn list_hosts(
                     .unwrap_or_default(),
                 last_updated: row.try_get(5)?,
                 monitored_by: row.try_get(6)?,
-                item_count: row.try_get(7)?,
-                templates: row.try_get(8)?,
-                monitored_by_node_name: row.try_get(9)?,
+                sticky_monitored_by: row.try_get(7)?,
+                item_count: row.try_get(8)?,
+                templates: row.try_get(9)?,
+                monitored_by_node_name: row.try_get(10)?,
             })
         })
         .collect();
