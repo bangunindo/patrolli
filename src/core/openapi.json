@@ -1086,6 +1086,28 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "states",
+            "in": "query",
+            "description": "If specified, only return items that are in one of these states right now: the state\ntheir statistics show, `stale` included. Only the node that monitors an item knows its\nstate, so this filter is answered by the nodes, not the database, and it narrows what\nthe rest of the request may ask for:\n- `order_by` must be `item_id`;\n- `labels`, `template_ids`, `host_template_ids`, `exclusivity`, `adm_status` and\n  `resolved_adm_status` are not supported;\n- `limit` must be between 1 and 10000;\n- `offset + limit` cannot exceed 100000. Page with `after_item_id` to go further.\n\nA request that breaks one of these gets a 400. Items no node monitors (disabled items,\ntemplate items, items of a host no node is assigned to) are in no state and never\nmatch. `name` matches a part of the resolved name, whatever the case.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ItemState"
+              }
+            }
+          },
+          {
+            "name": "after_item_id",
+            "in": "query",
+            "description": "Only with `states`: return the items that follow this item ID in the requested order,\ninstead of skipping `offset` items. Take it from `state_filter.next_after_item_id` of\nthe page before. Cannot be combined with a non-zero `offset`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -6070,6 +6092,17 @@
             "default": 1
           },
           "labels": {},
+          "monitoring": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Monitoring",
+                "description": "Omit or use `\"auto\"` for automatic assignment. Use `{\"sticky\":{\"node_uuid\":\"...\"}}`\nto assign the host to an active node and keep it there."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string"
           }
@@ -6082,7 +6115,8 @@
           "name",
           "adm_status",
           "labels",
-          "last_updated"
+          "last_updated",
+          "sticky_monitored_by"
         ],
         "properties": {
           "adm_status": {
@@ -6108,6 +6142,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "sticky_monitored_by": {
+            "type": "boolean"
           }
         }
       },
@@ -9164,6 +9201,17 @@
               "$ref": "#/components/schemas/ListItemResponseInner"
             }
           },
+          "state_filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StateFilter",
+                "description": "Present only when the request filters by `states`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "total": {
             "type": "integer",
             "format": "int32",
@@ -10350,6 +10398,36 @@
           }
         },
         "additionalProperties": false
+      },
+      "Monitoring": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "auto"
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "sticky"
+            ],
+            "properties": {
+              "sticky": {
+                "type": "object",
+                "required": [
+                  "node_uuid"
+                ],
+                "properties": {
+                  "node_uuid": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "NameFormat": {
         "oneOf": [
@@ -11568,7 +11646,8 @@
               "name",
               "adm_status",
               "labels",
-              "last_updated"
+              "last_updated",
+              "sticky_monitored_by"
             ],
             "properties": {
               "adm_status": {
@@ -11594,6 +11673,9 @@
               },
               "name": {
                 "type": "string"
+              },
+              "sticky_monitored_by": {
+                "type": "boolean"
               }
             }
           },
@@ -12721,6 +12803,17 @@
                   "$ref": "#/components/schemas/ListItemResponseInner"
                 }
               },
+              "state_filter": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StateFilter",
+                    "description": "Present only when the request filters by `states`."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "total": {
                 "type": "integer",
                 "format": "int32",
@@ -13431,7 +13524,8 @@
               "name",
               "adm_status",
               "labels",
-              "last_updated"
+              "last_updated",
+              "sticky_monitored_by"
             ],
             "properties": {
               "adm_status": {
@@ -13457,6 +13551,9 @@
               },
               "name": {
                 "type": "string"
+              },
+              "sticky_monitored_by": {
+                "type": "boolean"
               }
             }
           },
@@ -14024,6 +14121,7 @@
           "adm_status",
           "labels",
           "last_updated",
+          "sticky_monitored_by",
           "templates"
         ],
         "properties": {
@@ -14064,6 +14162,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "sticky_monitored_by": {
+            "type": "boolean"
           },
           "templates": {
             "type": "array",
@@ -14523,6 +14624,31 @@
           }
         },
         "additionalProperties": false
+      },
+      "StateFilter": {
+        "type": "object",
+        "description": "What a `states` filter adds to the answer.",
+        "required": [
+          "unreachable_nodes"
+        ],
+        "properties": {
+          "next_after_item_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Pass as `after_item_id` to get the next page; null when this is the last one."
+          },
+          "unreachable_nodes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Nodes that did not answer. Their items are missing from `items` and `total`."
+          }
+        }
       },
       "StatsSnapshot": {
         "type": "object",
@@ -15242,6 +15368,17 @@
             "format": "int32"
           },
           "labels": {},
+          "monitoring": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Monitoring",
+                "description": "Omit or send `null` to keep the current assignment. Send `\"auto\"` to remove it.\nSend `{\"sticky\":{\"node_uuid\":\"...\"}}` to assign an active node and keep it there."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string"
           }
@@ -15254,7 +15391,8 @@
           "name",
           "adm_status",
           "labels",
-          "last_updated"
+          "last_updated",
+          "sticky_monitored_by"
         ],
         "properties": {
           "adm_status": {
@@ -15280,6 +15418,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "sticky_monitored_by": {
+            "type": "boolean"
           }
         }
       },

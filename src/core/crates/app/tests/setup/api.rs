@@ -23,6 +23,9 @@ pub struct Harness {
     http: reqwest::Client,
     jwt: Arc<Jwt>,
     pub pool: Pool,
+    /// The node's caches, the ones the API and its inter-node calls read: a
+    /// test puts in them what the config watcher would.
+    pub cache: cache::Cache,
     server: JoinHandle<()>,
     // dropped last: drops the test database (or its Postgres container)
     _db: TestDb,
@@ -50,12 +53,13 @@ impl Harness {
         // capture and forwarding are not under test; the sender is dropped so
         // the forwarder task ends right away
         let (_, forward_receiver) = flume::unbounded();
+        let cache = cache::Cache::new();
         let inter_comm = InterComm::new(
             forward_receiver,
             config::cluster::InterNode::default(),
             Uuid::now_v7(),
             "test-node".to_string(),
-            cache::Cache::new(),
+            cache.clone(),
             patrolli::chan::new(
                 Duration::from_secs(3600),
                 patrolli::common::internal_metrics::INTERNAL_METRICS
@@ -67,7 +71,7 @@ impl Harness {
         .expect("failed to create inter comm");
         let state = AppState::new(
             pool.clone(),
-            cache::Cache::new(),
+            cache.clone(),
             inter_comm,
             jwt.clone(),
             secret_keys(),
@@ -90,6 +94,7 @@ impl Harness {
             http: reqwest::Client::new(),
             jwt,
             pool,
+            cache,
             server,
             _db: db,
         }

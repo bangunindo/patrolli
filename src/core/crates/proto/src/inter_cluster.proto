@@ -253,6 +253,52 @@ message ExecuteNowResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Items by state
+//
+// Which items are in a state (failing, stale, ...). Only the node that holds an
+// item knows its state, so the filters of the item list that go with a state
+// are applied there too, and every node answers with a page of ids and a count.
+// The caller merges the pages. A node sweeps its whole item map for this.
+// ---------------------------------------------------------------------------
+
+message ItemsByStateRequest {
+  // The states to match, as an item reads at the time of the call (so STALE
+  // counts). Required: an empty list is rejected, not "every state".
+  repeated ItemState states = 1;
+
+  // Filters. All must match; an empty list or an unset field restricts nothing.
+  repeated bytes item_ids = 2;
+  // A part of the item's name, whatever the case.
+  optional string name = 3;
+  repeated bytes host_ids = 4;
+  repeated bytes endpoint_ids = 5;
+  repeated bytes listener_ids = 6;
+  // A processor the item sends to.
+  optional bytes processor_id = 7;
+  // Item types by name (snmp, listener, ...), as the REST API spells them.
+  repeated string types = 8;
+  // Only the node with this id answers with items; every other one answers
+  // with none.
+  optional bytes monitored_by = 9;
+
+  // Page: ids in item id order, descending or not, only those past
+  // after_item_id in that direction, at most `limit` of them. The node clamps
+  // the limit to 100 001.
+  optional bytes after_item_id = 10;
+  bool descending = 11;
+  uint32 limit = 12;
+}
+
+message ItemsByStateResponse {
+  // The answering node.
+  bytes node_id = 1;
+  // In the order asked for.
+  repeated bytes item_ids = 2;
+  // Every match on this node, after_item_id and the limit left aside.
+  uint64 total = 3;
+}
+
+// ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
 
@@ -262,4 +308,5 @@ service InterClusterService {
   rpc ProcessorCapture(CaptureRequest) returns (stream CaptureMessage);
   rpc GetItemStats(ItemStatsRequest) returns (stream ItemStatsResponse);
   rpc ExecuteNow(ExecuteNowRequest) returns (ExecuteNowResponse);
+  rpc ListItemsByState(ItemsByStateRequest) returns (ItemsByStateResponse);
 }

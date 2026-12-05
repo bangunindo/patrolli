@@ -117,3 +117,7 @@ harness = false
 [[bench]]
 name = "bench_lookup_prefix"
 harness = false
+
+[[bench]]
+name = "bench_item_sweep"
+harness = false

@@ -44,7 +44,7 @@ use uuid::Uuid;
 use crate::error::ApiResultExt;
 use crate::response::ResponseError;
 use crate::state::AppState;
-use patrolli::cache::item::StatsSnapshot;
+use patrolli::cache::item::{ItemState, StatsSnapshot};
 use patrolli::config::endpoint::EndpointKind;
 use patrolli::config::item::{Config, ItemKind, Retry};
 use patrolli::db::schema::HostEndpoints;
@@ -72,7 +72,8 @@ use patrolli_proto::v1::ItemStatsRequest;
         ItemExclusivity,
         ValueOwned,
         KvPair,
-        StatsSnapshot
+        StatsSnapshot,
+        ItemState
     ))
 )]
 pub struct ItemsHandler;
