@@ -70,7 +70,7 @@ const successRate = computed(() => {
 			0,
 			((props.totalChecks - props.totalFailures) / props.totalChecks) * 100
 		)
-		return `${rate.toFixed(1)}%`
+		return `${Number(rate.toFixed(1))}%`
 	}
 	return '—'
 })
@@ -113,17 +113,17 @@ const nextCheckFormatted = computed(() => {
 			<span class="text-[10px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400">
 				Last Successful Collection
 			</span>
-			<div class="mt-1">
+			<div
+				class="flex-1 flex items-center font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 break-words leading-snug my-1"
+			>
+				{{ lastSuccessFormattedDate }}
+			</div>
+			<div v-if="lastSuccessFormatted || (isSilentSuccess && lastNonemptyFormatted)">
 				<div
-					class="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 break-words leading-snug"
+					v-if="lastSuccessFormatted"
+					class="text-[10px] sm:text-[11px] font-normal text-slate-400"
 				>
-					{{ lastSuccessFormattedDate }}
-					<span
-						v-if="lastSuccessFormatted"
-						class="block text-[10px] sm:text-[11px] font-normal text-slate-400 mt-0.5"
-					>
-						{{ lastSuccessFormatted }}
-					</span>
+					{{ lastSuccessFormatted }}
 				</div>
 				<div
 					v-if="isSilentSuccess && lastNonemptyFormatted"
@@ -141,12 +141,12 @@ const nextCheckFormatted = computed(() => {
 			<span class="text-[10px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400">
 				Success Rate
 			</span>
-			<div class="mt-1 flex items-baseline gap-1.5 flex-wrap">
-				<span class="font-bold text-base sm:text-lg text-slate-800 dark:text-slate-100">
-					{{ successRate }}
-				</span>
-				<span v-if="successRate !== '—'" class="text-[10px] text-slate-400"> overall </span>
+			<div
+				class="flex-1 flex items-center font-bold text-base sm:text-lg text-slate-800 dark:text-slate-100 leading-snug my-1"
+			>
+				{{ successRate }}
 			</div>
+			<div v-if="successRate !== '—'" class="text-[10px] text-slate-400">overall</div>
 		</div>
 
 		<!-- Metric 3: Latency & Execution -->
@@ -156,24 +156,13 @@ const nextCheckFormatted = computed(() => {
 			<span class="text-[10px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400">
 				{{ props.isListener ? 'Last Batch Size' : 'Last Duration / Lag' }}
 			</span>
-			<div class="mt-1">
-				<template v-if="props.isListener">
-					<div
-						class="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 break-words"
-					>
-						{{ lastRecordCountFormatted }}
-					</div>
-				</template>
-				<template v-else>
-					<div
-						class="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 break-words"
-					>
-						{{ lastDurationFormatted }}
-					</div>
-					<div class="text-[10px] text-slate-400 mt-0.5 break-words">
-						Scheduler lag: {{ lastLagFormatted }}
-					</div>
-				</template>
+			<div
+				class="flex-1 flex items-center font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 break-words leading-snug my-1"
+			>
+				{{ props.isListener ? lastRecordCountFormatted : lastDurationFormatted }}
+			</div>
+			<div v-if="!props.isListener" class="text-[10px] text-slate-400 break-words">
+				Scheduler lag: {{ lastLagFormatted }}
 			</div>
 		</div>
 
@@ -184,15 +173,13 @@ const nextCheckFormatted = computed(() => {
 			<span class="text-[10px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400">
 				{{ props.isListener ? 'Operation Mode' : 'Schedule & Next Run' }}
 			</span>
-			<div class="mt-1">
-				<div
-					class="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 break-words"
-				>
-					{{ props.schedule }}
-				</div>
-				<div v-if="!props.isListener" class="text-[10px] text-slate-400 mt-0.5 break-words">
-					Next: {{ nextCheckFormatted }}
-				</div>
+			<div
+				class="flex-1 flex items-center font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 break-words leading-snug my-1"
+			>
+				{{ props.schedule }}
+			</div>
+			<div v-if="!props.isListener" class="text-[10px] text-slate-400 break-words">
+				Next: {{ nextCheckFormatted }}
 			</div>
 		</div>
 	</div>
