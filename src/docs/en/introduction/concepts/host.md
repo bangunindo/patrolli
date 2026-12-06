@@ -43,6 +43,8 @@ In a cluster, the leader node assigns each host to one node, and that node does 
 
 When a node goes down, the leader moves its hosts to the nodes that still run. The [clustering](../../getting-started/deployment/clustering) guide shows this step by step.
 
+To keep a host assigned to one node during cluster rebalancing, make it a [sticky host](./sticky-host).
+
 ## Templates
 
 With a backend, you can define items once in a template instead of on every host. When you apply a template to a host, Patrolli adds the items of the template to that host. Use templates when many devices of the same model need the same items.

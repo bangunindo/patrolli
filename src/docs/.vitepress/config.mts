@@ -38,6 +38,7 @@ export default defineConfig({
                             { text: "Listener", link: "/introduction/concepts/listener" },
                             { text: "Endpoint", link: "/introduction/concepts/endpoint" },
                             { text: "Host", link: "/introduction/concepts/host" },
+                            { text: "Sticky host", link: "/introduction/concepts/sticky-host" },
                             { text: "Processor", link: "/introduction/concepts/processor" },
                             { text: "Sink", link: "/introduction/concepts/sink" },
                         ],
