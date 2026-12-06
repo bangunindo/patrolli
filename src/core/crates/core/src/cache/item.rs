@@ -1256,6 +1256,29 @@ pub struct StatePage {
     pub total: u64,
 }
 
+/// How many items [`Item::by_state`] prefetches ahead of reading them.
+const SWEEP_CHUNK: usize = 64;
+
+/// Hint the CPU to load the cache line of `value`. Nothing is read: a hint
+/// has no effect on what the program computes, on any address.
+#[inline(always)]
+fn prefetch<T>(value: &T) {
+    let ptr = std::ptr::from_ref(value).cast::<i8>();
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: a prefetch never faults and reads nothing, and SSE is part of
+    // the x86_64 baseline.
+    unsafe {
+        std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(ptr);
+    }
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: `prfm` never faults and reads nothing.
+    unsafe {
+        std::arch::asm!("prfm pldl1keep, [{ptr}]", ptr = in(reg) ptr, options(nostack, preserves_flags, readonly));
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    let _ = ptr;
+}
+
 /// One id filter of a [`StateQuery`]: empty lets every item through.
 ///
 /// A set, not the query's list: the test runs once per matching item, and a
@@ -1273,20 +1296,64 @@ impl IdFilter {
     }
 }
 
-/// Whether `name` holds `needle`, whatever the case. `needle` is lowercase
-/// already.
+/// The name filter of a sweep, readied once.
 ///
-/// An ASCII name, which nearly every one is, is compared in place: lowering
-/// it would allocate once per item of the sweep.
-fn name_contains(name: &str, needle: &str) -> bool {
-    if !name.is_ascii() {
-        return name.to_lowercase().contains(needle);
+/// The search looks for one byte of the needle with `memchr` and compares a
+/// window only where it finds it, in place: lowering the name would allocate
+/// once per item of the sweep, and comparing every window is most of what a
+/// sweep by name costs.
+struct NameNeedle {
+    lower: String,
+    /// Where in `lower` its rarest byte is, and that byte in both cases.
+    anchor: usize,
+    either: (u8, u8),
+}
+
+impl NameNeedle {
+    fn new(needle: &str) -> Self {
+        let lower = needle.to_lowercase();
+        let (anchor, byte) = lower
+            .bytes()
+            .enumerate()
+            .min_by_key(|&(_, byte)| Self::frequency(byte))
+            .unwrap_or_default();
+        Self {
+            lower,
+            anchor,
+            either: (byte, byte.to_ascii_uppercase()),
+        }
     }
-    let (name, needle) = (name.as_bytes(), needle.as_bytes());
-    needle.is_empty()
-        || name
-            .windows(needle.len())
-            .any(|window| window.eq_ignore_ascii_case(needle))
+
+    /// A rough rank of how often a lowercase byte shows up in an item name:
+    /// the rarer the anchor, the fewer windows are compared.
+    fn frequency(byte: u8) -> u8 {
+        match byte {
+            b'a'..=b'z' if b"etaoinsrhl".contains(&byte) => 3,
+            b'a'..=b'z' => 2,
+            b'0'..=b'9' => 1,
+            _ => 0,
+        }
+    }
+
+    /// Whether `name` holds the needle, whatever the case.
+    fn matches(&self, name: &str) -> bool {
+        // Not ASCII, which nearly no name is: case folding can change lengths.
+        if !name.is_ascii() {
+            return name.to_lowercase().contains(&self.lower);
+        }
+        let (name, needle) = (name.as_bytes(), self.lower.as_bytes());
+        if needle.is_empty() {
+            return true;
+        }
+        let Some(last_start) = name.len().checked_sub(needle.len()) else {
+            return false;
+        };
+        // The anchor of a window starting at `start` is at `anchor + start`,
+        // so an index into this slice is the start of the window to compare.
+        let anchors = &name[self.anchor..=self.anchor + last_start];
+        memchr::memchr2_iter(self.either.0, self.either.1, anchors)
+            .any(|start| name[start..start + needle.len()].eq_ignore_ascii_case(needle))
+    }
 }
 
 /// The filters of a [`StateQuery`] that read the item, readied once per sweep.
@@ -1296,7 +1363,7 @@ struct ItemFilter<'a> {
     host_ids: IdFilter,
     endpoint_ids: IdFilter,
     listener_ids: IdFilter,
-    name: Option<String>,
+    name: Option<NameNeedle>,
 }
 
 impl<'a> ItemFilter<'a> {
@@ -1316,8 +1383,28 @@ impl<'a> ItemFilter<'a> {
             host_ids: IdFilter::new(&query.host_ids),
             endpoint_ids: IdFilter::new(&query.endpoint_ids),
             listener_ids: IdFilter::new(&query.listener_ids),
-            name: query.name.as_deref().map(str::to_lowercase),
+            name: query.name.as_deref().map(NameNeedle::new),
         })
+    }
+
+    /// Ask for the memory [`ItemFilter::matches`] is about to read. The
+    /// ids, the name and the config are not on one cache line, so only what
+    /// the query filters on.
+    fn prefetch(&self, item: &item::Item) {
+        let q = self.query;
+        if !(self.item_ids.0.is_empty()
+            && self.host_ids.0.is_empty()
+            && self.endpoint_ids.0.is_empty()
+            && self.listener_ids.0.is_empty())
+        {
+            prefetch(&item.host_id);
+        }
+        if !q.kinds.is_empty() {
+            prefetch(&item.config);
+        }
+        if self.name.is_some() {
+            prefetch(&item.name);
+        }
     }
 
     fn matches(&self, item: &item::Item) -> bool {
@@ -1331,8 +1418,8 @@ impl<'a> ItemFilter<'a> {
             && (q.kinds.is_empty() || q.kinds.contains(&item::ItemKind::from(&item.config)))
             && self
                 .name
-                .as_deref()
-                .is_none_or(|needle| name_contains(&item.name, needle))
+                .as_ref()
+                .is_none_or(|needle| needle.matches(&item.name))
     }
 }
 
@@ -1626,24 +1713,49 @@ impl Item {
 
         let mut page: BinaryHeap<u128> = BinaryHeap::new();
         let mut total = 0u64;
-        for (id, entry) in &self.data {
-            if entry.stats.state_among(wanted, now_ms).is_none() {
-                continue;
+        // A sweep costs what its cache misses cost: one on the stats of every
+        // item, one more on the item of those in a wanted state. Taken one
+        // item at a time they queue up behind each other as soon as the
+        // filter has real work to do (a name), so each chunk asks for all of
+        // its stats first, then for the items it will read, then filters.
+        let mut entries = self.data.iter();
+        let mut chunk: Vec<(&Uuid, &Entry)> = Vec::with_capacity(SWEEP_CHUNK);
+        let mut wanted_entries: Vec<(&Uuid, &Entry)> = Vec::with_capacity(SWEEP_CHUNK);
+        loop {
+            chunk.clear();
+            chunk.extend(entries.by_ref().take(SWEEP_CHUNK));
+            if chunk.is_empty() {
+                break;
             }
-            if filter.as_ref().is_some_and(|f| !f.matches(&entry.item)) {
-                continue;
+            for (_, entry) in &chunk {
+                prefetch(&entry.stats.state);
             }
-            total += 1;
-            let key = key(id);
-            if after.is_some_and(|after| key <= after) {
-                continue;
+            wanted_entries.clear();
+            for &(id, entry) in &chunk {
+                if entry.stats.state_among(wanted, now_ms).is_none() {
+                    continue;
+                }
+                if let Some(filter) = &filter {
+                    filter.prefetch(&entry.item);
+                }
+                wanted_entries.push((id, entry));
             }
-            if page.len() < query.limit {
-                page.push(key);
-            } else if let Some(mut last) = page.peek_mut()
-                && key < *last
-            {
-                *last = key;
+            for &(id, entry) in &wanted_entries {
+                if filter.as_ref().is_some_and(|f| !f.matches(&entry.item)) {
+                    continue;
+                }
+                total += 1;
+                let key = key(id);
+                if after.is_some_and(|after| key <= after) {
+                    continue;
+                }
+                if page.len() < query.limit {
+                    page.push(key);
+                } else if let Some(mut last) = page.peek_mut()
+                    && key < *last
+                {
+                    *last = key;
+                }
             }
         }
         let ids = page
@@ -3452,15 +3564,56 @@ mod tests {
 
     #[test]
     fn a_name_is_matched_whatever_the_case() {
+        let name_contains = |name: &str, needle: &str| NameNeedle::new(needle).matches(name);
         assert!(name_contains("ifHCInOctets.7", "hcin"));
+        assert!(name_contains("ifHCInOctets.7", "HCIN"));
         assert!(name_contains("ifHCInOctets.7", "octets.7"));
+        assert!(name_contains("ifHCInOctets.7", "ifhc"));
+        assert!(name_contains("ifHCInOctets.7", "ifhcinoctets.7"));
+        assert!(name_contains("ifHCInOctets.7", "7"));
         assert!(name_contains("ifHCInOctets.7", ""));
+        assert!(name_contains("", ""));
         assert!(!name_contains("ifHCInOctets.7", "octets.8"));
         assert!(!name_contains("cpu", "cpu0"));
+        assert!(!name_contains("", "cpu"));
+        // The anchor byte is found where no window matches, before one that does.
+        assert!(name_contains("a.b.c.d.e", "d.e"));
+        assert!(name_contains("x.x.x.xy", ".xy"));
+        assert!(!name_contains("a.b.c.d.e", "d.f"));
+        assert!(!name_contains("....", ".a"));
         // Not ASCII: the slow path, same answer.
         assert!(name_contains("Température CPU", "température"));
         assert!(name_contains("TEMPÉRATURE", "température"));
         assert!(!name_contains("Température", "pression"));
+        assert!(!name_contains("temperature", "température"));
+    }
+
+    /// Against the plain definition, on every needle cut out of every name.
+    #[test]
+    fn a_name_search_agrees_with_lowering_both_sides() {
+        let names = [
+            "ifHCInOctets.17",
+            "Eth1/0/1 in.errors",
+            "aAaAab",
+            "..--..",
+            "é.É",
+            "",
+        ];
+        for name in names {
+            for other in names {
+                let chars: Vec<char> = other.chars().collect();
+                for from in 0..=chars.len() {
+                    for to in from..=chars.len() {
+                        let needle: String = chars[from..to].iter().collect();
+                        assert_eq!(
+                            NameNeedle::new(&needle).matches(name),
+                            name.to_lowercase().contains(&needle.to_lowercase()),
+                            "{needle:?} in {name:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
