@@ -152,27 +152,7 @@ function resolveClusterBffPrefix(): string {
 			''
 	).trim()
 
-	const resolvedCluster =
-		appHelper.getClusterValue(rawCluster) || appHelper.getClusterName(rawCluster) || rawCluster
-
-	let clusterSegment = resolvedCluster.replace(/\/+$/, '')
-	if (
-		clusterSegment.startsWith('http://') ||
-		clusterSegment.startsWith('https://') ||
-		clusterSegment.startsWith('ws://') ||
-		clusterSegment.startsWith('wss://')
-	) {
-		try {
-			const parsed = new URL(clusterSegment)
-			const pathPart = parsed.pathname.replace(/^\/+|\/+$/g, '')
-			clusterSegment = pathPart || appHelper.getClusterName(rawCluster) || ''
-		} catch {
-			clusterSegment = appHelper.getClusterName(rawCluster) || ''
-		}
-	}
-
-	clusterSegment = clusterSegment.replace(/^\/+|\/+$/g, '')
-	return clusterSegment ? `/${clusterSegment}` : ''
+	return appHelper.resolveClusterBffPrefix(rawCluster)
 }
 
 function resolvePreviewWebSocketPath(): string | null {
