@@ -6,13 +6,8 @@ declare global {
 	interface String {
 		capitalize(): string
 		titlecase(): string
-		formatDate(fmt: string): string
 		generateSecureString(length?: number): string
 		includeTexts(searchElements: string[]): boolean
-	}
-
-	interface Date {
-		formatDate(fmt: string): string
 	}
 }
 

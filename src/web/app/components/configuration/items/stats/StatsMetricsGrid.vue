@@ -45,7 +45,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const lastSuccessFormattedDate = computed(() => {
-	return formatUtcDate(props.lastSuccess, 'dd MMM yyyy, HH:mm', '—')
+	return formatUtcDate(props.lastSuccess, undefined, '—')
 })
 
 const lastSuccessFormatted = computed(() => {
@@ -55,7 +55,7 @@ const lastSuccessFormatted = computed(() => {
 })
 
 const lastNonemptyFormatted = computed(() => {
-	return formatUtcDateTimeWithRelative(props.lastNonempty, 'dd MMM yyyy, HH:mm', '')
+	return formatUtcDateTimeWithRelative(props.lastNonempty, undefined, '')
 })
 
 const isSilentSuccess = computed(() => {

@@ -28,7 +28,7 @@ const recentFailures = computed(() => {
 	if (Array.isArray(list) && list.length > 0) {
 		return list.slice(0, 10).map((f, idx) => ({
 			id: idx,
-			at: formatUtcDate(f.at, 'dd MMM yyyy, HH:mm:ss', '—'),
+			at: formatUtcDate(f.at, undefined, '—'),
 			relativeAt: formatUtcRelative(f.at),
 			kind: (f.kind || 'internal') as FailureKind,
 			reason: f.reason || 'Unknown error',
