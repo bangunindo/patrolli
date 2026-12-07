@@ -668,27 +668,33 @@ async fn list_items_filters_by_the_state_the_nodes_hold() {
     let query = |pairs: &[(&'static str, String)]| pairs.to_vec();
     let failing = ("states", "failing".to_string());
 
-    let all = list(&h, &user, "items", std::slice::from_ref(&failing)).await;
+    let all = list(&h, &user, "items/by-state", std::slice::from_ref(&failing)).await;
     assert_eq!(item_ids(&all), ids[..4]);
     assert_eq!(all["total"], 4);
-    assert_eq!(all["state_filter"]["unreachable_nodes"], json!([]));
-    assert_eq!(all["state_filter"]["next_after_item_id"], Value::Null);
+    assert_eq!(all["unreachable_nodes"], json!([]));
+    assert_eq!(all["next_after_item_id"], Value::Null);
 
     // Several states, and the two that are not failures.
     let two = list(
         &h,
         &user,
-        "items",
+        "items/by-state",
         &query(&[failing.clone(), ("states", "ok".into())]),
     )
     .await;
     assert_eq!(item_ids(&two), ids[..5]);
-    let ok = list(&h, &user, "items", &query(&[("states", "ok".into())])).await;
+    let ok = list(
+        &h,
+        &user,
+        "items/by-state",
+        &query(&[("states", "ok".into())]),
+    )
+    .await;
     assert_eq!(item_ids(&ok), ids[4..5]);
     let never = list(
         &h,
         &user,
-        "items",
+        "items/by-state",
         &query(&[("states", "never_ran".into())]),
     )
     .await;
@@ -698,16 +704,13 @@ async fn list_items_filters_by_the_state_the_nodes_hold() {
     let first = list(
         &h,
         &user,
-        "items",
+        "items/by-state",
         &query(&[failing.clone(), ("limit", "2".into())]),
     )
     .await;
     assert_eq!(item_ids(&first), ids[..2]);
     assert_eq!(first["total"], 4);
-    assert_eq!(
-        first["state_filter"]["next_after_item_id"],
-        json!(ids[1].to_string())
-    );
+    assert_eq!(first["next_after_item_id"], json!(ids[1].to_string()));
     for paging in [
         ("offset", "2".to_string()),
         ("after_item_id", ids[1].to_string()),
@@ -715,18 +718,18 @@ async fn list_items_filters_by_the_state_the_nodes_hold() {
         let second = list(
             &h,
             &user,
-            "items",
+            "items/by-state",
             &query(&[failing.clone(), ("limit", "2".into()), paging]),
         )
         .await;
         assert_eq!(item_ids(&second), ids[2..4]);
         assert_eq!(second["total"], 4);
-        assert_eq!(second["state_filter"]["next_after_item_id"], Value::Null);
+        assert_eq!(second["next_after_item_id"], Value::Null);
     }
     let down = list(
         &h,
         &user,
-        "items",
+        "items/by-state",
         &query(&[
             failing.clone(),
             ("limit", "3".into()),
@@ -735,10 +738,7 @@ async fn list_items_filters_by_the_state_the_nodes_hold() {
     )
     .await;
     assert_eq!(item_ids(&down), vec![ids[3], ids[2], ids[1]]);
-    assert_eq!(
-        down["state_filter"]["next_after_item_id"],
-        json!(ids[1].to_string())
-    );
+    assert_eq!(down["next_after_item_id"], json!(ids[1].to_string()));
 
     // The filters a node can apply narrow the list and its total.
     let by_name: Uuid = client
@@ -760,7 +760,7 @@ async fn list_items_filters_by_the_state_the_nodes_hold() {
         let found = list(
             &h,
             &user,
-            "items",
+            "items/by-state",
             &query(&[failing.clone(), filter.clone()]),
         )
         .await;
@@ -773,25 +773,18 @@ async fn list_items_filters_by_the_state_the_nodes_hold() {
     let other_node = list(
         &h,
         &user,
-        "items",
+        "items/by-state",
         &query(&[failing.clone(), ("monitored_by", stranger.to_string())]),
     )
     .await;
     assert!(item_ids(&other_node).is_empty());
     assert_eq!(
-        other_node["state_filter"]["unreachable_nodes"],
+        other_node["unreachable_nodes"],
         json!([stranger.to_string()])
     );
 
-    // What the nodes cannot answer is refused, not ignored.
-    for unsupported in [
-        vec![("order_by", "name".to_string())],
-        vec![("labels", r#"{"env":"prod"}"#.to_string())],
-        vec![("adm_status", "1".to_string())],
-        vec![("resolved_adm_status", "1".to_string())],
-        vec![("template_ids", Uuid::now_v7().to_string())],
-        vec![("host_template_ids", Uuid::now_v7().to_string())],
-        vec![("exclusivity", "host".to_string())],
+    // A query out of bounds is refused.
+    for bad in [
         vec![("limit", "0".to_string())],
         vec![("limit", "10001".to_string())],
         vec![
@@ -801,29 +794,29 @@ async fn list_items_filters_by_the_state_the_nodes_hold() {
         vec![("offset", "99999".to_string()), ("limit", "2".to_string())],
     ] {
         let mut pairs = vec![failing.clone()];
-        pairs.extend(unsupported);
-        let (status, body) =
-            send(h.request(Method::GET, "/api/v1/items", &user).query(&pairs)).await;
+        pairs.extend(bad);
+        let (status, body) = send(
+            h.request(Method::GET, "/api/v1/items/by-state", &user)
+                .query(&pairs),
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{pairs:?}: {body}");
     }
-    let (status, body) = send(
-        h.request(Method::GET, "/api/v1/items", &user)
-            .query(&[("after_item_id", ids[0].to_string())]),
-    )
-    .await;
+    // So is one that names no state.
+    let (status, body) = send(h.request(Method::GET, "/api/v1/items/by-state", &user)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
-    // Without the filter the list is the database's, and says nothing of states.
+    // The plain list is the database's, and knows nothing of states.
     let plain = list(&h, &user, "items", &[]).await;
     assert_eq!(plain["total"], 6);
-    assert!(plain.get("state_filter").is_none());
+    assert!(plain.get("next_after_item_id").is_none());
 
     // An item a node still holds after the database dropped it: counted by
     // the node, but there is no row to show.
     let gone = Uuid::now_v7();
     h.cache.item.write().insert(cached(gone, "gone"));
     fail(&gone);
-    let stale_cache = list(&h, &user, "items", &query(&[failing])).await;
+    let stale_cache = list(&h, &user, "items/by-state", &query(&[failing])).await;
     assert_eq!(item_ids(&stale_cache), ids[..4]);
     assert_eq!(stale_cache["total"], 5);
 }

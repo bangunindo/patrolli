@@ -11,12 +11,11 @@ use crate::state::AppState;
 use axum::{extract::State, http::StatusCode};
 use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
-use patrolli::cache::item::{ItemState, StateQuery};
 use patrolli::config::item::{ItemKind, Retry};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::{ItemColumn, ItemParams, items};
 use patrolli::db::schema::{AdmStatus, HostTemplates, Templates, default_adm_status};
-use sea_query::extension::postgres::{PgBinOper, PgExpr, PgFunc};
+use sea_query::extension::postgres::{PgBinOper, PgExpr};
 use sea_query::{
     BinOper, Expr, ExprTrait, JoinType, PostgresQueryBuilder, Query as DbQuery,
     QueryStatementBuilder,
@@ -24,7 +23,6 @@ use sea_query::{
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use std::time::Duration;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -209,24 +207,6 @@ pub struct ListItemParams {
     pub types: Option<Vec<ItemKind>>,
     /// If `true``, try to collect ItemStats from peers in cluster.
     pub collect_item_stats: Option<bool>,
-    /// If specified, only return items that are in one of these states right now: the state
-    /// their statistics show, `stale` included. Only the node that monitors an item knows its
-    /// state, so this filter is answered by the nodes, not the database, and it narrows what
-    /// the rest of the request may ask for:
-    /// - `order_by` must be `item_id`;
-    /// - `labels`, `template_ids`, `host_template_ids`, `exclusivity`, `adm_status` and
-    ///   `resolved_adm_status` are not supported;
-    /// - `limit` must be between 1 and 10000;
-    /// - `offset + limit` cannot exceed 100000. Page with `after_item_id` to go further.
-    ///
-    /// A request that breaks one of these gets a 400. Items no node monitors (disabled items,
-    /// template items, items of a host no node is assigned to) are in no state and never
-    /// match. `name` matches a part of the resolved name, whatever the case.
-    pub states: Option<Vec<ItemState>>,
-    /// Only with `states`: return the items that follow this item ID in the requested order,
-    /// instead of skipping `offset` items. Take it from `state_filter.next_after_item_id` of
-    /// the page before. Cannot be combined with a non-zero `offset`.
-    pub after_item_id: Option<Uuid>,
 }
 
 fn default_list_item_limit() -> u64 {
@@ -241,29 +221,9 @@ fn default_list_item_offset() -> u64 {
 pub struct ListItemResponse {
     pub items: Vec<ListItemResponseInner>,
     pub total: u32,
-    /// Present only when the request filters by `states`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state_filter: Option<StateFilter>,
 }
 
-/// What a `states` filter adds to the answer.
-#[derive(Clone, Serialize, Deserialize, ToSchema)]
-pub struct StateFilter {
-    /// Nodes that did not answer. Their items are missing from `items` and `total`.
-    pub unreachable_nodes: Vec<Uuid>,
-    /// Pass as `after_item_id` to get the next page; null when this is the last one.
-    pub next_after_item_id: Option<Uuid>,
-}
-
-/// The largest `limit` a `states` filter takes.
-const STATE_MAX_LIMIT: u64 = 10_000;
-/// How far `offset + limit` may reach with a `states` filter. Every node has to
-/// send that many ids, so past it the caller pages with `after_item_id`.
-const STATE_MAX_DEPTH: u64 = 100_000;
-/// How long each node gets to answer a `states` filter.
-const STATE_TIMEOUT: Duration = Duration::from_secs(5);
-
-fn list_columns() -> Vec<ItemColumn> {
+pub(super) fn list_columns() -> Vec<ItemColumn> {
     vec![
         ItemColumn::ItemId,
         ItemColumn::HostTemplateId,
@@ -305,7 +265,7 @@ fn list_columns() -> Vec<ItemColumn> {
 }
 
 /// Run an item list query and parse its rows.
-async fn fetch_rows(
+pub(super) async fn fetch_rows(
     client: &tokio_postgres::Client,
     query_params: ItemParams,
 ) -> Result<Vec<ListItemResponseInner>, ResponseError> {
@@ -317,128 +277,6 @@ async fn fetch_rows(
     let items_result: Result<Vec<ListItemResponseInner>, Box<dyn std::error::Error>> =
         rows.iter().map(ListItemResponseInner::try_from).collect();
     items_result.ctx("parse item rows")
-}
-
-fn unsupported_with_states(detail: &'static str) -> ResponseError {
-    ResponseError::from_status(StatusCode::BAD_REQUEST)
-        .with_title("Request not supported with a states filter")
-        .with_detail(detail)
-}
-
-/// What the nodes are asked for a `states` filter, or the 400 for a request
-/// they cannot answer: they hold the items as the monitors run them, so only
-/// what is on those can be filtered and only the item ID can order them.
-fn state_query(params: &ListItemParams, states: &[ItemState]) -> Result<StateQuery, ResponseError> {
-    if !matches!(params.order_by, ItemOrderBy::ItemId) {
-        return Err(unsupported_with_states("order_by must be item_id"));
-    }
-    let labels = params
-        .labels
-        .as_ref()
-        .is_some_and(|labels| labels.contains(ItemColumn::Labels.into()).is_some());
-    if labels
-        || params.template_ids.is_some()
-        || params.host_template_ids.is_some()
-        || params.exclusivity.is_some()
-        || params.adm_status.is_some()
-        || params.resolved_adm_status.is_some()
-    {
-        return Err(unsupported_with_states(
-            "labels, template_ids, host_template_ids, exclusivity, adm_status and \
-             resolved_adm_status cannot be combined with states",
-        ));
-    }
-    if !(1..=STATE_MAX_LIMIT).contains(&params.limit) {
-        return Err(unsupported_with_states("limit must be between 1 and 10000"));
-    }
-    if params.after_item_id.is_some() && params.offset > 0 {
-        return Err(unsupported_with_states(
-            "after_item_id and offset cannot be combined",
-        ));
-    }
-    if params.offset.saturating_add(params.limit) > STATE_MAX_DEPTH {
-        return Err(unsupported_with_states(
-            "offset + limit cannot exceed 100000, page with after_item_id instead",
-        ));
-    }
-    Ok(StateQuery {
-        states: states.to_vec(),
-        item_ids: params.item_ids.clone().unwrap_or_default(),
-        name: params.name.clone(),
-        host_ids: params.host_ids.clone().unwrap_or_default(),
-        endpoint_ids: params.endpoint_ids.clone().unwrap_or_default(),
-        listener_ids: params.listener_ids.clone().unwrap_or_default(),
-        processor_id: params.processor_id,
-        kinds: params.types.clone().unwrap_or_default(),
-        after: params.after_item_id,
-        descending: matches!(params.order_dir, OrderByDirection::Desc),
-        // One more than the page reaches, to know whether a page follows.
-        limit: (params.offset + params.limit + 1) as usize,
-    })
-}
-
-/// The page of a list filtered by `states`.
-///
-/// The nodes do all the filtering and say which items make the page; the
-/// database only supplies those items' rows. An item a node still holds but
-/// the database no longer has is left out, which makes the page short.
-async fn list_by_state(
-    state: &AppState,
-    params: &ListItemParams,
-    states: &[ItemState],
-) -> Result<(Vec<ListItemResponseInner>, u32, StateFilter), ResponseError> {
-    let query = state_query(params, states)?;
-    // An empty `item_ids` matches nothing in the database's `IN ()`, but would
-    // read as "no restriction" on the nodes.
-    if params.item_ids.as_ref().is_some_and(Vec::is_empty) {
-        let none = StateFilter {
-            unreachable_nodes: vec![],
-            next_after_item_id: None,
-        };
-        return Ok((vec![], 0, none));
-    }
-
-    let found = state
-        .inter_comm
-        .items_by_state(query, params.monitored_by, STATE_TIMEOUT)
-        .await;
-    let limit = params.limit as usize;
-    let mut page: Vec<Uuid> = found.ids.into_iter().skip(params.offset as usize).collect();
-    let next_after_item_id = (page.len() > limit).then(|| page[limit - 1]);
-    page.truncate(limit);
-
-    let rows = if page.is_empty() {
-        vec![]
-    } else {
-        let client = state.db_pool.get().await.ctx("get database connection")?;
-        let ids = sea_query::Value::Array(
-            sea_query::ArrayType::Uuid,
-            Some(Box::new(
-                page.into_iter()
-                    .map(|id| sea_query::Value::Uuid(Some(id)))
-                    .collect(),
-            )),
-        );
-        let mut query_params = ItemParams::new();
-        query_params
-            .with_columns(list_columns())
-            .with_additional_filters(vec![ItemColumn::ItemId.eq(PgFunc::any(ids))])
-            .with_order_bys(vec![(
-                ItemColumn::ItemId.into(),
-                params.order_dir.clone().into(),
-            )]);
-        fetch_rows(&client, query_params).await?
-    };
-
-    let state_filter = StateFilter {
-        unreachable_nodes: found.unreachable_nodes,
-        next_after_item_id,
-    };
-    Ok((
-        rows,
-        u32::try_from(found.total).unwrap_or(u32::MAX),
-        state_filter,
-    ))
 }
 
 /// List all items
@@ -463,20 +301,7 @@ pub async fn list_items(
     ApiQuery(params): ApiQuery<ListItemParams>,
 ) -> Result<ResponseData<ListItemResponse>, ResponseError> {
     let collect_stats = params.collect_item_stats.unwrap_or(false);
-    let (mut item_rows, total, state_filter) = match params.states.clone() {
-        Some(states) if !states.is_empty() => {
-            let (rows, total, state_filter) = list_by_state(&state, &params, &states).await?;
-            (rows, total, Some(state_filter))
-        }
-        _ if params.after_item_id.is_some() => {
-            return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
-                .with_title("after_item_id needs a states filter"));
-        }
-        _ => {
-            let (rows, total) = list_from_database(&state, params).await?;
-            (rows, total, None)
-        }
-    };
+    let (mut item_rows, total) = list_from_database(&state, params).await?;
 
     // Collect item stats from peers
     if collect_stats && !item_rows.is_empty() {
@@ -492,7 +317,6 @@ pub async fn list_items(
         ResponseData::from_status(StatusCode::OK).with_data(ListItemResponse {
             items: item_rows,
             total,
-            state_filter,
         }),
     )
 }

@@ -206,14 +206,15 @@ that `ApiDoc` nests. Responses always go through `api::response::{ResponseData, 
 SQL is built with `sea-query` against the column enums in `db::schema` — no raw string SQL in
 handlers.
 
-`GET /items?states=...` is the one list the database does not filter: an item's state lives only
-on the node that monitors it. Every node sweeps its item cache (`cache::item::Item::by_state`,
-one sweep at a time per node; `benches/bench_item_sweep.rs` has what it costs) with the filters and the page pushed down over
-`ListItemsByState` (`cluster::inter::by_state`), `InterComm::items_by_state` merges the pages, and
-Postgres only supplies the rows of the ids that make the page. Hence its limits, each a 400:
-order by `item_id` only, no filter on what the cached `config::item::Item` does not carry, and
-`offset + limit` up to 100,000 (`after_item_id` pages past that). A filter added to `list_items`
-has to be added to `StateQuery` or to that 400.
+`GET /items/by-state` (`list_items_by_state`) is the one list the database does not filter: an
+item's state lives only on the node that monitors it. Every node sweeps its item cache
+(`cache::item::Item::by_state`, one sweep at a time per node; `benches/bench_item_sweep.rs` has
+what it costs) with the filters and the page pushed down over `ListItemsByState`
+(`cluster::inter::by_state`), `InterComm::items_by_state` merges the pages, and Postgres only
+supplies the rows of the ids that make the page. Hence an endpoint of its own, with only the
+parameters a node can answer: ordered by `item_id`, filters on what the cached
+`config::item::Item` carries (each one a `StateQuery` field), and `offset + limit` up to 100,000
+(`after_item_id` pages past that).
 
 `ApiDoc` takes its version from `Cargo.toml` (utoipa's default for an omitted `info(version)`), but
 `openapi.json` is committed: rerun `schema_gen` after a version bump.

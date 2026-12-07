@@ -8,6 +8,7 @@ pub mod delete_item;
 pub mod execute_now;
 pub mod get_item;
 pub mod list_items;
+pub mod list_items_by_state;
 pub mod subscribe_stats;
 pub mod update_applied_template_item;
 pub mod update_host_item;
@@ -22,6 +23,7 @@ pub use execute_now::execute_now;
 pub use get_item::get_item;
 pub use list_items::ItemOrderBy;
 pub use list_items::{ItemExclusivity, list_items};
+pub use list_items_by_state::list_items_by_state;
 use patrolli::db::models::serialize_utc_as_local;
 use serde::{Deserialize, Serialize};
 pub use update_applied_template_item::update_applied_template_item;
@@ -57,6 +59,7 @@ use patrolli_proto::v1::ItemStatsRequest;
         create_template_item::create_template_item,
         create_host_item::create_host_item,
         list_items::list_items,
+        list_items_by_state::list_items_by_state,
         get_item::get_item,
         update_host_item::update_host_item,
         update_template_item::update_template_item,
