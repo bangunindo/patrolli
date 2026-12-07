@@ -10,7 +10,7 @@ allowBuilds:
     vue-demi: true
 
 overrides:
-    minimatch: 11.0.8
+    minimatch: 11.0.10
     deepmerge: 4.3.1
     glob: 14.0.6
     esbuild: 0.25.0
