@@ -77,7 +77,7 @@ describe('Cluster Table - Last Heartbeat formatting', () => {
 
 		const cellText = wrapper.find('.heartbeat-cell').text()
 		expect(cellText).toBe(expected)
-		expect(cellText).toMatch(/^\d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2}$/)
+		expect(cellText).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
 	})
 
 	it('renders fallback dash when last_heartbeat is invalid or empty', () => {

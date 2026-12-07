@@ -2,7 +2,6 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { format } from 'date-fns'
 import '@@/shared/types/string.type'
 
 String.prototype.capitalize = function (this: string): string {
@@ -17,16 +16,6 @@ String.prototype.titlecase = function (this: string): string {
 	if (!this) return ''
 
 	return this.replace(/_id$/, '').replaceAll('_', ' ').replaceAll('-', ' ').capitalize()
-}
-
-String.prototype.formatDate = function (this: string, fmt: string = 'dd MMM yyyy - HH:mm'): string {
-	const date = new Date(this)
-
-	if (isNaN(date.getTime())) {
-		return 'Invalid Date'
-	}
-
-	return format(date, fmt)
 }
 
 String.prototype.generateSecureString = function (length: number = 12): string {

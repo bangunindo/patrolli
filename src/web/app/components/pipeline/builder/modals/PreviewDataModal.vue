@@ -16,6 +16,7 @@ import type { IGroupProcessorItem } from '@/stores/pipeline.builder.store'
 import { useAppStore } from '@/stores/app.store'
 import { AppWebSocket } from '@/app/services/websocket.service'
 import appHelper from '@/app/helpers/app.helper'
+import { formatUtcTime } from '@/app/helpers/date.helper'
 
 interface ICapturedRecord {
 	id: number
@@ -152,27 +153,7 @@ function resolveClusterBffPrefix(): string {
 			''
 	).trim()
 
-	const resolvedCluster =
-		appHelper.getClusterValue(rawCluster) || appHelper.getClusterName(rawCluster) || rawCluster
-
-	let clusterSegment = resolvedCluster.replace(/\/+$/, '')
-	if (
-		clusterSegment.startsWith('http://') ||
-		clusterSegment.startsWith('https://') ||
-		clusterSegment.startsWith('ws://') ||
-		clusterSegment.startsWith('wss://')
-	) {
-		try {
-			const parsed = new URL(clusterSegment)
-			const pathPart = parsed.pathname.replace(/^\/+|\/+$/g, '')
-			clusterSegment = pathPart || appHelper.getClusterName(rawCluster) || ''
-		} catch {
-			clusterSegment = appHelper.getClusterName(rawCluster) || ''
-		}
-	}
-
-	clusterSegment = clusterSegment.replace(/^\/+|\/+$/g, '')
-	return clusterSegment ? `/${clusterSegment}` : ''
+	return appHelper.resolveClusterBffPrefix(rawCluster)
 }
 
 function resolvePreviewWebSocketPath(): string | null {
@@ -221,8 +202,7 @@ function appendCapturedRecord(data: any) {
 		statusType = 'warning'
 	}
 
-	const now = new Date()
-	const timeStr = now.toTimeString().split(' ')[0] || '00:00:00'
+	const timeStr = formatUtcTime(new Date(), undefined, '00:00:00')
 
 	capturedRecords.value.push({
 		id: ++recordSeq,

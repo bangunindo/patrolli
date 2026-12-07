@@ -93,7 +93,6 @@ export class AppWebSocket extends EventTarget {
 		}
 
 		this.ws.onmessage = (event: MessageEvent) => {
-			console.log('[AppWebSocket Message from Cluster]:', event.data)
 			this.dispatchEvent(new MessageEvent('message', { data: event.data }))
 		}
 

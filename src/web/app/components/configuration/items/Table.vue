@@ -31,15 +31,68 @@ import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
 import itemsConstant, { STATE_META_MAP } from '@@/shared/constants/items.constant'
 import { FormMode } from '@@/shared/types/app.type'
+import type { StatsSnapshot } from '@@/shared/generated/patrolliAPI.schemas.type'
+import type { ItemStatsConnectionState, ItemStatsEntry } from '@@/shared/types/item-stats-ws.type'
 import { ItemType, type IItem } from '@@/shared/types/item.type'
 import type { ITemplate } from '@@/shared/types/template.type'
 import { watchDebounced } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 
+const props = defineProps<{
+	getItemStatsEntry?: (
+		itemId?: string | null,
+		cluster?: string | null
+	) => ItemStatsEntry | undefined
+	getClusterConnectionState?: (cluster?: string | null) => ItemStatsConnectionState
+}>()
+
 const emits = defineEmits(['toggleDrawer'])
 const route = useRoute()
 const router = useRouter()
 const itemsStore = useItemsStore()
+
+interface RowStatsView {
+	snapshot: StatsSnapshot | null
+	isPending: boolean
+	connectionIssue: 'reconnecting' | 'disconnected' | null
+}
+
+function makeRowStatsKey(row: {
+	item_id: string
+	cluster_url?: string | null
+	cluster_name?: string | null
+}): string {
+	return `${row.cluster_url || row.cluster_name || ''}:${row.item_id}`
+}
+
+const rowStatsByKey = computed<Record<string, RowStatsView>>(() => {
+	const result: Record<string, RowStatsView> = {}
+	for (const row of itemsStore.items) {
+		const rowCluster = row.cluster_url || row.cluster_name
+		const entry = props.getItemStatsEntry?.(row.item_id, rowCluster)
+		const snapshot = entry?.stats?.snapshot ?? row.stats?.snapshot ?? null
+		const connState = props.getClusterConnectionState?.(rowCluster)
+		const connectionIssue =
+			!snapshot && (connState === 'reconnecting' || connState === 'disconnected')
+				? connState
+				: null
+		result[makeRowStatsKey(row)] = {
+			snapshot,
+			connectionIssue,
+			isPending: Boolean(!snapshot && !connectionIssue && entry?.status === 'pending')
+		}
+	}
+	return result
+})
+
+function getRowStats(row?: {
+	item_id: string
+	cluster_url?: string | null
+	cluster_name?: string | null
+}): RowStatsView | undefined {
+	if (!row?.item_id) return undefined
+	return rowStatsByKey.value[makeRowStatsKey(row)]
+}
 
 const itemUrlSync = useUrlFilterSync(
 	{
@@ -525,7 +578,7 @@ watchDebounced(
 			<template #col.name="prop">
 				<section class="flex items-center gap-2">
 					<UiIcon
-						:name="getIconFromState(prop.data?.stats?.snapshot?.state)"
+						:name="getIconFromState(getRowStats(prop.data)?.snapshot?.state)"
 						size="20px"
 						class="text-muted-foreground shrink-0"
 					/>
@@ -589,35 +642,67 @@ watchDebounced(
 			</template>
 
 			<template #col.health="prop">
-				<section v-if="prop.data?.stats?.snapshot">
+				<section v-if="getRowStats(prop.data)?.snapshot">
 					<div class="flex flex-row whitespace-nowrap items-center gap-1.5">
 						<div
 							class="w-2.5 h-2.5 rounded-full shrink-0"
 							:class="
-								STATE_META_MAP[prop.data.stats.snapshot.state]?.dotClass ??
-								'bg-slate-400'
+								STATE_META_MAP[getRowStats(prop.data)?.snapshot?.state ?? 'unknown']
+									?.dotClass ?? 'bg-slate-400'
 							"
 						/>
 						<span class="font-medium text-xs uppercase">
-							{{ prop.data.stats.snapshot.state }}
+							{{ getRowStats(prop.data)?.snapshot?.state }}
 						</span>
 					</div>
 					<div class="text-xs text-muted-foreground mt-0.5">
-						Last: {{ prop.data.stats.snapshot.last_attempt ?? '-' }}
+						Last: {{ getRowStats(prop.data)?.snapshot?.last_attempt ?? '-' }}
 					</div>
 					<div class="text-xs font-medium text-foreground">
-						Checks: {{ formatCount(prop.data.stats.snapshot.total_checks) }}
+						Checks:
+						{{ formatCount(getRowStats(prop.data)?.snapshot?.total_checks) }}
 					</div>
 				</section>
+				<div
+					v-else-if="getRowStats(prop.data)?.connectionIssue === 'reconnecting'"
+					class="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap"
+				>
+					<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+					<span>Reconnecting</span>
+				</div>
+				<div
+					v-else-if="getRowStats(prop.data)?.connectionIssue === 'disconnected'"
+					class="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap"
+				>
+					<span class="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+					<span>Offline</span>
+				</div>
+				<div v-else-if="getRowStats(prop.data)?.isPending" class="space-y-1.5 py-0.5">
+					<div class="h-3 w-16 rounded bg-muted animate-pulse" />
+					<div class="h-2.5 w-24 rounded bg-muted animate-pulse" />
+				</div>
 				<span v-else class="text-muted-foreground">-</span>
 			</template>
 
 			<template #col.output="prop">
-				<section v-if="prop.data?.stats?.snapshot" class="text-xs space-y-0.5">
-					<div>Records: {{ formatCount(prop.data.stats.snapshot.total_records) }}</div>
-					<div>Dropped: {{ formatCount(prop.data.stats.snapshot.total_dropped) }}</div>
-					<div>Fails: {{ formatCount(prop.data.stats.snapshot.total_failures) }}</div>
+				<section v-if="getRowStats(prop.data)?.snapshot" class="text-xs space-y-0.5">
+					<div>
+						Records:
+						{{ formatCount(getRowStats(prop.data)?.snapshot?.total_records) }}
+					</div>
+					<div>
+						Dropped:
+						{{ formatCount(getRowStats(prop.data)?.snapshot?.total_dropped) }}
+					</div>
+					<div>
+						Fails:
+						{{ formatCount(getRowStats(prop.data)?.snapshot?.total_failures) }}
+					</div>
 				</section>
+				<div v-else-if="getRowStats(prop.data)?.isPending" class="space-y-1.5 py-0.5">
+					<div class="h-2.5 w-20 rounded bg-muted animate-pulse" />
+					<div class="h-2.5 w-16 rounded bg-muted animate-pulse" />
+				</div>
 				<span v-else class="text-muted-foreground">-</span>
 			</template>
 

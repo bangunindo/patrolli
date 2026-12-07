@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 
+import { formatUtcDate } from '@/app/helpers/date.helper'
 import AppTable from '@/components/app/AppTable.vue'
 import ModalDetail from '@/components/configuration/processor/ModalDetail.vue'
 import ModalProcessorForm from '@/components/configuration/processor/ModalForm.vue'
@@ -227,9 +228,7 @@ watchDebounced(
 			</template>
 
 			<template #col.last_updated="prop">
-				<span class="text-sm">{{
-					prop.data.last_updated ? prop.data.last_updated.formatDate() : '-'
-				}}</span>
+				<span class="text-sm">{{ formatUtcDate(prop.data.last_updated) }}</span>
 			</template>
 
 			<template #col.action="prop">

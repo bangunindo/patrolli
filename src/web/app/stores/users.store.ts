@@ -15,6 +15,7 @@ import type {
 	UpdateUserRequest
 } from '@@/shared/types/user.type'
 import usersApi from '@/app/api/users.api'
+import { formatUtcDate } from '@/app/helpers/date.helper'
 
 export const useUsersStore = defineStore('users', () => {
 	const users = ref<IUserRecord[]>([])
@@ -159,9 +160,7 @@ export const useUsersStore = defineStore('users', () => {
 				users.value = (response.data?.users ?? []).map((u: any) => ({
 					...u,
 					clusters: u.clusters || (u.cluster_name ? [u.cluster_name] : []),
-					last_login_formatted: u.last_updated
-						? new Date(u.last_updated).toLocaleString()
-						: 'Never'
+					last_login_formatted: formatUtcDate(u.last_updated, undefined, 'Never')
 				}))
 				pagination.totalRecords = response.data?.total ?? 0
 			}
