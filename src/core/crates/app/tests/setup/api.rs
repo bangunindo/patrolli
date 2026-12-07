@@ -101,7 +101,7 @@ impl Harness {
         let client = self.pool.get().await.expect("failed to get connection");
         client
             .execute(
-                "INSERT INTO users (user_id, username) VALUES ($1, $2)",
+                "INSERT INTO users (user_id, username, role_id) VALUES ($1, $2, (SELECT role_id FROM roles WHERE builtin_key = 'member'))",
                 &[&user_id, &username],
             )
             .await

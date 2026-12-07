@@ -9,7 +9,7 @@ use crate::state::AppState;
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use patrolli::db::models::serialize_utc_as_local;
-use patrolli::db::schema::{AdmStatus, Users, default_adm_status};
+use patrolli::db::schema::{AdmStatus, Roles, Users, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
@@ -126,12 +126,24 @@ pub async fn create_user(
             .with_detail("Choose a different username."));
     }
 
+    let (sql, values) = DbQuery::select()
+        .column(Roles::RoleId)
+        .from(Roles::Table)
+        .and_where(Expr::col(Roles::BuiltinKey).eq("member"))
+        .build_postgres(PostgresQueryBuilder);
+    let role_id: Uuid = tx
+        .query_one(sql.as_str(), &values.as_params())
+        .await
+        .ctx("query default user role")?
+        .get(0);
+
     // insert user
     let mut query = DbQuery::insert();
     query
         .into_table(Users::Table)
         .columns([
             Users::UserId,
+            Users::RoleId,
             Users::Username,
             Users::PasswordHash,
             Users::DisplayName,
@@ -142,6 +154,7 @@ pub async fn create_user(
         ])
         .values([
             Uuid::now_v7().into(),
+            role_id.into(),
             payload.username.into(),
             match payload.password {
                 Some(password) => hash_password(password),

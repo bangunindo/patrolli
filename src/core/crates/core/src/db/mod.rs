@@ -129,7 +129,7 @@ pub async fn run_migrations(pool: &Pool) -> Result<()> {
                     .context("failed to start bootstrap transaction")?;
                 let created = tx
                 .execute(
-                    "INSERT INTO users (user_id, username, password_hash, allow_sso) VALUES ($1, $2, crypt($3, gen_salt('bf', 12)), $4) ON CONFLICT (username) DO NOTHING",
+                    "INSERT INTO users (user_id, username, password_hash, allow_sso, role_id) VALUES ($1, $2, crypt($3, gen_salt('bf', 12)), $4, (SELECT role_id FROM roles WHERE builtin_key = 'superadmin')) ON CONFLICT (username) DO NOTHING",
                     &[&Uuid::now_v7(), &username, &password, &allow_sso],
                 )
                 .await
