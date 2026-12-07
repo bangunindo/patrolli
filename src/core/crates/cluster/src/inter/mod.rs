@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+mod by_state;
 mod capture;
 mod comm;
 mod execute_now;
@@ -11,6 +12,7 @@ mod link;
 #[cfg(test)]
 mod test_util;
 
+pub use by_state::ItemsByState;
 pub use execute_now::ExecuteNowError;
 pub use item_stats::to_proto as item_stats_to_proto;
 pub use link::LinkProbe;

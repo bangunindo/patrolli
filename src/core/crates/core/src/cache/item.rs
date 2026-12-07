@@ -11,10 +11,11 @@ use bytes::Bytes;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use parking_lot::RwLock;
 use priority_queue::PriorityQueue;
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64};
 use std::sync::{Arc, LazyLock};
@@ -989,6 +990,57 @@ impl Stats {
         advanced
     }
 
+    /// The state an item reads as at `now_ms`: the stored one, or
+    /// [`ItemState::Stale`] where it is overdue. What [`Stats::snapshot_at`]
+    /// reports, without the rest of the snapshot, for a sweep that only wants
+    /// to know which items are in a state ([`Item::by_state`]).
+    pub fn state_at(&self, now_ms: i64) -> ItemState {
+        self.derive_state(ItemState::from(self.state.load(Acquire)), now_ms)
+    }
+
+    /// [`Stats::state_at`] for a sweep that wants only the states in `wanted`
+    /// (a bit per [`ItemState`]): `None` for an item in none of them.
+    ///
+    /// An item reads as its stored state or as `Stale`, so one whose stored
+    /// state is not wanted is passed over on that byte alone unless `Stale`
+    /// is. That is most items of a sweep for failures, which then costs half
+    /// of one that has to read every deadline.
+    fn state_among(&self, wanted: u8, now_ms: i64) -> Option<ItemState> {
+        let bit = |state: ItemState| 1u8 << (state as u8);
+        let stored = ItemState::from(self.state.load(Relaxed));
+        if wanted & (bit(stored) | bit(ItemState::Stale)) == 0 {
+            return None;
+        }
+        let state = self.derive_state(stored, now_ms);
+        (wanted & bit(state) != 0).then_some(state)
+    }
+
+    fn derive_state(&self, stored: ItemState, now_ms: i64) -> ItemState {
+        // No writer can set staleness while it lasts — an item is stale
+        // precisely because nothing is executing it — so it is derived here.
+        // (`record_attempt` stores it once the wait is over, for the log.)
+        // `Failing` wins over `Stale`: a target that is actively erroring is the
+        // more actionable fact, and `severity()` ranks it higher for the same
+        // reason. `Unknown` is left alone; it means we couldn't read the byte.
+        //
+        // A listener item has no deadline to miss, it has a source that may go
+        // quiet: past its `expect_every` since the last rows, it is stale too.
+        // One that never heard anything stays `NeverRan`, which already says so.
+        let stale_after = self.stale_after_ms.load(Relaxed);
+        let expect_every = self.expect_every_ms.load(Relaxed);
+        let last_success = self.last_success_ms.load(Relaxed);
+        match stored {
+            ItemState::Failing | ItemState::Unknown => stored,
+            _ if stale_after != 0 && now_ms > stale_after => ItemState::Stale,
+            ItemState::Ok | ItemState::OkEmpty
+                if expect_every != 0 && now_ms - last_success > expect_every =>
+            {
+                ItemState::Stale
+            }
+            _ => stored,
+        }
+    }
+
     /// Read every field into a [`StatsSnapshot`], deriving staleness against
     /// `now`.
     ///
@@ -1011,7 +1063,7 @@ impl Stats {
     /// bucket maths is absolute either way.
     pub fn snapshot_at(&self, now: DateTime<FixedOffset>) -> StatsSnapshot {
         let now_ms = now.timestamp_millis();
-        let stored = ItemState::from(self.state.load(Acquire));
+        let state = self.derive_state(ItemState::from(self.state.load(Acquire)), now_ms);
         // 0 is the "never happened" sentinel for every timestamp field. The
         // conversion is fallible only for millis beyond ±262,000 years, which no
         // clock this reads from can produce; treating that as "never" rather than
@@ -1021,30 +1073,6 @@ impl Stats {
                 .then(|| DateTime::from_timestamp_millis(v))
                 .flatten()
                 .map(|t| t.with_timezone(&now.timezone()))
-        };
-
-        // No writer can set staleness while it lasts — an item is stale
-        // precisely because nothing is executing it — so it is derived here.
-        // (`record_attempt` stores it once the wait is over, for the log.)
-        // `Failing` wins over `Stale`: a target that is actively erroring is the
-        // more actionable fact, and `severity()` ranks it higher for the same
-        // reason. `Unknown` is left alone; it means we couldn't read the byte.
-        //
-        // A listener item has no deadline to miss, it has a source that may go
-        // quiet: past its `expect_every` since the last rows, it is stale too.
-        // One that never heard anything stays `NeverRan`, which already says so.
-        let stale_after = self.stale_after_ms.load(Relaxed);
-        let expect_every = self.expect_every_ms.load(Relaxed);
-        let last_success = self.last_success_ms.load(Relaxed);
-        let state = match stored {
-            ItemState::Failing | ItemState::Unknown => stored,
-            _ if stale_after != 0 && now_ms > stale_after => ItemState::Stale,
-            ItemState::Ok | ItemState::OkEmpty
-                if expect_every != 0 && now_ms - last_success > expect_every =>
-            {
-                ItemState::Stale
-            }
-            _ => stored,
         };
 
         // Gate on the *stored* state, not the derived one: an item that has
@@ -1194,6 +1222,205 @@ fn log_removed(entry: &Entry, hosts: &host::Host) {
         to = "removed",
         "item state changed"
     );
+}
+
+/// What [`Item::by_state`] looks for. Every filter has to match; an empty
+/// list or a `None` restricts nothing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StateQuery {
+    /// The states to match, as read at the time of the sweep (so `Stale`
+    /// counts). Empty matches nothing.
+    pub states: Vec<ItemState>,
+    pub item_ids: Vec<Uuid>,
+    /// A part of the item's name, whatever the case.
+    pub name: Option<String>,
+    pub host_ids: Vec<Uuid>,
+    pub endpoint_ids: Vec<Uuid>,
+    pub listener_ids: Vec<Uuid>,
+    /// A processor the item sends to.
+    pub processor_id: Option<Uuid>,
+    pub kinds: Vec<item::ItemKind>,
+    /// Only ids past this one, in the direction of `descending`.
+    pub after: Option<Uuid>,
+    pub descending: bool,
+    /// How many ids to return at most.
+    pub limit: usize,
+}
+
+/// The answer of [`Item::by_state`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatePage {
+    /// In the order asked for, at most [`StateQuery::limit`] of them.
+    pub ids: Vec<Uuid>,
+    /// Every match, [`StateQuery::after`] and the limit left aside.
+    pub total: u64,
+}
+
+/// How many items [`Item::by_state`] prefetches ahead of reading them.
+const SWEEP_CHUNK: usize = 64;
+
+/// Hint the CPU to load the cache line of `value`. Nothing is read: a hint
+/// has no effect on what the program computes, on any address.
+#[inline(always)]
+fn prefetch<T>(value: &T) {
+    let ptr = std::ptr::from_ref(value).cast::<i8>();
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: a prefetch never faults and reads nothing, and SSE is part of
+    // the x86_64 baseline.
+    unsafe {
+        std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(ptr);
+    }
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: `prfm` never faults and reads nothing.
+    unsafe {
+        std::arch::asm!("prfm pldl1keep, [{ptr}]", ptr = in(reg) ptr, options(nostack, preserves_flags, readonly));
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    let _ = ptr;
+}
+
+/// One id filter of a [`StateQuery`]: empty lets every item through.
+///
+/// A set, not the query's list: the test runs once per matching item, and a
+/// scan of a few hundred host ids for each of a million items is the sweep's
+/// whole cost.
+struct IdFilter(FxHashSet<Uuid>);
+
+impl IdFilter {
+    fn new(ids: &[Uuid]) -> Self {
+        Self(ids.iter().copied().collect())
+    }
+
+    fn passes(&self, id: Option<Uuid>) -> bool {
+        self.0.is_empty() || id.is_some_and(|id| self.0.contains(&id))
+    }
+}
+
+/// The name filter of a sweep, readied once.
+///
+/// The search looks for one byte of the needle with `memchr` and compares a
+/// window only where it finds it, in place: lowering the name would allocate
+/// once per item of the sweep, and comparing every window is most of what a
+/// sweep by name costs.
+struct NameNeedle {
+    lower: String,
+    /// Where in `lower` its rarest byte is, and that byte in both cases.
+    anchor: usize,
+    either: (u8, u8),
+}
+
+impl NameNeedle {
+    fn new(needle: &str) -> Self {
+        let lower = needle.to_lowercase();
+        let (anchor, byte) = lower
+            .bytes()
+            .enumerate()
+            .min_by_key(|&(_, byte)| Self::frequency(byte))
+            .unwrap_or_default();
+        Self {
+            lower,
+            anchor,
+            either: (byte, byte.to_ascii_uppercase()),
+        }
+    }
+
+    /// A rough rank of how often a lowercase byte shows up in an item name:
+    /// the rarer the anchor, the fewer windows are compared.
+    fn frequency(byte: u8) -> u8 {
+        match byte {
+            b'a'..=b'z' if b"etaoinsrhl".contains(&byte) => 3,
+            b'a'..=b'z' => 2,
+            b'0'..=b'9' => 1,
+            _ => 0,
+        }
+    }
+
+    /// Whether `name` holds the needle, whatever the case.
+    fn matches(&self, name: &str) -> bool {
+        // Not ASCII, which nearly no name is: case folding can change lengths.
+        if !name.is_ascii() {
+            return name.to_lowercase().contains(&self.lower);
+        }
+        let (name, needle) = (name.as_bytes(), self.lower.as_bytes());
+        if needle.is_empty() {
+            return true;
+        }
+        let Some(last_start) = name.len().checked_sub(needle.len()) else {
+            return false;
+        };
+        // The anchor of a window starting at `start` is at `anchor + start`,
+        // so an index into this slice is the start of the window to compare.
+        let anchors = &name[self.anchor..=self.anchor + last_start];
+        memchr::memchr2_iter(self.either.0, self.either.1, anchors)
+            .any(|start| name[start..start + needle.len()].eq_ignore_ascii_case(needle))
+    }
+}
+
+/// The filters of a [`StateQuery`] that read the item, readied once per sweep.
+struct ItemFilter<'a> {
+    query: &'a StateQuery,
+    item_ids: IdFilter,
+    host_ids: IdFilter,
+    endpoint_ids: IdFilter,
+    listener_ids: IdFilter,
+    name: Option<NameNeedle>,
+}
+
+impl<'a> ItemFilter<'a> {
+    /// `None` when the query filters on nothing of the item, so the sweep can
+    /// leave the item unread.
+    fn new(query: &'a StateQuery) -> Option<Self> {
+        let unfiltered = query.item_ids.is_empty()
+            && query.name.is_none()
+            && query.host_ids.is_empty()
+            && query.endpoint_ids.is_empty()
+            && query.listener_ids.is_empty()
+            && query.processor_id.is_none()
+            && query.kinds.is_empty();
+        (!unfiltered).then(|| Self {
+            query,
+            item_ids: IdFilter::new(&query.item_ids),
+            host_ids: IdFilter::new(&query.host_ids),
+            endpoint_ids: IdFilter::new(&query.endpoint_ids),
+            listener_ids: IdFilter::new(&query.listener_ids),
+            name: query.name.as_deref().map(NameNeedle::new),
+        })
+    }
+
+    /// Ask for the memory [`ItemFilter::matches`] is about to read. The
+    /// ids, the name and the config are not on one cache line, so only what
+    /// the query filters on.
+    fn prefetch(&self, item: &item::Item) {
+        let q = self.query;
+        if !(self.item_ids.0.is_empty()
+            && self.host_ids.0.is_empty()
+            && self.endpoint_ids.0.is_empty()
+            && self.listener_ids.0.is_empty())
+        {
+            prefetch(&item.host_id);
+        }
+        if !q.kinds.is_empty() {
+            prefetch(&item.config);
+        }
+        if self.name.is_some() {
+            prefetch(&item.name);
+        }
+    }
+
+    fn matches(&self, item: &item::Item) -> bool {
+        let q = self.query;
+        self.item_ids.passes(Some(item.id))
+            && self.host_ids.passes(Some(item.host_id))
+            && self.endpoint_ids.passes(item.endpoint_id)
+            && self.listener_ids.passes(item.listener_id)
+            && q.processor_id
+                .is_none_or(|id| item.processors.contains(&id))
+            && (q.kinds.is_empty() || q.kinds.contains(&item::ItemKind::from(&item.config)))
+            && self
+                .name
+                .as_ref()
+                .is_none_or(|needle| needle.matches(&item.name))
+    }
 }
 
 /// Why [`Item::execute_now`] left an item where it was.
@@ -1454,6 +1681,89 @@ impl Item {
     /// serialises.
     pub fn stats(&self, id: &Uuid) -> Option<Arc<Stats>> {
         self.data.get(id).map(|entry| entry.stats.clone())
+    }
+
+    /// The ids of the items that read as one of `query.states` at `now_ms` and
+    /// pass its filters: the first `query.limit` in id order, and how many
+    /// there are in all.
+    ///
+    /// A sweep of the whole map: it has no order to stop early on, and
+    /// the total wants every match counted anyway. An item's config is read
+    /// only once its state matches, and not at all by a query with no item
+    /// filter, since that second pointer is what a sweep pays most for. The
+    /// page is held in a heap of `limit` ids, so a state every item is in
+    /// costs no more memory than a rare one.
+    pub fn by_state(&self, query: &StateQuery, now_ms: i64) -> StatePage {
+        let wanted = query
+            .states
+            .iter()
+            .fold(0u8, |mask, state| mask | 1 << (*state as u8));
+        let filter = ItemFilter::new(query);
+        // Smallest key first is the page order: the id itself going up, its
+        // complement going down. `Uuid` orders by its bytes, as Postgres does.
+        let descending = query.descending;
+        let key = |id: &Uuid| {
+            if descending {
+                !id.as_u128()
+            } else {
+                id.as_u128()
+            }
+        };
+        let after = query.after.as_ref().map(key);
+
+        let mut page: BinaryHeap<u128> = BinaryHeap::new();
+        let mut total = 0u64;
+        // A sweep costs what its cache misses cost: one on the stats of every
+        // item, one more on the item of those in a wanted state. Taken one
+        // item at a time they queue up behind each other as soon as the
+        // filter has real work to do (a name), so each chunk asks for all of
+        // its stats first, then for the items it will read, then filters.
+        let mut entries = self.data.iter();
+        let mut chunk: Vec<(&Uuid, &Entry)> = Vec::with_capacity(SWEEP_CHUNK);
+        let mut wanted_entries: Vec<(&Uuid, &Entry)> = Vec::with_capacity(SWEEP_CHUNK);
+        loop {
+            chunk.clear();
+            chunk.extend(entries.by_ref().take(SWEEP_CHUNK));
+            if chunk.is_empty() {
+                break;
+            }
+            for (_, entry) in &chunk {
+                prefetch(&entry.stats.state);
+            }
+            wanted_entries.clear();
+            for &(id, entry) in &chunk {
+                if entry.stats.state_among(wanted, now_ms).is_none() {
+                    continue;
+                }
+                if let Some(filter) = &filter {
+                    filter.prefetch(&entry.item);
+                }
+                wanted_entries.push((id, entry));
+            }
+            for &(id, entry) in &wanted_entries {
+                if filter.as_ref().is_some_and(|f| !f.matches(&entry.item)) {
+                    continue;
+                }
+                total += 1;
+                let key = key(id);
+                if after.is_some_and(|after| key <= after) {
+                    continue;
+                }
+                if page.len() < query.limit {
+                    page.push(key);
+                } else if let Some(mut last) = page.peek_mut()
+                    && key < *last
+                {
+                    *last = key;
+                }
+            }
+        }
+        let ids = page
+            .into_sorted_vec()
+            .into_iter()
+            .map(|key| Uuid::from_u128(if descending { !key } else { key }))
+            .collect();
+        StatePage { ids, total }
     }
 
     /// Return an item to the queue after a check, and publish when its next one
@@ -3099,5 +3409,239 @@ mod tests {
         assert_eq!(failed["total_failures"], 1);
         assert_eq!(failed["total_records"], 169);
         assert!(failed.get("next_check_unix_ms").is_none());
+    }
+
+    fn state_query(states: &[ItemState]) -> StateQuery {
+        StateQuery {
+            states: states.to_vec(),
+            limit: usize::MAX,
+            ..Default::default()
+        }
+    }
+
+    /// Insert `item` and leave it failing.
+    fn insert_failing(cache: &mut Item, item: ItemConfig) -> Uuid {
+        let id = item.id;
+        cache.insert(item);
+        cache.stats(&id).unwrap().record_failure(
+            failure(FailureKind::Timeout, "slow"),
+            StdDuration::ZERO,
+            0,
+            false,
+            0,
+        );
+        id
+    }
+
+    #[test]
+    fn by_state_matches_the_state_an_item_reads_as() {
+        let mut cache = Item::new();
+        let mut add = |item: ItemConfig| {
+            let id = item.id;
+            cache.insert(item);
+            (id, cache.stats(&id).unwrap())
+        };
+        let (never, _) = add(dummy_item(Schedule::Never));
+        let (ok, stats) = add(dummy_item(Schedule::Never));
+        stats.record_success(1_000, StdDuration::ZERO, 3);
+        let (failing, stats) = add(dummy_item(Schedule::Never));
+        stats.record_failure(
+            failure(FailureKind::Unreachable, "down"),
+            StdDuration::ZERO,
+            0,
+            false,
+            0,
+        );
+        let (retrying, stats) = add(dummy_item(Schedule::Never));
+        stats.record_failure(
+            failure(FailureKind::Timeout, "slow"),
+            StdDuration::ZERO,
+            1,
+            true,
+            0,
+        );
+        // Stored as retrying, but the retry is overdue: it reads as stale.
+        let (overdue, stats) = add(dummy_item(Schedule::Never));
+        stats.set_next_check(1_000, 2_000);
+        stats.record_failure(
+            failure(FailureKind::Timeout, "slow"),
+            StdDuration::ZERO,
+            1,
+            true,
+            0,
+        );
+        // Stored as ok, but quiet for longer than its `expect_every`.
+        let (quiet, stats) = add(listener_item(Some(60)));
+        stats.record_ingest(1_000, 3);
+
+        let now_ms = 100_000;
+        let found = |states: &[ItemState]| cache.by_state(&state_query(states), now_ms);
+        let sorted = |mut ids: Vec<Uuid>| {
+            ids.sort();
+            ids
+        };
+        assert_eq!(found(&[ItemState::NeverRan]).ids, vec![never]);
+        assert_eq!(found(&[ItemState::Ok]).ids, vec![ok]);
+        assert_eq!(found(&[ItemState::Failing]).ids, vec![failing]);
+        assert_eq!(found(&[ItemState::Retrying]).ids, vec![retrying]);
+        assert_eq!(found(&[ItemState::Stale]).ids, sorted(vec![overdue, quiet]));
+        let failed = found(&[ItemState::Failing, ItemState::Retrying]);
+        assert_eq!(failed.ids, sorted(vec![failing, retrying]));
+        assert_eq!(failed.total, 2);
+        assert_eq!(found(&[]), StatePage::default());
+
+        // The same clock decides for the sweep and for a snapshot.
+        for id in [never, ok, failing, retrying, overdue, quiet] {
+            let stats = cache.stats(&id).unwrap();
+            assert_eq!(
+                stats.state_at(now_ms),
+                stats.snapshot_at(clock(now_ms)).state
+            );
+        }
+    }
+
+    #[test]
+    fn by_state_applies_every_item_filter() {
+        let mut cache = Item::new();
+        let (endpoint_id, listener_id, processor_id) =
+            (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let mut plain = dummy_item(Schedule::Never);
+        plain.name = "ifHCInOctets".into();
+        let host_id = plain.host_id;
+        let plain = insert_failing(&mut cache, plain);
+        let wired = insert_failing(
+            &mut cache,
+            dummy_item(Schedule::Never)
+                .with_endpoint_id(Some(endpoint_id))
+                .with_listener_id(Some(listener_id))
+                .with_processors(vec![processor_id]),
+        );
+        // A listener item never fails by itself; the state is forced so the
+        // kind filter has two kinds to tell apart.
+        let listener = insert_failing(&mut cache, listener_item(None));
+
+        let found = |edit: fn(&mut StateQuery, [Uuid; 4])| {
+            let mut query = state_query(&[ItemState::Failing]);
+            edit(
+                &mut query,
+                [host_id, endpoint_id, listener_id, processor_id],
+            );
+            cache.by_state(&query, 0)
+        };
+        let all = found(|_, _| {});
+        assert_eq!(all.total, 3);
+
+        assert_eq!(found(|q, ids| q.host_ids = vec![ids[0]]).ids, vec![plain]);
+        assert_eq!(
+            found(|q, ids| q.endpoint_ids = vec![ids[1]]).ids,
+            vec![wired]
+        );
+        assert_eq!(
+            found(|q, ids| q.listener_ids = vec![ids[2]]).ids,
+            vec![wired]
+        );
+        assert_eq!(
+            found(|q, ids| q.processor_id = Some(ids[3])).ids,
+            vec![wired]
+        );
+        assert_eq!(found(|q, _| q.name = Some("HCIN".into())).ids, vec![plain]);
+        assert_eq!(
+            found(|q, _| q.kinds = vec![item::ItemKind::Listener]).ids,
+            vec![listener]
+        );
+        // Filters add up, and the total counts what passed them all.
+        let both = found(|q, ids| {
+            q.host_ids = vec![ids[0]];
+            q.endpoint_ids = vec![ids[1]];
+        });
+        assert_eq!(both, StatePage::default());
+
+        let mut query = state_query(&[ItemState::Failing]);
+        query.item_ids = vec![wired, listener, Uuid::now_v7()];
+        let page = cache.by_state(&query, 0);
+        assert_eq!((page.ids, page.total), (vec![wired, listener], 2));
+    }
+
+    #[test]
+    fn a_name_is_matched_whatever_the_case() {
+        let name_contains = |name: &str, needle: &str| NameNeedle::new(needle).matches(name);
+        assert!(name_contains("ifHCInOctets.7", "hcin"));
+        assert!(name_contains("ifHCInOctets.7", "HCIN"));
+        assert!(name_contains("ifHCInOctets.7", "octets.7"));
+        assert!(name_contains("ifHCInOctets.7", "ifhc"));
+        assert!(name_contains("ifHCInOctets.7", "ifhcinoctets.7"));
+        assert!(name_contains("ifHCInOctets.7", "7"));
+        assert!(name_contains("ifHCInOctets.7", ""));
+        assert!(name_contains("", ""));
+        assert!(!name_contains("ifHCInOctets.7", "octets.8"));
+        assert!(!name_contains("cpu", "cpu0"));
+        assert!(!name_contains("", "cpu"));
+        // The anchor byte is found where no window matches, before one that does.
+        assert!(name_contains("a.b.c.d.e", "d.e"));
+        assert!(name_contains("x.x.x.xy", ".xy"));
+        assert!(!name_contains("a.b.c.d.e", "d.f"));
+        assert!(!name_contains("....", ".a"));
+        // Not ASCII: the slow path, same answer.
+        assert!(name_contains("Température CPU", "température"));
+        assert!(name_contains("TEMPÉRATURE", "température"));
+        assert!(!name_contains("Température", "pression"));
+        assert!(!name_contains("temperature", "température"));
+    }
+
+    /// Against the plain definition, on every needle cut out of every name.
+    #[test]
+    fn a_name_search_agrees_with_lowering_both_sides() {
+        let names = [
+            "ifHCInOctets.17",
+            "Eth1/0/1 in.errors",
+            "aAaAab",
+            "..--..",
+            "é.É",
+            "",
+        ];
+        for name in names {
+            for other in names {
+                let chars: Vec<char> = other.chars().collect();
+                for from in 0..=chars.len() {
+                    for to in from..=chars.len() {
+                        let needle: String = chars[from..to].iter().collect();
+                        assert_eq!(
+                            NameNeedle::new(&needle).matches(name),
+                            name.to_lowercase().contains(&needle.to_lowercase()),
+                            "{needle:?} in {name:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn by_state_orders_cuts_and_resumes_by_id() {
+        let mut cache = Item::new();
+        let mut ids: Vec<Uuid> = (0..5)
+            .map(|_| insert_failing(&mut cache, dummy_item(Schedule::Never)))
+            .collect();
+        ids.sort();
+
+        let page = |limit: usize, after: Option<Uuid>, descending: bool| {
+            let mut query = state_query(&[ItemState::Failing]);
+            (query.limit, query.after, query.descending) = (limit, after, descending);
+            cache.by_state(&query, 0)
+        };
+        // The total counts every match, whatever the cut and the cursor.
+        let first = page(2, None, false);
+        assert_eq!((first.ids, first.total), (ids[..2].to_vec(), 5));
+        let next = page(2, Some(ids[1]), false);
+        assert_eq!((next.ids, next.total), (ids[2..4].to_vec(), 5));
+        assert_eq!(page(2, Some(ids[3]), false).ids, vec![ids[4]]);
+        assert!(page(2, Some(ids[4]), false).ids.is_empty());
+
+        assert_eq!(page(2, None, true).ids, vec![ids[4], ids[3]]);
+        assert_eq!(page(2, Some(ids[3]), true).ids, vec![ids[2], ids[1]]);
+        assert!(page(2, Some(ids[0]), true).ids.is_empty());
+
+        let none = page(0, None, false);
+        assert_eq!((none.ids, none.total), (vec![], 5));
     }
 }

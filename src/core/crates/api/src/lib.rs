@@ -168,6 +168,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route("/templates/unapply", post(templates::unapply_template))
         // Items
         .route("/items", get(items::list_items))
+        .route("/items/by-state", get(items::list_items_by_state))
         .route(
             "/items/template/{template_id}",
             post(items::create_template_item),

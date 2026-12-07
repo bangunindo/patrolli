@@ -223,32 +223,8 @@ pub struct ListItemResponse {
     pub total: u32,
 }
 
-/// List all items
-///
-/// Returns all items from the database
-#[utoipa::path(
-	get,
-	path = "/items",
-	params(ListItemParams),
-	responses(
-		(status = 200, description = "List of items", body = ResponseData<ListItemResponse>),
-		(status = 500, description = "Internal server error", body = ResponseError)
-	),
-	tag = "items",
-    security(
-        ("bearerAuth" = [])
-    )
-)]
-#[allow(deprecated)]
-pub async fn list_items(
-    State(state): State<Arc<AppState>>,
-    ApiQuery(params): ApiQuery<ListItemParams>,
-) -> Result<ResponseData<ListItemResponse>, ResponseError> {
-    let client = state.db_pool.get().await.ctx("get database connection")?;
-
-    let mut query_params = ItemParams::new();
-    query_params.with_monitored_by(params.monitored_by);
-    query_params.with_columns(vec![
+pub(super) fn list_columns() -> Vec<ItemColumn> {
+    vec![
         ItemColumn::ItemId,
         ItemColumn::HostTemplateId,
         ItemColumn::TemplateItemId,
@@ -285,7 +261,76 @@ pub async fn list_items(
         ItemColumn::RootItemId,
         ItemColumn::RootTemplateId,
         ItemColumn::RootTemplateName,
-    ]);
+    ]
+}
+
+/// Run an item list query and parse its rows.
+pub(super) async fn fetch_rows(
+    client: &tokio_postgres::Client,
+    query_params: ItemParams,
+) -> Result<Vec<ListItemResponseInner>, ResponseError> {
+    let (sql, values) = items(query_params).build_postgres(PostgresQueryBuilder);
+    let rows = client
+        .query(sql.as_str(), &values.as_params())
+        .await
+        .ctx("execute item list query")?;
+    let items_result: Result<Vec<ListItemResponseInner>, Box<dyn std::error::Error>> =
+        rows.iter().map(ListItemResponseInner::try_from).collect();
+    items_result.ctx("parse item rows")
+}
+
+/// List all items
+///
+/// Returns all items from the database
+#[utoipa::path(
+	get,
+	path = "/items",
+	params(ListItemParams),
+	responses(
+		(status = 200, description = "List of items", body = ResponseData<ListItemResponse>),
+		(status = 500, description = "Internal server error", body = ResponseError)
+	),
+	tag = "items",
+    security(
+        ("bearerAuth" = [])
+    )
+)]
+#[allow(deprecated)]
+pub async fn list_items(
+    State(state): State<Arc<AppState>>,
+    ApiQuery(params): ApiQuery<ListItemParams>,
+) -> Result<ResponseData<ListItemResponse>, ResponseError> {
+    let collect_stats = params.collect_item_stats.unwrap_or(false);
+    let (mut item_rows, total) = list_from_database(&state, params).await?;
+
+    // Collect item stats from peers
+    if collect_stats && !item_rows.is_empty() {
+        let mut collected_item_stats =
+            collect_item_stats(state, item_rows.iter().map(|r| r.item_id).collect()).await;
+
+        for row in item_rows.iter_mut() {
+            row.stats = collected_item_stats.remove(&row.item_id);
+        }
+    }
+
+    Ok(
+        ResponseData::from_status(StatusCode::OK).with_data(ListItemResponse {
+            items: item_rows,
+            total,
+        }),
+    )
+}
+
+/// The page of a list the database filters, orders and counts by itself.
+async fn list_from_database(
+    state: &AppState,
+    params: ListItemParams,
+) -> Result<(Vec<ListItemResponseInner>, u32), ResponseError> {
+    let client = state.db_pool.get().await.ctx("get database connection")?;
+
+    let mut query_params = ItemParams::new();
+    query_params.with_monitored_by(params.monitored_by);
+    query_params.with_columns(list_columns());
 
     let mut filters = Vec::new();
     let mut filters_last = Vec::new();
@@ -408,18 +453,7 @@ pub async fn list_items(
         .with_limit(params.limit)
         .with_offset(params.offset);
 
-    let item_query = items(query_params);
-    let (sql, values) = item_query.build_postgres(PostgresQueryBuilder);
-
-    let rows = client
-        .query(sql.as_str(), &values.as_params())
-        .await
-        .ctx("execute item list query")?;
-
-    let items_result: Result<Vec<ListItemResponseInner>, Box<dyn std::error::Error>> =
-        rows.iter().map(ListItemResponseInner::try_from).collect();
-
-    let mut item_rows: Vec<ListItemResponseInner> = items_result.ctx("parse item rows")?;
+    let item_rows = fetch_rows(&client, query_params).await?;
 
     // Get total count
     let count_query_result = items(count_params);
@@ -437,20 +471,5 @@ pub async fn list_items(
         .try_into()
         .ctx("total count overflow")?;
 
-    // Collect item stats from peers
-    if params.collect_item_stats.unwrap_or(false) && !item_rows.is_empty() {
-        let mut collected_item_stats =
-            collect_item_stats(state, item_rows.iter().map(|r| r.item_id).collect()).await;
-
-        for row in item_rows.iter_mut() {
-            row.stats = collected_item_stats.remove(&row.item_id);
-        }
-    }
-
-    Ok(
-        ResponseData::from_status(StatusCode::OK).with_data(ListItemResponse {
-            items: item_rows,
-            total,
-        }),
-    )
+    Ok((item_rows, total))
 }

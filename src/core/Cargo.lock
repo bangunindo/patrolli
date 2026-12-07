@@ -5129,6 +5129,7 @@ dependencies = [
  "http-serde",
  "ipnet",
  "lz4_flex",
+ "memchr",
  "mib-rs",
  "moka",
  "netflow_parser",

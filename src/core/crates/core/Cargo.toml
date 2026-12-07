@@ -33,6 +33,7 @@ futures.workspace = true
 hashbrown = "0.17.2"
 http.workspace = true
 lz4_flex.workspace = true
+memchr.workspace = true
 mib-rs = "0.10.0"
 moka.workspace = true
 netflow_parser.workspace = true
@@ -116,4 +117,8 @@ harness = false
 
 [[bench]]
 name = "bench_lookup_prefix"
+harness = false
+
+[[bench]]
+name = "bench_item_sweep"
 harness = false
