@@ -138,12 +138,17 @@ pub(super) async fn local(
     }
     query.limit = query.limit.min(MAX_LIMIT);
     let items = cache.item.clone();
-    let _one_at_a_time = SWEEP.lock().await;
+    let one_at_a_time = SWEEP.lock().await;
     // One clock for the whole sweep: `Stale` is derived from it.
     let now_ms = patrolli::common::now().timestamp_millis();
-    tokio::task::spawn_blocking(move || items.read().by_state(&query, now_ms))
-        .await
-        .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        // Held by the sweep itself: a caller that goes away must not free the
+        // slot while the sweep it started still runs.
+        let _one_at_a_time = one_at_a_time;
+        items.read().by_state(&query, now_ms)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 pub(super) fn to_response(node_id: Uuid, page: StatePage) -> v1::ItemsByStateResponse {
