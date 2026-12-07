@@ -18,6 +18,9 @@ FROM nginx:1.30-alpine AS production-stage
 LABEL org.opencontainers.image.source="https://github.com/bangunindo/patrolli" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
+# The base image's welcome page would answer /index.html.
+RUN rm /usr/share/nginx/html/index.html
+
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build-stage /app/.vitepress/dist /usr/share/nginx/html/docs
 
