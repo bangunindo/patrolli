@@ -5,7 +5,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { addUtcMinutes, formatUtcDate, parseUtcDate } from '@/app/helpers/date.helper'
+import {
+	addUtcMinutes,
+	formatUtcDate,
+	formatUtcTime,
+	parseUtcDate
+} from '@/app/helpers/date.helper'
 import { parse_activity_window, type ActivityState } from '@/app/helpers/itemstats.helper'
 import type { ActivityBucket } from '@@/shared/types/item.type'
 import { computed, ref } from 'vue'
@@ -71,9 +76,9 @@ const activityBuckets = computed<ActivityBucket[]>(() => {
 			step: index,
 			time: item.time,
 			state: item.state,
-			startTime: formatUtcDate(start, 'HH:mm'),
-			endTime: formatUtcDate(end, 'HH:mm'),
-			timeLabel: `${formatUtcDate(start, 'dd MMM HH:mm')} – ${formatUtcDate(end, 'HH:mm')}`
+			startTime: formatUtcTime(start),
+			endTime: formatUtcTime(end),
+			timeLabel: `${formatUtcDate(start)} – ${formatUtcTime(end)}`
 		}
 	})
 })
@@ -222,7 +227,7 @@ const hoveredBucket = ref<ActivityBucket | null>(null)
 			<!-- Hover Tooltip (shown in expanded mode) -->
 			<div
 				v-if="isExpanded && hoveredBucket"
-				class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-800 text-white dark:bg-slate-100 dark:text-slate-900 text-xs font-mono shadow-md animate-in fade-in duration-150"
+				class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-800 text-white dark:bg-slate-100 dark:text-slate-900 text-xs font-mono shadow-md animate-in fade-in duration-150"
 			>
 				<span>{{ hoveredBucket.timeLabel }}</span>
 				<span class="font-bold flex items-center gap-1.5">

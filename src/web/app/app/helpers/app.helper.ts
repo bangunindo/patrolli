@@ -6,6 +6,18 @@ import { useAppStore } from '@/stores/app.store'
 import { getActivePinia } from 'pinia'
 import { formatClusterOptions } from '@/app/api/clusters.api'
 
+const URL_PROTOCOL_RE = /^(https?|wss?):\/\//i
+
+function encodeSinglePathSegment(segment: string): string {
+	const cleaned = segment.replace(/^\/+|\/+$/g, '')
+	if (!cleaned) return ''
+	try {
+		return encodeURIComponent(decodeURIComponent(cleaned))
+	} catch {
+		return encodeURIComponent(cleaned)
+	}
+}
+
 export default {
 	parseClustersFromSource() {
 		const config = typeof window !== 'undefined' ? window.__APP_CONFIG__ : undefined
@@ -120,5 +132,83 @@ export default {
 		}
 		const clusterUrl = this.getClusterValue(clusterName)
 		return clusterUrl ? [clusterUrl] : undefined
+	},
+
+	resolveClusterBffPrefix(rawCluster?: string | (string | null)[] | null): string {
+		const normalized = this.normalizeClusterParam(rawCluster)
+		const fallback =
+			normalized || this.getDefaultClusterValue() || this.getBaseURLs()[0]?.value || ''
+		const trimmed = String(fallback).trim()
+		if (!trimmed) return ''
+
+		const clusters = this.getBaseURLs()
+		const findCluster = (candidate: string) => {
+			const noTrailing = candidate.replace(/\/+$/, '')
+			const cleanKey = noTrailing.replace(/^\/+/, '')
+			return clusters.find((c) => {
+				const valueNoTrailing = c.value.replace(/\/+$/, '')
+				return (
+					c.name === candidate ||
+					c.name === noTrailing ||
+					c.name === cleanKey ||
+					c.alias === candidate ||
+					c.alias === noTrailing ||
+					c.alias === cleanKey ||
+					c.label === candidate ||
+					c.label === noTrailing ||
+					c.label === cleanKey ||
+					c.value === candidate ||
+					valueNoTrailing === noTrailing ||
+					c.value === cleanKey
+				)
+			})
+		}
+
+		const formatMatchedCluster = (matched: ReturnType<typeof findCluster>): string => {
+			if (!matched) return ''
+			const valueNoTrailing = matched.value.replace(/\/+$/, '')
+			const rawSegment = URL_PROTOCOL_RE.test(valueNoTrailing)
+				? matched.name || matched.alias || ''
+				: valueNoTrailing
+			const encoded = encodeSinglePathSegment(rawSegment)
+			return encoded ? `/${encoded}` : ''
+		}
+
+		const directMatch = findCluster(trimmed)
+		if (directMatch) {
+			return formatMatchedCluster(directMatch)
+		}
+
+		if (URL_PROTOCOL_RE.test(trimmed)) {
+			try {
+				const parsed = new URL(trimmed)
+				const pathPart = parsed.pathname.replace(/^\/+|\/+$/g, '')
+				if (!pathPart) return ''
+
+				const matchedByPath = findCluster(pathPart)
+				if (matchedByPath) {
+					return formatMatchedCluster(matchedByPath)
+				}
+
+				const firstSegment = pathPart.split('/').find(Boolean) ?? ''
+				const matchedByFirst = firstSegment ? findCluster(firstSegment) : undefined
+				if (matchedByFirst) {
+					return formatMatchedCluster(matchedByFirst)
+				}
+
+				const encoded = encodeSinglePathSegment(firstSegment)
+				return encoded ? `/${encoded}` : ''
+			} catch {
+				return ''
+			}
+		}
+
+		const firstSegment =
+			trimmed
+				.replace(/^\/+|\/+$/g, '')
+				.split('/')
+				.find(Boolean) ?? ''
+		const encoded = encodeSinglePathSegment(firstSegment)
+		return encoded ? `/${encoded}` : ''
 	}
 }

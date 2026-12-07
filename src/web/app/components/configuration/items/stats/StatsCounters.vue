@@ -38,13 +38,13 @@ const totalDroppedFormatted = computed(() => props.totalDropped.toLocaleString()
 
 const sinceFormatted = computed(() => {
 	if (!props.since) return null
-	return formatUtcDateTimeWithRelative(props.since, 'dd MMM yyyy, HH:mm:ss', null as any)
+	return formatUtcDateTimeWithRelative(props.since, undefined, '') || null
 })
 </script>
 
 <template>
 	<div class="flex flex-col gap-2">
-		<div class="flex items-center justify-between">
+		<div class="flex flex-col gap-0.5">
 			<span
 				class="text-[11px] font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400"
 			>
