@@ -23,6 +23,7 @@ export declare interface IAuthResponse extends IBaseResponse {
 	data: {
 		expires_in?: number
 		user?: IAuthUser
+		auth_provider?: AuthProvider
 	}
 }
 

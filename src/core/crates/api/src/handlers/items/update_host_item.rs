@@ -15,7 +15,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use patrolli::config::item::{Config, Item, ItemKind, Schedule};
+use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostTemplates, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -35,24 +35,32 @@ pub struct UpdateHostItemRequest {
     pub name: String,
     pub schedule: String,
     pub timeout_ms: i32,
+    /// How a failed check is retried. Null takes the defaults.
+    #[serde(default)]
+    pub retry: Option<Retry>,
     pub config: Config,
     pub labels: serde_json::Value,
 }
 
 impl UpdateHostItemRequest {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&mut self) -> anyhow::Result<()> {
         let mut item = Item::new(
             Uuid::now_v7(), // placeholder
             self.name.to_smolstr(),
-            self.endpoint_id,
             Uuid::now_v7(), // placeholder
-            Schedule::from_str(&self.schedule)?,
-            self.listener_id,
-            Duration::from_millis(self.timeout_ms as u64),
-            vec![],
             self.config.clone(),
-        );
+        )
+        .with_endpoint_id(self.endpoint_id)
+        .with_listener_id(self.listener_id)
+        .with_schedule(Schedule::from_str(&self.schedule)?)
+        .with_timeout(Duration::from_millis(self.timeout_ms as u64))
+        .with_retry(self.retry.unwrap_or_default());
         item.validate()?;
+        // What is stored and answered is the normalized retry. Null stays
+        // null: it is the defaults, or the template item's.
+        if self.retry.is_some() {
+            self.retry = Some(item.retry);
+        }
 
         if self.name.trim().is_empty() {
             anyhow::bail!("Item name cannot be empty");
@@ -91,7 +99,7 @@ impl UpdateHostItemRequest {
 pub async fn update_host_item(
     State(state): State<Arc<AppState>>,
     Path(item_id): Path<Uuid>,
-    Json(payload): Json<UpdateHostItemRequest>,
+    Json(mut payload): Json<UpdateHostItemRequest>,
 ) -> Result<ResponseData<UpdateHostItemRequest>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 
@@ -158,6 +166,10 @@ pub async fn update_host_item(
         .value(Items::Name, payload.name.clone())
         .value(Items::Schedule, payload.schedule.clone())
         .value(Items::TimeoutMs, payload.timeout_ms)
+        .value(
+            Items::Retry,
+            crate::handlers::items::retry_value(payload.retry).ctx("serialize retry")?,
+        )
         .value(Items::LastUpdated, now)
         .value(
             Items::Config,

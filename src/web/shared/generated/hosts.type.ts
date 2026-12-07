@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.5
+ * OpenAPI spec version: 0.1.0-beta.16
  */
 import * as zod from 'zod'
 
@@ -25,6 +25,24 @@ export const listHostsQueryLimitMin = 0
 export const listHostsQueryOffsetMin = 0
 
 export const ListHostsQueryParams = zod.object({
+	adm_status: zod
+		.int()
+		.optional()
+		.describe(
+			'Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.'
+		),
+	labels: zod
+		.string()
+		.optional()
+		.describe(
+			'JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.'
+		),
+	template_ids: zod
+		.array(zod.uuid())
+		.optional()
+		.describe(
+			'Return hosts using any of these templates, preserving the complete template list.'
+		),
 	host_ids: zod.array(zod.uuid()).optional(),
 	name: zod.string().optional(),
 	monitored_by: zod.uuid().optional(),

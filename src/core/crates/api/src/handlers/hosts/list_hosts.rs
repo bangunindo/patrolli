@@ -4,6 +4,7 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::handlers::list_filters::LabelFilter;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{extract::State, http::StatusCode};
@@ -43,6 +44,7 @@ pub struct ResponseHost {
     #[serde(serialize_with = "serialize_utc_as_local")]
     pub last_updated: DateTime<Utc>,
     pub monitored_by: Option<Uuid>,
+    pub sticky_monitored_by: bool,
     pub monitored_by_node_name: Option<String>,
     #[schema(value_type = Vec<ResponseHostTemplate>)]
     pub templates: Json<Vec<ResponseHostTemplate>>,
@@ -71,6 +73,14 @@ impl From<HostOrderBy> for ColumnRef {
 #[derive(Clone, Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListHostParams {
+    /// Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.
+    #[param(value_type = Option<i16>)]
+    pub adm_status: Option<AdmStatus>,
+    /// JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.
+    #[param(value_type = Option<String>)]
+    pub labels: Option<LabelFilter>,
+    /// Return hosts using any of these templates, preserving the complete template list.
+    pub template_ids: Option<Vec<Uuid>>,
     pub host_ids: Option<Vec<Uuid>>,
     pub name: Option<String>,
     pub monitored_by: Option<Uuid>,
@@ -204,6 +214,7 @@ pub async fn list_hosts(
             (Hosts::Table, Hosts::Labels),
             (Hosts::Table, Hosts::LastUpdated),
             (Hosts::Table, Hosts::MonitoredBy),
+            (Hosts::Table, Hosts::StickyMonitoredBy),
         ])
         .expr_as(
             Func::coalesce(vec![
@@ -247,6 +258,25 @@ pub async fn list_hosts(
             TEMPLATE_AGG_CTE,
             Expr::col((TEMPLATE_AGG_CTE, "host_id")).eq(Expr::col((Hosts::Table, Hosts::HostId))),
         );
+
+    if let Some(adm_status) = params.adm_status {
+        query.and_where(Expr::col((Hosts::Table, Hosts::AdmStatus)).eq(adm_status as i16));
+    }
+
+    if let Some(labels) = &params.labels
+        && let Some(predicate) = labels.contains(Expr::col((Hosts::Table, Hosts::Labels)))
+    {
+        query.and_where(predicate);
+    }
+
+    if let Some(template_ids) = &params.template_ids {
+        let matching_hosts = DbQuery::select()
+            .column(HostTemplates::HostId)
+            .from(HostTemplates::Table)
+            .and_where(Expr::col(HostTemplates::TemplateId).is_in(template_ids.clone()))
+            .to_owned();
+        query.and_where(Expr::col((Hosts::Table, Hosts::HostId)).in_subquery(matching_hosts));
+    }
 
     // Apply name filter if provided
     if let Some(name) = &params.name {
@@ -306,12 +336,15 @@ pub async fn list_hosts(
                 host_id: row.try_get(1)?,
                 name: row.try_get(2)?,
                 adm_status: row.try_get::<_, i16>(3)?.try_into()?,
-                labels: row.try_get(4)?,
+                labels: row
+                    .try_get::<_, Option<serde_json::Value>>(4)?
+                    .unwrap_or_default(),
                 last_updated: row.try_get(5)?,
                 monitored_by: row.try_get(6)?,
-                item_count: row.try_get(7)?,
-                templates: row.try_get(8)?,
-                monitored_by_node_name: row.try_get(9)?,
+                sticky_monitored_by: row.try_get(7)?,
+                item_count: row.try_get(8)?,
+                templates: row.try_get(9)?,
+                monitored_by_node_name: row.try_get(10)?,
             })
         })
         .collect();

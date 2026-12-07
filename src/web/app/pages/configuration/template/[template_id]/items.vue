@@ -24,15 +24,13 @@ function goBack() {
 	router.go(-1)
 }
 
+const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
+
 const templateId = route.params.template_id as string
 templateItemsStore.setTemplateId(templateId)
 
 onMounted(() => {
-	const clusterName = route.query.cluster as string
-	const clusterUrl = appHelper.getClusterValue(clusterName)
-	const urls = clusterUrl ? [clusterUrl] : undefined
-
-	templateItemsStore.fetchTemplate(urls)
+	templateItemsStore.fetchTemplate(getClusterUrls())
 })
 
 onUnmounted(() => {

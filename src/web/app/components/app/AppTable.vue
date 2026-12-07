@@ -6,7 +6,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { computed, ref, unref, watch } from 'vue'
+import { ScrollAreaCorner, ScrollAreaRoot, ScrollAreaViewport } from 'reka-ui'
 import AppLoading from '@/components/app/loading/AppLoading.vue'
+import { ScrollBar } from '@/components/ui/scroll-area'
 
 type TAlign = 'left' | 'center' | 'right'
 type TLoadingPosition = 'top' | 'bottom'
@@ -22,7 +24,6 @@ interface ITableColumn {
 
 const selected = defineModel<any[]>('selected', { default: () => [] })
 
-// 1. Add emit 'update:sort'
 const emits = defineEmits(['update:page', 'update:sort'])
 
 const props = withDefaults(
@@ -31,6 +32,7 @@ const props = withDefaults(
 		data?: any[]
 		datas?: any[]
 		loading?: boolean
+		hasError?: boolean
 		pagination?: any
 		noPagination?: boolean
 		loadingPosition?: TLoadingPosition
@@ -39,6 +41,10 @@ const props = withDefaults(
 		selectionKey?: string
 		entityLabel?: string
 		hidePaginationInfo?: boolean
+		pageSizeOptions?: number[]
+		hidePageSizeSelector?: boolean
+		sortKey?: string | null
+		sortOrder?: TSortOrder
 	}>(),
 	{
 		columns: () => [
@@ -48,13 +54,18 @@ const props = withDefaults(
 			}
 		],
 		loading: false,
+		hasError: false,
 		noPagination: false,
 		loadingPosition: 'bottom',
 		useAction: true,
 		useSelection: false,
 		selectionKey: 'id',
 		entityLabel: 'items',
-		hidePaginationInfo: false
+		hidePaginationInfo: false,
+		pageSizeOptions: () => [10, 25, 50, 100],
+		hidePageSizeSelector: false,
+		sortKey: undefined,
+		sortOrder: undefined
 	}
 )
 
@@ -63,11 +74,21 @@ const tableData = computed(() => {
 	return Array.isArray(raw) ? raw : []
 })
 
-// 2. State to track sort column & direction
-const currentSortKey = ref<string | null>(null)
-const currentSortOrder = ref<TSortOrder>(null)
+const currentSortKey = ref<string | null>(props.sortKey ?? null)
+const currentSortOrder = ref<TSortOrder>(props.sortOrder ?? null)
 
-// 3. Function to handle click on sortable column headers
+watch(
+	() => [props.sortKey, props.sortOrder] as const,
+	([nextKey, nextOrder]) => {
+		if (nextKey !== undefined) {
+			currentSortKey.value = nextKey ?? null
+		}
+		if (nextOrder !== undefined) {
+			currentSortOrder.value = nextOrder ?? null
+		}
+	}
+)
+
 const handleSort = (column: ITableColumn) => {
 	if (!column.sortable) return
 
@@ -217,6 +238,25 @@ const currentPage = computed(() => {
 })
 const rowsPerPage = computed(() => Number(props.pagination?.rows ?? props.pagination?.limit ?? 10))
 
+const normalizedPageSizeOptions = computed(() => {
+	const set = new Set(props.pageSizeOptions.filter((n) => Number.isFinite(n) && n > 0))
+	if (rowsPerPage.value > 0) {
+		set.add(rowsPerPage.value)
+	}
+	return Array.from(set).sort((a, b) => a - b)
+})
+
+const updateRowsPerPage = (value: unknown) => {
+	const nextRows = Number(value)
+	if (!Number.isFinite(nextRows) || nextRows <= 0 || nextRows === rowsPerPage.value) return
+	internalCurrentPage.value = 1
+	emits('update:page', {
+		limit: nextRows,
+		offset: 0,
+		page: 1
+	})
+}
+
 const fromRecord = computed(() => {
 	if (totalRecords.value === 0) return 0
 	return (currentPage.value - 1) * rowsPerPage.value + 1
@@ -227,197 +267,235 @@ const toRecord = computed(() => {
 	return Math.min(currentPage.value * rowsPerPage.value, totalRecords.value)
 })
 
-watch([() => totalRecords.value, () => rowsPerPage.value], ([total, rows]) => {
-	if (total > 0 && rows > 0) {
-		const maxPage = Math.ceil(total / rows)
-		if (currentPage.value > maxPage) {
-			updatePage(maxPage, props.pagination)
+watch(
+	[() => totalRecords.value, () => rowsPerPage.value, () => props.loading, () => props.hasError],
+	([total, rows, isLoading, hasError]) => {
+		if (isLoading || hasError) return
+		if (total > 0 && rows > 0) {
+			const maxPage = Math.ceil(total / rows)
+			if (currentPage.value > maxPage) {
+				updatePage(maxPage, props.pagination)
+			}
+		} else if (total === 0 && currentPage.value > 1) {
+			updatePage(1, props.pagination)
 		}
-	} else if (total === 0 && currentPage.value > 1) {
-		updatePage(1, props.pagination)
 	}
-})
+)
 </script>
 
 <template>
-	<section class="patrolli-table w-full">
-		<div
-			class="patrolli-table-container w-full overflow-x-auto rounded-lg border border-[#D8D9DB] dark:border-border bg-white dark:bg-card shadow-xs"
+	<section class="patrolli-table w-full flex flex-col min-h-0">
+		<ScrollAreaRoot
+			class="patrolli-table-container viewport-lock-table relative w-full overflow-hidden flex flex-col min-h-0 max-h-[65dvh] rounded-lg border border-[#D8D9DB] dark:border-border bg-white dark:bg-card shadow-xs"
 		>
-			<table class="w-full caption-bottom text-sm border-collapse">
-				<thead
-					class="bg-[#F8FAFC] dark:bg-slate-900/60 border-b border-[#D8D9DB] dark:border-border"
-				>
-					<tr class="border-b border-[#D8D9DB] dark:border-border">
-						<th v-if="useSelection" class="w-12 px-4 py-3 text-center align-middle">
-							<div class="flex items-center justify-center">
-								<UiCheckbox
-									ref="headerCheckboxRef"
-									:class="{ 'is-indeterminate': isIndeterminate }"
-									:checked="isIndeterminate ? 'indeterminate' : isSelectedAll"
-									@update:checked="onToggleSelectAll"
-								/>
-							</div>
-						</th>
-
-						<template v-for="column in columns" :key="column.key">
-							<th
-								class="px-4 py-3 text-left align-middle font-semibold text-xs tracking-wider text-[#616468] dark:text-muted-foreground uppercase select-none"
-							>
-								<slot
-									:name="`head.${column.key}`"
-									:data="column"
-									:sort="() => handleSort(column)"
-								>
-									<div
-										:class="[
-											alignClassMap(column),
-											{ 'cursor-pointer select-none': column.sortable }
-										]"
-										class="flex items-center justify-between gap-2"
-										@click="handleSort(column)"
-									>
-										<div class="flex-1">
-											{{ column.title ?? column.key }}
-										</div>
-
-										<!-- Dynamic Sort Icon Indicator -->
-										<div
-											v-if="column.sortable"
-											class="inline-flex items-center"
-										>
-											<UiIcon
-												v-if="
-													currentSortKey === column.key &&
-													currentSortOrder === 'asc'
-												"
-												name="sort-ascending"
-												color="primary"
-												size="16px"
-											/>
-											<UiIcon
-												v-else-if="
-													currentSortKey === column.key &&
-													currentSortOrder === 'desc'
-												"
-												name="sort-descending"
-												color="primary"
-												size="16px"
-											/>
-											<UiIcon
-												v-else
-												name="sort"
-												size="16px"
-												class="opacity-40 hover:opacity-100 transition-opacity"
-											/>
-										</div>
-									</div>
-								</slot>
-							</th>
-						</template>
-
-						<th
-							v-if="useAction"
-							class="px-4 py-3 text-right align-middle font-semibold text-xs tracking-wider text-[#616468] dark:text-muted-foreground uppercase"
-						>
-							<slot name="head.action">
-								<div class="text-right">ACTIONS</div>
-							</slot>
-						</th>
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-[#EBEBEF] dark:divide-border/60">
-					<tr v-if="loading && loadingPosition === 'top'">
-						<td :colspan="colspanlength">
-							<AppLoading container-height="32px" />
-						</td>
-					</tr>
-
-					<template v-for="(dt, index) in tableData" :key="dt[selectionKey] || index">
-						<tr
-							class="hover:bg-slate-50/70 dark:hover:bg-muted/40 transition-colors"
-							:class="{
-								'is-selected bg-sky-50/40 dark:bg-sky-950/20': isRowSelected(dt)
-							}"
-						>
-							<td
-								v-if="useSelection"
-								class="w-12 px-4 py-3.5 text-center align-middle"
-							>
+			<ScrollAreaViewport class="w-full rounded-[inherit] flex-1 min-h-0">
+				<table class="w-full caption-bottom text-sm border-collapse">
+					<thead
+						class="bg-[#F8FAFC] dark:bg-slate-900 border-b border-[#D8D9DB] dark:border-border sticky top-0 z-10 shadow-[inset_0_-1px_0_#D8D9DB] dark:shadow-[inset_0_-1px_0_hsl(var(--border))]"
+					>
+						<tr class="border-b border-[#D8D9DB] dark:border-border">
+							<th v-if="useSelection" class="w-12 px-4 py-3 text-center align-middle">
 								<div class="flex items-center justify-center">
 									<UiCheckbox
-										:checked="isRowSelected(dt)"
-										@update:checked="(val) => onToggleRow(dt, val)"
+										ref="headerCheckboxRef"
+										:class="{ 'is-indeterminate': isIndeterminate }"
+										:checked="isIndeterminate ? 'indeterminate' : isSelectedAll"
+										@update:checked="onToggleSelectAll"
 									/>
 								</div>
-							</td>
+							</th>
 
-							<template v-for="column in props.columns" :key="column.key">
-								<td class="px-4 py-3.5 align-middle text-sm text-foreground">
-									<div :class="alignClassMap(column)">
-										<slot :name="`col.${column.key}`" :data="dt">
-											{{ dt[column.key] }}
-										</slot>
-									</div>
-								</td>
+							<template v-for="column in columns" :key="column.key">
+								<th
+									class="px-4 py-3 text-left align-middle font-semibold text-xs tracking-wider text-[#616468] dark:text-muted-foreground uppercase select-none"
+								>
+									<slot
+										:name="`head.${column.key}`"
+										:data="column"
+										:sort="() => handleSort(column)"
+									>
+										<div
+											:class="[
+												alignClassMap(column),
+												{ 'cursor-pointer select-none': column.sortable }
+											]"
+											class="flex items-center justify-between gap-2"
+											@click="handleSort(column)"
+										>
+											<div class="flex-1">
+												{{ column.title ?? column.key }}
+											</div>
+
+											<div
+												v-if="column.sortable"
+												class="inline-flex items-center"
+											>
+												<UiIcon
+													v-if="
+														currentSortKey === column.key &&
+														currentSortOrder === 'asc'
+													"
+													name="sort-ascending"
+													color="primary"
+													size="16px"
+												/>
+												<UiIcon
+													v-else-if="
+														currentSortKey === column.key &&
+														currentSortOrder === 'desc'
+													"
+													name="sort-descending"
+													color="primary"
+													size="16px"
+												/>
+												<UiIcon
+													v-else
+													name="sort"
+													size="16px"
+													class="opacity-40 hover:opacity-100 transition-opacity"
+												/>
+											</div>
+										</div>
+									</slot>
+								</th>
 							</template>
 
-							<td v-if="useAction" class="px-4 py-3.5 align-middle text-right">
-								<slot name="col.action" :data="dt">
-									<div class="text-right">Action</div>
+							<th
+								v-if="useAction"
+								class="px-4 py-3 text-right align-middle font-semibold text-xs tracking-wider text-[#616468] dark:text-muted-foreground uppercase"
+							>
+								<slot name="head.action">
+									<div class="text-right">ACTIONS</div>
+								</slot>
+							</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-[#EBEBEF] dark:divide-border/60">
+						<tr v-if="loading && loadingPosition === 'top'">
+							<td :colspan="colspanlength">
+								<AppLoading container-height="32px" />
+							</td>
+						</tr>
+
+						<template v-for="(dt, index) in tableData" :key="dt[selectionKey] || index">
+							<tr
+								class="hover:bg-slate-50/70 dark:hover:bg-muted/40 transition-colors"
+								:class="{
+									'is-selected bg-sky-50/40 dark:bg-sky-950/20': isRowSelected(dt)
+								}"
+							>
+								<td
+									v-if="useSelection"
+									class="w-12 px-4 py-3.5 text-center align-middle"
+								>
+									<div class="flex items-center justify-center">
+										<UiCheckbox
+											:checked="isRowSelected(dt)"
+											@update:checked="(val) => onToggleRow(dt, val)"
+										/>
+									</div>
+								</td>
+
+								<template v-for="column in props.columns" :key="column.key">
+									<td class="px-4 py-3.5 align-middle text-sm text-foreground">
+										<div :class="alignClassMap(column)">
+											<slot :name="`col.${column.key}`" :data="dt">
+												{{ dt[column.key] }}
+											</slot>
+										</div>
+									</td>
+								</template>
+
+								<td v-if="useAction" class="px-4 py-3.5 align-middle text-right">
+									<slot name="col.action" :data="dt">
+										<div class="text-right">Action</div>
+									</slot>
+								</td>
+							</tr>
+						</template>
+
+						<tr v-if="!loading && tableData.length === 0">
+							<td :colspan="colspanlength" class="!py-12">
+								<slot name="no-data">
+									<div
+										class="flex flex-col items-center justify-center text-slate-400 dark:text-slate-500 gap-1.5"
+									>
+										<div class="text-sm font-medium">
+											Sorry! Data not found.
+										</div>
+									</div>
 								</slot>
 							</td>
 						</tr>
-					</template>
 
-					<tr v-if="!loading && tableData.length === 0">
-						<td :colspan="colspanlength" class="!py-12">
-							<slot name="no-data">
-								<div
-									class="flex flex-col items-center justify-center text-slate-400 dark:text-slate-500 gap-1.5"
-								>
-									<div class="text-sm font-medium">Sorry! Data not found.</div>
-								</div>
-							</slot>
-						</td>
-					</tr>
+						<tr v-if="loading && loadingPosition === 'bottom'">
+							<td :colspan="colspanlength">
+								<AppLoading container-height="32px" />
+							</td>
+						</tr>
+					</tbody>
+				</table>
+			</ScrollAreaViewport>
+			<ScrollBar orientation="vertical" class="z-20" />
+			<ScrollBar orientation="horizontal" class="z-20" />
+			<ScrollAreaCorner />
+		</ScrollAreaRoot>
 
-					<tr v-if="loading && loadingPosition === 'bottom'">
-						<td :colspan="colspanlength">
-							<AppLoading container-height="32px" />
-						</td>
-					</tr>
-				</tbody>
-			</table>
-		</div>
-
-		<!-- Pagination Footer with dual-side layout -->
 		<div
 			v-if="!props.noPagination && props.pagination"
-			class="patrolli-pagination-footer flex items-center justify-between mt-4"
+			class="patrolli-pagination-footer shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 mt-4"
 		>
 			<div
-				v-if="!props.hidePaginationInfo"
-				class="pagination-info text-xs text-muted-foreground"
+				v-if="!props.hidePageSizeSelector || !props.hidePaginationInfo"
+				class="flex flex-wrap items-center justify-center sm:justify-start gap-3"
 			>
-				<slot
-					name="pagination-info"
-					:from="fromRecord"
-					:to="toRecord"
-					:total="totalRecords"
+				<div
+					v-if="!props.hidePageSizeSelector"
+					class="pagination-size-selector flex items-center gap-2 text-xs text-muted-foreground"
 				>
-					Showing
-					<span class="pagination-info-highlight font-semibold text-foreground"
-						>{{ fromRecord }}-{{ toRecord }}</span
+					<span class="whitespace-nowrap">Show</span>
+					<UiSelect
+						:model-value="String(rowsPerPage)"
+						@update:model-value="updateRowsPerPage"
 					>
-					of
-					<span class="pagination-info-highlight font-semibold text-foreground">{{
-						totalRecords
-					}}</span>
-					{{ entityLabel }}
-				</slot>
+						<UiSelectTrigger class="h-8 w-[70px] text-xs" aria-label="Rows per page">
+							<UiSelectValue />
+						</UiSelectTrigger>
+						<UiSelectContent side="top">
+							<UiSelectItem
+								v-for="size in normalizedPageSizeOptions"
+								:key="size"
+								:value="String(size)"
+							>
+								{{ size }}
+							</UiSelectItem>
+						</UiSelectContent>
+					</UiSelect>
+				</div>
+
+				<div
+					v-if="!props.hidePaginationInfo"
+					class="pagination-info text-xs text-muted-foreground whitespace-nowrap"
+				>
+					<slot
+						name="pagination-info"
+						:from="fromRecord"
+						:to="toRecord"
+						:total="totalRecords"
+					>
+						Showing
+						<span class="pagination-info-highlight font-semibold text-foreground"
+							>{{ fromRecord }}-{{ toRecord }}</span
+						>
+						of
+						<span class="pagination-info-highlight font-semibold text-foreground">{{
+							totalRecords
+						}}</span>
+						{{ entityLabel }}
+					</slot>
+				</div>
 			</div>
-			<div v-else></div>
+			<div v-else class="hidden sm:block"></div>
 
 			<UiPagination
 				:total="totalRecords"
@@ -425,10 +503,14 @@ watch([() => totalRecords.value, () => rowsPerPage.value], ([total, rows]) => {
 				:page="currentPage"
 				:sibling-count="1"
 				show-edges
+				class="w-full sm:w-auto flex justify-center sm:justify-end"
 				@update:page="updatePage($event, props.pagination)"
 			>
-				<UiPaginationList v-slot="{ items }" class="flex items-center gap-1">
-					<UiPaginationFirst />
+				<UiPaginationList
+					v-slot="{ items }"
+					class="flex flex-wrap items-center justify-center gap-1"
+				>
+					<UiPaginationFirst class="hidden sm:inline-flex" />
 					<UiPaginationPrev />
 					<template v-for="(item, index) in items" :key="index">
 						<UiPaginationListItem
@@ -437,7 +519,7 @@ watch([() => totalRecords.value, () => rowsPerPage.value], ([total, rows]) => {
 							as-child
 						>
 							<UiButton
-								class="w-8 h-8 p-0"
+								class="min-w-8 h-8 px-2"
 								:variant="item.value === currentPage ? 'default' : 'outline'"
 								size="sm"
 							>
@@ -447,7 +529,7 @@ watch([() => totalRecords.value, () => rowsPerPage.value], ([total, rows]) => {
 						<UiPaginationEllipsis v-else />
 					</template>
 					<UiPaginationNext />
-					<UiPaginationLast />
+					<UiPaginationLast class="hidden sm:inline-flex" />
 				</UiPaginationList>
 			</UiPagination>
 		</div>

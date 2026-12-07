@@ -4,10 +4,12 @@
 
 use super::MonitorRecord;
 use anyhow::Context;
+use arc_swap::ArcSwapOption;
 use async_recursion::async_recursion;
 use async_snmp::{
-    Auth, Client, DEFAULT_MAX_OIDS_PER_REQUEST, EngineCache, Error as SnmpError, ErrorStatus, Oid,
-    Retry, UdpHandle, UdpTransport, Value, WalkMethod, WalkOptions, WalkStream,
+    Auth, Client, DEFAULT_MAX_OIDS_PER_REQUEST, EndpointId, EngineCache, Error as SnmpError,
+    ErrorStatus, Oid, Retry, UdpEndpoint, UdpHandle, UdpRunner, Value, WalkAbortReason, WalkMethod,
+    WalkOptions, WalkStream,
 };
 use chrono::Utc;
 use patrolli::cache;
@@ -26,12 +28,14 @@ use std::hash::{Hash, Hasher};
 use std::mem::discriminant;
 use std::net::SocketAddr;
 use std::ops::Bound::{Excluded, Unbounded};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::net::lookup_host;
 use tokio::sync::{Mutex as TokioMutex, RwLock as TokioRwLock};
 use tokio::task::JoinSet;
-use tracing::{Instrument, Span, debug, error, trace};
+use tokio::time::Instant as TokioInstant;
+use tracing::{Instrument, Span, debug, trace};
 use uuid::Uuid;
 
 /// Translate `disable_bulk` into the walk operation it selects. `false` forces
@@ -48,6 +52,10 @@ fn walk_method(disable_bulk: Option<bool>) -> WalkMethod {
 /// Classify an SNMP failure into the kind the stats page shows, which is also
 /// what decides whether the check is retried.
 fn map_snmp_err(e: &SnmpError) -> super::Error {
+    // A failure that follows an answered request (any walk past its first
+    // response) comes wrapped in `Exchange` with what was received before it.
+    // Unwrapped, it would match none of the arms below.
+    let e = e.exchange_source();
     match e {
         SnmpError::Timeout { .. } => super::Error::timeout("request timeout"),
         // A closed transport never delivers again, but a fresh one is built on
@@ -56,6 +64,16 @@ fn map_snmp_err(e: &SnmpError) -> super::Error {
             super::Error::unreachable(e.to_string())
         }
         SnmpError::Auth { .. } => super::Error::auth(e.to_string()),
+        // The subtree holds more than the item's `max_results`, and it will on
+        // the next attempt too. A retry only walks it again and, for a table
+        // walk, ships the same rows again. Ahead of the other aborts, which are
+        // the agent's doing.
+        SnmpError::WalkAborted {
+            reason: WalkAbortReason::ResultLimitExceeded { limit },
+            ..
+        } => super::Error::config(format!(
+            "walk returned more than max_results ({limit}); raise it or narrow the oid"
+        )),
         SnmpError::MalformedResponse { .. } | SnmpError::WalkAborted { .. } => {
             super::Error::malformed(e.to_string())
         }
@@ -78,14 +96,21 @@ fn map_snmp_err(e: &SnmpError) -> super::Error {
     }
 }
 
-static UDP_TRANSPORT: OnceLock<Vec<UdpTransport>> = OnceLock::new();
+/// How long a shard keeps its socket after the last check that used it.
+const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+static UDP_SHARDS: LazyLock<Arc<UdpShards>> = LazyLock::new(|| {
+    let shards = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8);
+    UdpShards::new(shards, UDP_IDLE_TIMEOUT)
+});
 static ENGINE_CACHE: LazyLock<Arc<EngineCache>> = LazyLock::new(|| Arc::new(EngineCache::new()));
 
-/// `get_udp_transport` binds its sockets once per process, on whichever
-/// runtime asks first, and they close when that runtime does. A
-/// `#[tokio::test]` runtime per test would leave every test after the first
-/// one with a dead transport, so every test that builds a client runs on this
-/// one.
+/// A transport closes with the runtime that bound it. The next check binds a
+/// fresh one, but a `#[tokio::test]` runtime per test would do that for every
+/// test (and the ICMP sockets do not come back at all), so every test that
+/// builds a client runs on this one.
 #[cfg(test)]
 pub(super) static TEST_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -94,33 +119,114 @@ pub(super) static TEST_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::ne
         .unwrap()
 });
 
-fn udp_select_shard(shards: &'static [UdpTransport], dest: SocketAddr) -> &'static UdpTransport {
-    let mut hasher = FxHasher::default();
-    dest.hash(&mut hasher);
-    let shard_idx = hasher.finish() as usize % shards.len();
-    &shards[shard_idx]
+struct UdpShard {
+    endpoint: UdpEndpoint,
+    /// Milliseconds after `UdpShards::epoch`.
+    last_used: AtomicU64,
 }
 
-async fn get_udp_transport(dest: SocketAddr) -> &'static UdpTransport {
-    match UDP_TRANSPORT.get() {
-        Some(transport) => udp_select_shard(transport, dest),
-        None => {
-            // some race condition is expected here, set might fail if another thread already set it
-            let default_shards = std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(8);
-            let mut transports = Vec::with_capacity(default_shards);
-            for _ in 0..default_shards {
-                let udp_transport = UdpTransport::builder().bind("0.0.0.0:0").build().await;
-                if let Err(e) = &udp_transport {
-                    error!(error = %e, "failed to bind snmp udp transport");
-                }
-                let udp_transport = udp_transport.unwrap();
-                transports.push(udp_transport);
-            }
-            let _ = UDP_TRANSPORT.set(transports);
-            udp_select_shard(UDP_TRANSPORT.get().unwrap(), dest)
+/// The sockets every SNMP client shares: a destination always hashes to the
+/// same slot, so an agent keeps seeing one source port.
+///
+/// A slot binds on first use and lets go of its endpoint once nothing asked
+/// for it for `idle`. Letting go is only dropping this table's clone: the
+/// endpoint is reference counted, so a check still running on it keeps the
+/// socket until its client drops. An endpoint whose receiver died is replaced
+/// by the next check.
+struct UdpShards {
+    slots: Box<[ArcSwapOption<UdpShard>]>,
+    /// Taken to write a slot (bind, release), never to read one.
+    write: TokioMutex<()>,
+    idle: Duration,
+    epoch: TokioInstant,
+}
+
+impl UdpShards {
+    fn new(shards: usize, idle: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            slots: (0..shards.max(1)).map(|_| ArcSwapOption::empty()).collect(),
+            write: TokioMutex::new(()),
+            idle,
+            epoch: TokioInstant::now(),
+        })
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64
+    }
+
+    /// The slot's endpoint if it is alive, marked as used.
+    fn live(&self, idx: usize) -> Option<UdpEndpoint> {
+        let slot = self.slots[idx].load();
+        let shard = slot.as_ref()?;
+        if shard.endpoint.control().is_shutdown() {
+            return None;
         }
+        shard.last_used.store(self.now_ms(), Ordering::Relaxed);
+        Some(shard.endpoint.clone())
+    }
+
+    async fn get(self: &Arc<Self>, dest: SocketAddr) -> Result<UdpEndpoint, Box<SnmpError>> {
+        let mut hasher = FxHasher::default();
+        dest.hash(&mut hasher);
+        let idx = hasher.finish() as usize % self.slots.len();
+        if let Some(endpoint) = self.live(idx) {
+            return Ok(endpoint);
+        }
+        // Held across the bind, so two first checks cannot both bind.
+        let _write = self.write.lock().await;
+        if let Some(endpoint) = self.live(idx) {
+            return Ok(endpoint);
+        }
+        // Not `spawn()`: dropping a `RunningUdpEndpoint` shuts the endpoint
+        // down under the checks still using it.
+        let (endpoint, runner) = UdpEndpoint::builder()
+            .bind("0.0.0.0:0")
+            .prepare()
+            .await?
+            .into_parts();
+        debug!(shard = idx, local_addr = %endpoint.local_addr(), "snmp udp transport bound");
+        tokio::spawn(self.clone().drive(idx, endpoint.endpoint_id(), runner));
+        self.slots[idx].store(Some(Arc::new(UdpShard {
+            endpoint: endpoint.clone(),
+            last_used: AtomicU64::new(self.now_ms()),
+        })));
+        Ok(endpoint)
+    }
+
+    /// Run one endpoint's receiver, and empty its slot once it has been idle.
+    /// Holds no clone of the endpoint, or the socket would never close.
+    async fn drive(self: Arc<Self>, idx: usize, id: EndpointId, runner: UdpRunner) {
+        let run = runner.run();
+        tokio::pin!(run);
+        let mut deadline = TokioInstant::now() + self.idle;
+        loop {
+            tokio::select! {
+                // async-snmp logs what ended it; `get` replaces the endpoint.
+                _ = &mut run => return,
+                () = tokio::time::sleep_until(deadline) => {
+                    let _write = self.write.lock().await;
+                    // Another endpoint's by now if this one died and was replaced.
+                    if let Some(shard) = self.slots[idx].load().as_ref()
+                        && shard.endpoint.endpoint_id() == id
+                    {
+                        let last_used = Duration::from_millis(shard.last_used.load(Ordering::Relaxed));
+                        let idle_at = self.epoch + last_used + self.idle;
+                        if idle_at > TokioInstant::now() {
+                            deadline = idle_at;
+                            continue;
+                        }
+                        // A check that read the slot just before this keeps its
+                        // clone, and the next one binds again.
+                        self.slots[idx].store(None);
+                        debug!(shard = idx, "idle snmp udp transport released");
+                    }
+                    break;
+                }
+            }
+        }
+        // The receiver ends when the last client using the endpoint drops.
+        let _ = run.await;
     }
 }
 
@@ -461,6 +567,7 @@ fn row_is_incomplete(oid_count: usize, max_unknown: Option<usize>, values: usize
 }
 
 // Runs inside the monitor worker's `process_item` span, which carries the item identity.
+#[allow(clippy::too_many_arguments)]
 async fn snmp_walk(
     client: Client,
     item_conf: &Item,
@@ -469,6 +576,7 @@ async fn snmp_walk(
     snmp_conf: &SnmpWalk,
     stats: &Arc<Stats>,
     sender: &flume::Sender<MonitorRecord>,
+    shipped: &AtomicU64,
 ) -> Result<super::Collected, super::Error> {
     debug!("processing snmp walk item");
     let n_start = Instant::now();
@@ -477,8 +585,9 @@ async fn snmp_walk(
     // returned record — which is why it has to be reported back explicitly.
     let mut total_rows = 0u64;
     // Rows discarded for answering too few of the configured oids. Charged to the item
-    // as dropped at the end, so a table that mostly went missing doesn't read as a
-    // device that simply returned nothing.
+    // as dropped, so a table that mostly went missing doesn't read as a device that
+    // simply returned nothing. Charged at each discard, not at the end: a walk that
+    // fails or times out later never gets there.
     let mut total_dropped = 0u64;
     let oid_count = snmp_conf.oid_count();
     let max_unknown_oid = snmp_conf.max_unknown_oids_per_row;
@@ -558,6 +667,7 @@ async fn snmp_walk(
                     for (last_arc, values) in batch {
                         if row_is_incomplete(oid_count, max_unknown_oid, values.len()) {
                             total_dropped += 1;
+                            stats.add_dropped(1);
                             continue;
                         }
                         total_rows += 1;
@@ -580,11 +690,13 @@ async fn snmp_walk(
                     // The whole batch can be discarded by the filter above, and an
                     // empty BatchLog is work for the batcher with nothing in it.
                     if !output.is_empty() {
+                        let rows = output.len() as u64;
                         trace!(length = output.len(), "sending batch");
                         sender
                             .send_async(MonitorRecord::BatchLog(output))
                             .await
                             .map_err(|e| super::Error::dropped(e.to_string()))?;
+                        shipped.fetch_add(rows, Ordering::Relaxed);
                         trace!("batch sent");
                     }
                 }
@@ -617,6 +729,7 @@ async fn snmp_walk(
                 })))
                 .await
                 .map_err(|e| super::Error::dropped(e.to_string()))?;
+            shipped.fetch_add(1, Ordering::Relaxed);
         }
 
         if !chunk.finished {
@@ -627,6 +740,7 @@ async fn snmp_walk(
     for (idx, values) in result {
         if row_is_incomplete(oid_count, max_unknown_oid, values.len()) {
             total_dropped += 1;
+            stats.add_dropped(1);
             continue;
         }
         total_rows += 1;
@@ -647,9 +761,6 @@ async fn snmp_walk(
             processors: item_conf.processors.clone(),
             stats: stats.clone(),
         });
-    }
-    if total_dropped > 0 {
-        stats.add_dropped(total_dropped);
     }
     debug!(elapsed = ?n_start.elapsed(), total_rows, total_dropped, "walk finished");
     let record = if output.is_empty() {
@@ -717,11 +828,16 @@ async fn snmp_client(
     }
     let retry =
         Retry::fixed(retries, Duration::ZERO).map_err(|e| super::Error::config(e.to_string()))?;
+    // A failed bind is ours, not the agent's, and the next check binds again.
+    let transport = UDP_SHARDS
+        .get(ip_dest)
+        .await
+        .map_err(|e| map_snmp_err(&e))?;
     client
         .walk_options(walk_options)
         .retry(retry)
         .request_timeout(request_timeout)
-        .build_with(get_udp_transport(ip_dest).await)
+        .build_with(&transport)
         .await
         .map_err(|e| map_snmp_err(&e))
 }
@@ -732,6 +848,7 @@ pub async fn process_snmp_walk(
     host: &Host,
     stats: &Arc<Stats>,
     sender: &flume::Sender<MonitorRecord>,
+    shipped: &AtomicU64,
 ) -> Result<super::Collected, super::Error> {
     let ItemConfig::SnmpWalk(item_conf) = &item.config else {
         return Err(super::Error::config(format!(
@@ -746,7 +863,10 @@ pub async fn process_snmp_walk(
         Some(item_conf),
     )
     .await?;
-    snmp_walk(client, item, endpoint, host, item_conf, stats, sender).await
+    snmp_walk(
+        client, item, endpoint, host, item_conf, stats, sender, shipped,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -768,6 +888,30 @@ mod tests {
 
     fn child(strategy: ChainStrategy, last_arc: &str, value: Value) -> Option<Oid> {
         build_child_oid(&oid(BASE), &strategy, &oid(last_arc), &value)
+    }
+
+    fn walk_aborted(reason: WalkAbortReason) -> super::super::Error {
+        map_snmp_err(&SnmpError::WalkAborted {
+            target: "127.0.0.1:161".parse().unwrap(),
+            reason,
+        })
+    }
+
+    #[test]
+    fn a_walk_past_max_results_is_a_config_failure_and_not_retried() {
+        let err = walk_aborted(WalkAbortReason::ResultLimitExceeded { limit: 100 });
+        assert_eq!(err.kind, FailureKind::Config);
+        assert!(!err.retryable());
+        assert!(err.msg.contains("max_results (100)"), "{}", err.msg);
+    }
+
+    #[test]
+    fn a_walk_the_agent_broke_stays_malformed_and_retried() {
+        for reason in [WalkAbortReason::NonIncreasing, WalkAbortReason::Cycle] {
+            let err = walk_aborted(reason);
+            assert_eq!(err.kind, FailureKind::Malformed, "{reason}");
+            assert!(err.retryable(), "{reason}");
+        }
     }
 
     #[test]
@@ -859,14 +1003,11 @@ mod tests {
         let item = Item::new(
             Uuid::now_v7(),
             "test".into(),
-            None,
             Uuid::now_v7(),
-            patrolli::config::item::Schedule::Never,
-            None,
-            Duration::from_secs(1),
-            vec![],
             ItemConfig::Snmp(config.clone()),
-        );
+        )
+        .with_schedule(patrolli::config::item::Schedule::Never)
+        .with_timeout(Duration::from_secs(1));
         (cache::item::Entry::new(item), config)
     }
 
@@ -974,6 +1115,54 @@ config:
                     .await
                     .unwrap_or_else(|e| panic!("{privacy}: {e}"));
             }
+        });
+    }
+
+    const DEST: &str = "127.0.0.1:161";
+
+    #[test]
+    fn an_idle_udp_shard_lets_go_of_its_socket() {
+        TEST_RUNTIME.block_on(async {
+            let shards = UdpShards::new(1, Duration::from_millis(50));
+            let first = shards.get(DEST.parse().unwrap()).await.unwrap();
+            let again = shards.get(DEST.parse().unwrap()).await.unwrap();
+            assert_eq!(first.endpoint_id(), again.endpoint_id());
+            drop(again);
+
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while shards.slots[0].load().is_some() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the idle shard is released");
+            // A check still holding the endpoint keeps its socket.
+            assert!(!first.control().is_shutdown());
+            let (id, addr) = (first.endpoint_id(), first.local_addr());
+            drop(first);
+            // The last clone gone, the receiver stops and the port is free.
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while std::net::UdpSocket::bind(addr).is_err() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the socket is closed");
+
+            let second = shards.get(DEST.parse().unwrap()).await.unwrap();
+            assert_ne!(second.endpoint_id(), id);
+        });
+    }
+
+    #[test]
+    fn a_dead_udp_shard_is_replaced() {
+        TEST_RUNTIME.block_on(async {
+            let shards = UdpShards::new(1, Duration::from_secs(60));
+            let first = shards.get(DEST.parse().unwrap()).await.unwrap();
+            first.control().shutdown().await;
+            let second = shards.get(DEST.parse().unwrap()).await.unwrap();
+            assert_ne!(first.endpoint_id(), second.endpoint_id());
+            assert!(!second.control().is_shutdown());
         });
     }
 }

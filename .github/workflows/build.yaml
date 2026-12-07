@@ -4,7 +4,7 @@
 
 name: Release
 
-# Pushing a `v<semver>` tag publishes patrolli-core and patrolli-web
+# Pushing a `v<semver>` tag publishes patrolli-core, patrolli-web and patrolli-docs
 # (linux/amd64 and linux/arm64) to Docker Hub and GHCR. Nothing is built or
 # tested here: the tagged commit must be on main and have a successful CI run
 # (ci.yaml) from its push to main, which ran the tests and the web e2e and
@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [core, web]
+        image: [core, web, docs]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

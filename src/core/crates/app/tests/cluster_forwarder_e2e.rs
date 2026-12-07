@@ -13,6 +13,14 @@
 // from a fresh source port; macOS hands every one to the socket bound first,
 // so the owner is restarted to be the last to bind, leaving the packets to the
 // other two nodes either way.
+//
+// The `unforwarded_*` tests cover the rows a node keeps instead, because the
+// listener has `disable_cluster_forwarding` or the owner is down, and what the
+// item's `unforwarded` makes of a row received by a node that does not monitor
+// the item's host.
+//
+// `a_closed_inter_node_port_shows_in_the_peers_links` covers the link check:
+// what each node writes to `cluster_node_links` about dialing its peers.
 
 mod setup;
 
@@ -28,13 +36,27 @@ struct Node {
     name: String,
     config: String,
     prometheus_port: u16,
+    /// Where its inter-node gRPC server listens.
+    inter_port: u16,
     patrolli: Patrolli,
 }
 
 impl Node {
     fn start(db_url: &str, node_id: Uuid, name: &str) -> Self {
+        Self::start_advertising(db_url, node_id, name, None)
+    }
+
+    /// As `start`, telling its peers to dial `advertise_port` rather than the
+    /// port it listens on.
+    fn start_advertising(
+        db_url: &str,
+        node_id: Uuid,
+        name: &str,
+        advertise_port: Option<u16>,
+    ) -> Self {
         let prometheus_port = free_tcp_port();
         let inter_port = free_tcp_port();
+        let advertise_port = advertise_port.unwrap_or(inter_port);
         // Heartbeat / watcher tuned aggressively so the test doesn't wait a full
         // 5-second cycle for cluster_nodes registration and config propagation.
         let config = format!(
@@ -58,10 +80,13 @@ global:
       heartbeat_interval: 1
       heartbeat_timeout: 3
       metadata:
-        advertise_address: "127.0.0.1:{inter_port}"
+        advertise_address: "127.0.0.1:{advertise_port}"
       inter_node:
         grpc:
           address: "127.0.0.1:{inter_port}"
+        link_check:
+          interval: 2
+          timeout: 1
 "#
         );
         let patrolli = Patrolli::start(name, &config, &[("PATROLLI_JWT_SECRET", JWT_SECRET)]);
@@ -69,6 +94,7 @@ global:
             name: name.to_string(),
             config,
             prometheus_port,
+            inter_port,
             patrolli,
         }
     }
@@ -107,22 +133,15 @@ global:
     }
 }
 
-#[tokio::test]
-async fn test_forwarder_e2e_three_node_cluster() -> Result<()> {
-    setup::setup_logging();
-    let (db, pool) = setup::setup_db().await;
-    let syslog_port = free_udp_port();
-
-    // ---- Three patrolli nodes ---------------------------------------------
-    // The owner has to be registered before its host is seeded
-    // (`hosts.monitored_by` references `cluster_nodes`), so all of them start
-    // first.
-    let node_ids = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
-    let mut nodes: Vec<Node> = (0..3)
-        .map(|i| Node::start(&db.url, node_ids[i], &format!("node-{}", i + 1)))
+/// Starts one node per id and waits until all of them are in `cluster_nodes`.
+async fn start_nodes(db_url: &str, pool: &patrolli::db::Pool, node_ids: &[Uuid]) -> Vec<Node> {
+    let nodes: Vec<Node> = node_ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| Node::start(db_url, *id, &format!("node-{}", i + 1)))
         .collect();
-
-    info!("waiting for all 3 patrolli nodes to register in cluster_nodes");
+    info!("waiting for every patrolli node to register in cluster_nodes");
+    let want = node_ids.len() as i64;
     setup::eventually(async || {
         let conn = pool.get().await?;
         let count: i64 = conn
@@ -130,17 +149,48 @@ async fn test_forwarder_e2e_three_node_cluster() -> Result<()> {
             .await
             .context("failed to count cluster_nodes")?
             .get(0);
-        if count < 3 {
-            bail!("{count} of 3 nodes in cluster_nodes");
+        if count < want {
+            bail!("{count} of {want} nodes in cluster_nodes");
         }
         Ok(())
     })
     .await;
+    nodes
+}
 
-    // ---- DB seeding ----------------------------------------------------
-    // node-1 is the owner of the host; sticky_monitored_by prevents the
-    // leader's rebalancer from moving it.
-    let owner_node_id = node_ids[0];
+/// Waits until each of `nodes` has bound the syslog listener.
+async fn all_listening(nodes: &[Node]) {
+    setup::eventually(async || {
+        let waiting: Vec<_> = nodes
+            .iter()
+            .filter(|n| !n.patrolli.stderr_contains("udp listening"))
+            .map(|n| n.name.as_str())
+            .collect();
+        if !waiting.is_empty() {
+            bail!("not listening yet: {}", waiting.join(", "));
+        }
+        Ok(())
+    })
+    .await
+}
+
+const ITEM_NAME: &str = "listener-item";
+
+struct Seed {
+    /// The node the host is pinned to.
+    owner_node_id: Uuid,
+    syslog_port: u16,
+    disable_cluster_forwarding: bool,
+    /// The item's `unforwarded`, with a second sink that has no inputs: where
+    /// `passthrough` rows go. `None` leaves both out.
+    unforwarded: Option<&'static str>,
+}
+
+/// A syslog listener, a host pinned to the owner (`sticky_monitored_by` keeps
+/// the leader's rebalancer from moving it), its listener item matching what
+/// comes from loopback, a `null` processor and a `stdout` sink behind it.
+/// Returns the item's id.
+async fn seed(pool: &patrolli::db::Pool, seed: Seed) -> Result<Uuid> {
     let processor_id = Uuid::now_v7();
     let syslog_listener_id = Uuid::now_v7();
     let sink_id = Uuid::now_v7();
@@ -159,12 +209,17 @@ async fn test_forwarder_e2e_three_node_cluster() -> Result<()> {
     .await
     .context("failed to insert processor")?;
     let syslog_cfg = serde_json::json!({
-        "listener": { "udp": { "address": format!("0.0.0.0:{syslog_port}") } }
+        "listener": { "udp": { "address": format!("0.0.0.0:{}", seed.syslog_port) } }
     });
     tx.execute(
-        "INSERT INTO listeners (listener_id, name, type, adm_status, last_updated, config) \
-         VALUES ($1, 'syslog-1', 'syslog', 1, now(), $2)",
-        &[&syslog_listener_id, &syslog_cfg],
+        "INSERT INTO listeners (listener_id, name, type, adm_status, last_updated, config, \
+         disable_cluster_forwarding) \
+         VALUES ($1, 'syslog-1', 'syslog', 1, now(), $2, $3)",
+        &[
+            &syslog_listener_id,
+            &syslog_cfg,
+            &seed.disable_cluster_forwarding,
+        ],
     )
     .await
     .context("failed to insert syslog listener")?;
@@ -182,10 +237,19 @@ async fn test_forwarder_e2e_three_node_cluster() -> Result<()> {
     )
     .await
     .context("failed to insert sink_inputs")?;
+    if seed.unforwarded.is_some() {
+        tx.execute(
+            "INSERT INTO sinks (sink_id, name, type, adm_status, last_updated, config) \
+             VALUES ($1, 'file-stdout-no-inputs', 'file', 1, now(), $2)",
+            &[&Uuid::now_v7(), &sink_cfg],
+        )
+        .await
+        .context("failed to insert the sink without inputs")?;
+    }
     tx.execute(
         "INSERT INTO hosts (host_id, name, adm_status, last_updated, monitored_by, sticky_monitored_by) \
          VALUES ($1, 'forwarded-host', 1, now(), $2, true)",
-        &[&host_id, &owner_node_id],
+        &[&host_id, &seed.owner_node_id],
     )
     .await
     .context("failed to insert host")?;
@@ -207,19 +271,23 @@ async fn test_forwarder_e2e_three_node_cluster() -> Result<()> {
     )
     .await
     .context("failed to insert host_template")?;
-    let item_cfg = serde_json::json!({
+    let mut item_cfg = serde_json::json!({
         "match_strategy": { "method": "endpoint_source_ip" }
     });
+    if let Some(unforwarded) = seed.unforwarded {
+        item_cfg["unforwarded"] = unforwarded.into();
+    }
     tx.execute(
         "INSERT INTO items (item_id, host_template_id, endpoint_id, listener_id, name, type, \
          adm_status, last_updated, config, schedule, timeout_ms) \
-         VALUES ($1, $2, $3, $4, 'listener-item', 'listener', 1, now(), $5, '* * * * * * *', 10000)",
+         VALUES ($1, $2, $3, $4, $6, 'listener', 1, now(), $5, '* * * * * * *', 10000)",
         &[
             &item_id,
             &host_template_id,
             &endpoint_id,
             &syslog_listener_id,
             &item_cfg,
+            &ITEM_NAME,
         ],
     )
     .await
@@ -231,24 +299,38 @@ async fn test_forwarder_e2e_three_node_cluster() -> Result<()> {
     .await
     .context("failed to insert item_processors")?;
     tx.commit().await?;
-    drop(conn);
+    Ok(item_id)
+}
+
+#[tokio::test]
+async fn test_forwarder_e2e_three_node_cluster() -> Result<()> {
+    setup::setup_logging();
+    let (db, pool) = setup::setup_db().await;
+    let syslog_port = free_udp_port();
+
+    // ---- Three patrolli nodes ---------------------------------------------
+    // The owner has to be registered before its host is seeded
+    // (`hosts.monitored_by` references `cluster_nodes`), so all of them start
+    // first.
+    let node_ids = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
+    let mut nodes = start_nodes(&db.url, &pool, &node_ids).await;
+
+    // ---- DB seeding ----------------------------------------------------
+    // node-1 is the owner of the host; sticky_monitored_by prevents the
+    // leader's rebalancer from moving it.
+    seed(
+        &pool,
+        Seed {
+            owner_node_id: node_ids[0],
+            syslog_port,
+            disable_cluster_forwarding: false,
+            unforwarded: None,
+        },
+    )
+    .await?;
 
     // ---- Wait for the syslog listener on every node ---------------------
     info!("waiting for every node to bind the syslog listener");
-    let all_listening = async |nodes: &[Node]| {
-        setup::eventually(async || {
-            let waiting: Vec<_> = nodes
-                .iter()
-                .filter(|n| !n.patrolli.stderr_contains("udp listening"))
-                .map(|n| n.name.as_str())
-                .collect();
-            if !waiting.is_empty() {
-                bail!("not listening yet: {}", waiting.join(", "));
-            }
-            Ok(())
-        })
-        .await
-    };
     all_listening(&nodes).await;
 
     // ---- Make the owner the last to bind -------------------------------
@@ -295,6 +377,312 @@ async fn test_forwarder_e2e_three_node_cluster() -> Result<()> {
     // ---- Cleanup -------------------------------------------------------
     for node in &mut nodes {
         node.patrolli.stop().await;
+    }
+    Ok(())
+}
+
+/// Why node-2 keeps the rows of a host node-1 monitors.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// The listener has `disable_cluster_forwarding`.
+    ForwardingDisabled,
+    /// Forwarding is on, and node-1 is stopped.
+    OwnerDown,
+}
+
+/// What node-2, which does not monitor the host, did with the rows of the
+/// host's item it received and kept.
+struct Kept {
+    /// The lines its sinks wrote that name the item (`patrolli.item.id`).
+    lines: Vec<String>,
+    /// Its listeners' dropped records.
+    dropped: f64,
+}
+
+/// Two nodes, the host pinned to node-1 and `unforwarded` on its item. Sends
+/// syslog until node-2 has received some of it and `done` accepts what it did
+/// with it.
+async fn node_2_keeps(
+    why: Why,
+    unforwarded: &'static str,
+    done: impl Fn(&Kept) -> bool,
+) -> Result<Kept> {
+    setup::setup_logging();
+    let (db, pool) = setup::setup_db().await;
+    let syslog_port = free_udp_port();
+    let node_ids = [Uuid::now_v7(), Uuid::now_v7()];
+    let mut nodes = start_nodes(&db.url, &pool, &node_ids).await;
+    let item_id = seed(
+        &pool,
+        Seed {
+            owner_node_id: node_ids[0],
+            syslog_port,
+            disable_cluster_forwarding: why == Why::ForwardingDisabled,
+            unforwarded: Some(unforwarded),
+        },
+    )
+    .await?
+    .to_string();
+    all_listening(&nodes).await;
+    match why {
+        // node-2 has to get packets: on macOS the first socket bound takes
+        // them all
+        Why::ForwardingDisabled => {
+            nodes[0].restart().await;
+            all_listening(&nodes[..1]).await;
+        }
+        // The host is sticky, so it stays with node-1, and node-2 is left with
+        // the socket. What node-2 hands a stream that is about to break is
+        // lost with it: the rows sent once it knows node-1 is gone are kept.
+        Why::OwnerDown => nodes[0].patrolli.stop().await,
+    }
+
+    let token = format!("e2e-token-{}", Uuid::now_v7().simple());
+    let syslog_msg = format!("<134>1 2026-05-18T00:00:00Z e2e-host e2e-app 1 ID47 - {token}");
+    // A row node-2 received before its listener cache had the item matched
+    // nothing, and went to the sink without inputs with no item id: only the
+    // lines naming the item say what `unforwarded` did.
+    let kept = setup::eventually(async || {
+        UdpSocket::bind("127.0.0.1:0")?
+            .send_to(syslog_msg.as_bytes(), ("127.0.0.1", syslog_port))?;
+        let kept = Kept {
+            lines: nodes[1]
+                .patrolli
+                .stdout_lines()
+                .into_iter()
+                .filter(|l| l.contains(&token) && l.contains(&item_id))
+                .collect(),
+            dropped: nodes[1]
+                .metric_sum("patrolli_listener_records_dropped")
+                .await?,
+        };
+        if !done(&kept) {
+            bail!(
+                "node-2 wrote {} lines of the item and dropped {} records",
+                kept.lines.len(),
+                kept.dropped
+            );
+        }
+        Ok(kept)
+    })
+    .await;
+    if why == Why::ForwardingDisabled {
+        // node-1 never took a row from node-2
+        assert_eq!(
+            nodes[0]
+                .metric_sum("patrolli_forwarder_server_records_sent")
+                .await?,
+            0.0,
+            "nothing is forwarded with disable_cluster_forwarding"
+        );
+        nodes[0].patrolli.stop().await;
+    }
+    nodes[1].patrolli.stop().await;
+    Ok(kept)
+}
+
+/// The rows ran the item's processors on node-2: its sink wrote them with the
+/// resource the annotation completes (the item's name), which only a row
+/// routed through the item's processors carries.
+#[tokio::test]
+async fn unforwarded_process_runs_the_items_processors_on_the_receiving_node() -> Result<()> {
+    let kept = node_2_keeps(Why::ForwardingDisabled, "process", |kept| {
+        !kept.lines.is_empty()
+    })
+    .await?;
+    assert!(
+        kept.lines.iter().all(|l| l.contains(ITEM_NAME)),
+        "every row of the item went through its processors: {:?}",
+        kept.lines
+    );
+    assert_eq!(kept.dropped, 0.0);
+    Ok(())
+}
+
+/// The rows skipped the processors and reached the sink without inputs,
+/// naming only their item.
+#[tokio::test]
+async fn unforwarded_passthrough_reaches_the_sinks_without_inputs() -> Result<()> {
+    let kept = node_2_keeps(Why::ForwardingDisabled, "passthrough", |kept| {
+        !kept.lines.is_empty()
+    })
+    .await?;
+    assert!(
+        !kept.lines.iter().any(|l| l.contains(ITEM_NAME)),
+        "no row of the item went through its processors: {:?}",
+        kept.lines
+    );
+    assert_eq!(kept.dropped, 0.0);
+    Ok(())
+}
+
+/// The rows reached no sink, and the listener counted them.
+#[tokio::test]
+async fn unforwarded_drop_writes_nothing() -> Result<()> {
+    let kept = node_2_keeps(Why::ForwardingDisabled, "drop", |kept| kept.dropped > 0.0).await?;
+    assert!(
+        kept.lines.is_empty(),
+        "no row of the item reached a sink: {:?}",
+        kept.lines
+    );
+    Ok(())
+}
+
+/// Forwarding is on and the owner is down: the rows node-2 cannot hand over
+/// run the item's processors on node-2 instead of being lost.
+#[tokio::test]
+async fn unforwarded_process_keeps_the_rows_of_an_owner_that_is_down() -> Result<()> {
+    let kept = node_2_keeps(Why::OwnerDown, "process", |kept| !kept.lines.is_empty()).await?;
+    assert!(
+        kept.lines.iter().all(|l| l.contains(ITEM_NAME)),
+        "every row of the item went through its processors: {:?}",
+        kept.lines
+    );
+    Ok(())
+}
+
+/// The same with `passthrough`: they reach the sink without inputs.
+#[tokio::test]
+async fn unforwarded_passthrough_keeps_the_rows_of_an_owner_that_is_down() -> Result<()> {
+    let kept = node_2_keeps(Why::OwnerDown, "passthrough", |kept| !kept.lines.is_empty()).await?;
+    assert!(
+        !kept.lines.iter().any(|l| l.contains(ITEM_NAME)),
+        "no row of the item went through its processors: {:?}",
+        kept.lines
+    );
+    Ok(())
+}
+
+/// One row of `cluster_node_links`.
+#[derive(Debug)]
+struct Link {
+    src: Uuid,
+    dst: Uuid,
+    status: String,
+    dst_address: String,
+    reason: Option<String>,
+    peer_version: Option<String>,
+    state_since: chrono::DateTime<chrono::Utc>,
+}
+
+async fn links(pool: &patrolli::db::Pool) -> Result<Vec<Link>> {
+    let conn = pool.get().await?;
+    let rows = conn
+        .query(
+            "SELECT src_node_id, dst_node_id, status, dst_address, reason, peer_version, \
+                    state_since \
+             FROM cluster_node_links ORDER BY src_node_id, dst_node_id",
+            &[],
+        )
+        .await
+        .context("failed to read cluster_node_links")?;
+    Ok(rows
+        .iter()
+        .map(|row| Link {
+            src: row.get(0),
+            dst: row.get(1),
+            status: row.get(2),
+            dst_address: row.get(3),
+            reason: row.get(4),
+            peer_version: row.get(5),
+            state_since: row.get(6),
+        })
+        .collect())
+}
+
+/// Waits until `cluster_node_links` holds `want` rows with every link to `dst`
+/// at `to_dst` and every other one `ok`, and returns the rows.
+async fn links_settled(
+    pool: &patrolli::db::Pool,
+    want: usize,
+    dst: Uuid,
+    to_dst: &str,
+) -> Vec<Link> {
+    setup::eventually(async || {
+        let links = links(pool).await?;
+        if links.len() != want {
+            bail!("{} of {want} links: {links:?}", links.len());
+        }
+        for link in &links {
+            let expected = if link.dst == dst { to_dst } else { "ok" };
+            if link.status != expected {
+                bail!("expected {expected}: {link:?}");
+            }
+        }
+        Ok(links)
+    })
+    .await
+}
+
+// The production case the link check is for: a node that is up and
+// heartbeating, whose inter-node port no peer can connect to. The closed port
+// here is one node-3 advertises and nothing listens on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_closed_inter_node_port_shows_in_the_peers_links() -> Result<()> {
+    setup::setup_logging();
+    let (db, pool) = setup::setup_db().await;
+    let ids = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
+    let closed_port = free_tcp_port();
+    let mut nodes = [
+        Node::start(&db.url, ids[0], "node-1"),
+        Node::start(&db.url, ids[1], "node-2"),
+        Node::start_advertising(&db.url, ids[2], "node-3", Some(closed_port)),
+    ];
+
+    // Every node writes one row per peer. Both rows to node-3 are refused,
+    // while node-3's own rows are ok: it dials out fine.
+    let before = links_settled(&pool, 6, ids[2], "refused").await;
+    let version = env!("CARGO_PKG_VERSION");
+    for link in &before {
+        if link.dst == ids[2] {
+            assert_eq!(link.dst_address, format!("127.0.0.1:{closed_port}"));
+            assert!(link.reason.is_some(), "{link:?}");
+            assert_eq!(link.peer_version, None, "{link:?}");
+        } else {
+            assert_eq!(link.reason, None, "{link:?}");
+            assert_eq!(link.peer_version.as_deref(), Some(version), "{link:?}");
+        }
+    }
+    // and on the Prometheus endpoint: node-1 reaches one of its two peers
+    setup::eventually(async || {
+        let reachable = nodes[0]
+            .metric_sum("patrolli_forwarder_peer_reachable{")
+            .await?;
+        if reachable != 1.0 {
+            bail!("node-1 reaches {reachable} peers");
+        }
+        Ok(())
+    })
+    .await;
+    assert!(nodes[0].patrolli.stderr_contains("peer link failed"));
+
+    // node-3 comes back advertising the port it listens on: the links to it
+    // turn ok, on the new address, and say since when.
+    let open = format!("127.0.0.1:{}", nodes[2].inter_port);
+    nodes[2].config = nodes[2].config.replace(
+        &format!("advertise_address: \"127.0.0.1:{closed_port}\""),
+        &format!("advertise_address: \"{open}\""),
+    );
+    nodes[2].restart().await;
+    let after = links_settled(&pool, 6, ids[2], "ok").await;
+    for (was, link) in before.iter().zip(&after) {
+        assert_eq!((was.src, was.dst), (link.src, link.dst));
+        if link.dst == ids[2] {
+            assert_eq!(link.dst_address, open);
+            assert_eq!(link.reason, None, "{link:?}");
+            assert!(link.state_since > was.state_since, "{was:?} {link:?}");
+        } else if link.src != ids[2] {
+            // a link nothing happened to was not written again
+            assert_eq!(link.state_since, was.state_since, "{was:?} {link:?}");
+        }
+    }
+
+    // node-3 stops for good: once the leader expires it, its links go with
+    // it, those from it and those to it.
+    nodes[2].patrolli.stop().await;
+    let left = links_settled(&pool, 2, ids[2], "gone").await;
+    for link in &left {
+        assert!(link.src != ids[2] && link.dst != ids[2], "{link:?}");
     }
     Ok(())
 }

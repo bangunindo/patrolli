@@ -5,30 +5,26 @@
 import { useAppStore } from '@/stores/app.store'
 import { getActivePinia } from 'pinia'
 import { formatClusterOptions } from '@/app/api/clusters.api'
-import cookieHelper from '@/app/helpers/cookie.helper'
+
+const URL_PROTOCOL_RE = /^(https?|wss?):\/\//i
+
+function encodeSinglePathSegment(segment: string): string {
+	const cleaned = segment.replace(/^\/+|\/+$/g, '')
+	if (!cleaned) return ''
+	try {
+		return encodeURIComponent(decodeURIComponent(cleaned))
+	} catch {
+		return encodeURIComponent(cleaned)
+	}
+}
 
 export default {
 	parseClustersFromSource() {
-		if (typeof window !== 'undefined') {
-			try {
-				const cookieVal = cookieHelper.get('user_clusters')
-				if (cookieVal) {
-					const parsed = JSON.parse(cookieVal)
-					const formatted = formatClusterOptions(parsed)
-					if (formatted.length > 0) {
-						return formatted
-					}
-				}
-			} catch (error) {
-				console.error('Failed to parse user_clusters cookie:', error)
-			}
-		}
-
 		const config = typeof window !== 'undefined' ? window.__APP_CONFIG__ : undefined
 		const clusterKeys = config?.API_URLS
 
 		if (!clusterKeys || !Array.isArray(clusterKeys) || clusterKeys.length === 0) {
-			return formatClusterOptions(['node-default'])
+			return []
 		}
 
 		try {
@@ -73,37 +69,146 @@ export default {
 		return defaultURLs
 	},
 
-	getClusterName(clusterURL?: string) {
-		if (!clusterURL) return ''
+	normalizeClusterParam(value?: string | (string | null)[] | null): string | undefined {
+		if (value === undefined || value === null) return undefined
+		if (Array.isArray(value)) {
+			const first = value.find(
+				(item): item is string => typeof item === 'string' && item.trim() !== ''
+			)
+			return first?.trim()
+		}
+		if (typeof value !== 'string') return undefined
+		const trimmed = value.trim()
+		return trimmed || undefined
+	},
+
+	getClusterName(clusterURL?: string | (string | null)[] | null) {
+		const normalized = this.normalizeClusterParam(clusterURL)
+		if (!normalized) return ''
 		const clusters = this.getBaseURLs()
-		const cleanKey = clusterURL.replace(/^\//, '')
+		const cleanKey = normalized.replace(/^\//, '')
 		const matched = clusters.find(
 			(c) =>
-				c.value === clusterURL ||
+				c.value === normalized ||
 				c.value === cleanKey ||
-				c.name === clusterURL ||
+				c.name === normalized ||
 				c.name === cleanKey ||
-				c.alias === clusterURL ||
+				c.alias === normalized ||
 				c.alias === cleanKey
 		)
 		return matched?.name ?? matched?.label ?? cleanKey
 	},
 
-	getClusterValue(clusterName?: string) {
-		if (!clusterName) return ''
+	resolveClusterValue(clusterName?: string | (string | null)[] | null): string | null {
+		const normalized = this.normalizeClusterParam(clusterName)
+		if (!normalized) return null
 		const clusters = this.getBaseURLs()
-		const cleanKey = clusterName.replace(/^\//, '')
+		const cleanKey = normalized.replace(/^\//, '')
 		const matched = clusters.find(
 			(c) =>
-				c.name === clusterName ||
+				c.name === normalized ||
 				c.name === cleanKey ||
-				c.alias === clusterName ||
+				c.alias === normalized ||
 				c.alias === cleanKey ||
-				c.label === clusterName ||
+				c.label === normalized ||
 				c.label === cleanKey ||
-				c.value === clusterName ||
+				c.value === normalized ||
 				c.value === cleanKey
 		)
-		return matched?.value ?? clusterName
+		return matched?.value ?? null
+	},
+
+	getClusterValue(clusterName?: string | (string | null)[] | null) {
+		const normalized = this.normalizeClusterParam(clusterName)
+		if (!normalized) return ''
+		return this.resolveClusterValue(normalized) ?? normalized
+	},
+
+	getClusterUrls(clusterName?: string | (string | null)[] | null): string[] | undefined {
+		const available = this.getBaseURLs()
+		if (available.length > 0) {
+			const resolved = this.resolveClusterValue(clusterName)
+			return resolved ? [resolved] : undefined
+		}
+		const clusterUrl = this.getClusterValue(clusterName)
+		return clusterUrl ? [clusterUrl] : undefined
+	},
+
+	resolveClusterBffPrefix(rawCluster?: string | (string | null)[] | null): string {
+		const normalized = this.normalizeClusterParam(rawCluster)
+		const fallback =
+			normalized || this.getDefaultClusterValue() || this.getBaseURLs()[0]?.value || ''
+		const trimmed = String(fallback).trim()
+		if (!trimmed) return ''
+
+		const clusters = this.getBaseURLs()
+		const findCluster = (candidate: string) => {
+			const noTrailing = candidate.replace(/\/+$/, '')
+			const cleanKey = noTrailing.replace(/^\/+/, '')
+			return clusters.find((c) => {
+				const valueNoTrailing = c.value.replace(/\/+$/, '')
+				return (
+					c.name === candidate ||
+					c.name === noTrailing ||
+					c.name === cleanKey ||
+					c.alias === candidate ||
+					c.alias === noTrailing ||
+					c.alias === cleanKey ||
+					c.label === candidate ||
+					c.label === noTrailing ||
+					c.label === cleanKey ||
+					c.value === candidate ||
+					valueNoTrailing === noTrailing ||
+					c.value === cleanKey
+				)
+			})
+		}
+
+		const formatMatchedCluster = (matched: ReturnType<typeof findCluster>): string => {
+			if (!matched) return ''
+			const valueNoTrailing = matched.value.replace(/\/+$/, '')
+			const rawSegment = URL_PROTOCOL_RE.test(valueNoTrailing)
+				? matched.name || matched.alias || ''
+				: valueNoTrailing
+			const encoded = encodeSinglePathSegment(rawSegment)
+			return encoded ? `/${encoded}` : ''
+		}
+
+		const directMatch = findCluster(trimmed)
+		if (directMatch) {
+			return formatMatchedCluster(directMatch)
+		}
+
+		if (URL_PROTOCOL_RE.test(trimmed)) {
+			try {
+				const parsed = new URL(trimmed)
+				const pathPart = parsed.pathname.replace(/^\/+|\/+$/g, '')
+				if (!pathPart) return ''
+
+				const matchedByPath = findCluster(pathPart)
+				if (matchedByPath) {
+					return formatMatchedCluster(matchedByPath)
+				}
+
+				const firstSegment = pathPart.split('/').find(Boolean) ?? ''
+				const matchedByFirst = firstSegment ? findCluster(firstSegment) : undefined
+				if (matchedByFirst) {
+					return formatMatchedCluster(matchedByFirst)
+				}
+
+				const encoded = encodeSinglePathSegment(firstSegment)
+				return encoded ? `/${encoded}` : ''
+			} catch {
+				return ''
+			}
+		}
+
+		const firstSegment =
+			trimmed
+				.replace(/^\/+|\/+$/g, '')
+				.split('/')
+				.find(Boolean) ?? ''
+		const encoded = encodeSinglePathSegment(firstSegment)
+		return encoded ? `/${encoded}` : ''
 	}
 }

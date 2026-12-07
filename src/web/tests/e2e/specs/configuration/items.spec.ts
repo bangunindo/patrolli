@@ -13,17 +13,18 @@ test.describe('Configuration Management - Items', () => {
 
 			await expect(itemsPage.createItemButton).toBeVisible()
 			await expect(itemsPage.searchInput).toBeVisible()
-			await expect(itemsPage.filterDropdownButton).toBeVisible()
+			await expect(itemsPage.typeFilterInput).toBeVisible()
+			await expect(itemsPage.hostFilterInput).toBeVisible()
+			await expect(itemsPage.endpointFilterInput).toBeVisible()
+			await expect(itemsPage.listenerFilterInput).toBeVisible()
 			await expect(itemsPage.table).toBeVisible()
 
-			// Test opening filter dropdown
-			await itemsPage.filterDropdownButton.click()
-			const filterMenu = itemsPage.page.locator('[role="menu"]')
-			await expect(filterMenu).toBeVisible({ timeout: 5_000 })
+			await itemsPage.typeFilterInput.click()
+			const listbox = itemsPage.page.locator('[role="listbox"]')
+			await expect(listbox).toBeVisible({ timeout: 5_000 })
 
-			// Close filter menu by pressing Escape
 			await itemsPage.page.keyboard.press('Escape')
-			await expect(filterMenu).not.toBeVisible({ timeout: 5_000 })
+			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
 		})
 
 		test('validates required fields in create item form and handles modal cancel', async ({
@@ -45,7 +46,7 @@ test.describe('Configuration Management - Items', () => {
 			await expect(itemsPage.modalDialog).not.toBeVisible()
 		})
 
-		test('creates, views detail, inspects trends drawer, and edits a host item lifecycle', async ({
+		test('creates, views detail, inspects stats drawer, and edits a host item lifecycle', async ({
 			hostPage,
 			endpointPage,
 			itemsPage,
@@ -102,7 +103,7 @@ test.describe('Configuration Management - Items', () => {
 				await closeDetailBtn.click()
 				await expect(itemsPage.modalDetail).not.toBeVisible({ timeout: 5_000 })
 
-				await itemsPage.openTrends(itemName)
+				await itemsPage.openStats(itemName)
 				await expect(itemsPage.drawer).toBeVisible({ timeout: 10_000 })
 				await expect(itemsPage.drawer).toContainText(itemName)
 
@@ -131,6 +132,79 @@ test.describe('Configuration Management - Items', () => {
 				await expect(rowAfterDelete).not.toBeVisible({ timeout: 10_000 })
 			} finally {
 				await apiHelper.deleteItemByName(updatedItemName)
+				await apiHelper.deleteItemByName(itemName)
+				await apiHelper.deleteEndpointByName(endpointName)
+				await apiHelper.deleteHostByName(hostName)
+			}
+		})
+
+		test('clones a host item without affecting the source item', async ({
+			hostPage,
+			endpointPage,
+			itemsPage,
+			apiHelper
+		}) => {
+			test.setTimeout(90_000)
+			const hostName = `e2e-cln-ihost-${Date.now()}`
+			const endpointName = `e2e-cln-iep-${Date.now()}`
+			const itemName = `e2e-cln-item-${Date.now()}`
+			const clonedItemName = `${itemName} - CLONE`
+
+			try {
+				await hostPage.gotoHosts()
+				await hostPage.openCreateModal()
+				await hostPage.fillHostName(hostName)
+				await hostPage.submitForm()
+				await expect(hostPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await endpointPage.gotoEndpoints()
+				await endpointPage.openCreateModal()
+				await endpointPage.fillEndpointName(endpointName)
+				await endpointPage.selectHost(hostName)
+				await endpointPage.fillSnmpV1OrV2c('192.168.10.55:161', 'public')
+				await endpointPage.submitForm()
+				await expect(endpointPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await itemsPage.gotoItems()
+				await itemsPage.openCreateModal()
+				await itemsPage.selectHost(hostName)
+				await itemsPage.selectEndpoint(endpointName)
+				await itemsPage.fillItemForm({
+					name: itemName,
+					schedule: '30',
+					timeout: '1000',
+					oid: '1.3.6.1.2.1.1.1.0'
+				})
+				await itemsPage.submitForm()
+				await expect(itemsPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await itemsPage.searchItem(itemName)
+				await expect(await itemsPage.getRowByName(itemName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				await itemsPage.openClone(itemName)
+				await expect(itemsPage.modalDialog).toContainText(/clone item/i)
+				await expect(itemsPage.cloneWarningBanner).not.toBeVisible()
+				await expect(itemsPage.formNameInput).toHaveValue(clonedItemName)
+
+				await itemsPage.submitClone()
+				await expect(itemsPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await itemsPage.clearSearch()
+				await itemsPage.searchItem(clonedItemName)
+				const clonedRow = await itemsPage.getRowByName(clonedItemName)
+				await expect(clonedRow).toBeVisible({ timeout: 10_000 })
+				await expect(clonedRow).toContainText(hostName)
+
+				// Verify source item remains untouched
+				await itemsPage.clearSearch()
+				await itemsPage.searchItem(itemName)
+				await expect(await itemsPage.getRowByName(itemName)).toBeVisible({
+					timeout: 10_000
+				})
+			} finally {
+				await apiHelper.deleteItemByName(clonedItemName)
 				await apiHelper.deleteItemByName(itemName)
 				await apiHelper.deleteEndpointByName(endpointName)
 				await apiHelper.deleteHostByName(hostName)

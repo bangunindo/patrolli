@@ -3,10 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import '@/prototypes/array.prototype'
+import { nextTick } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import templatesApi from '@/app/api/templates.api'
 import TemplateModalForm from '@/components/configuration/templates/ModalForm.vue'
+import { useAppStore } from '@/stores/app.store'
 import { useTemplatesStore } from '@/stores/templates.store'
 import { FormMode } from '@@/shared/types/app.type'
 import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue'
@@ -83,6 +86,10 @@ describe('Template ModalForm DynamicZodForm Integration', () => {
 	it('should validate and call createTemplate when submitting valid template form', async () => {
 		const pinia = createPinia()
 		setActivePinia(pinia)
+		const appStore = useAppStore()
+		appStore.setAvailableClusters([
+			{ alias: 'patrolli', name: 'patrolli', label: 'patrolli', value: '/patrolli' }
+		])
 		const store = useTemplatesStore()
 		store.templateFormMode = FormMode.ADD
 		store.templateModalShow = true
@@ -142,5 +149,50 @@ describe('Template ModalForm DynamicZodForm Integration', () => {
 		expect(vm.form.name).toBe('Existing Template')
 		expect(vm.formTemplate.template_ids).toEqual(['link-1'])
 		expect(wrapper.text()).toContain('Edit Template')
+	})
+
+	it('fetches available templates only once when initializing CLONE mode on a non-default cluster', async () => {
+		vi.mocked(templatesApi.getTemplates).mockClear()
+
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const appStore = useAppStore()
+		appStore.setAvailableClusters([
+			{ alias: 'c1', name: 'c1', label: 'c1', value: 'http://cluster-default' },
+			{ alias: 'c2', name: 'c2', label: 'c2', value: 'http://cluster-secondary' }
+		])
+		const store = useTemplatesStore()
+		store.templateFormMode = FormMode.CLONE
+		store.templateModalShow = true
+		store.currentTemplate = {
+			template_id: 'tmpl-clone-uuid',
+			name: 'Source Template',
+			cluster_url: 'http://cluster-secondary',
+			labels: { env: 'prod' },
+			links_to_templates: [{ template_id: 'link-1', name: 'Base Template' }]
+		} as any
+
+		const wrapper = mount(TemplateModalForm, {
+			global: {
+				plugins: [pinia],
+				stubs: commonStubs
+			}
+		})
+
+		await flushPromises()
+		await nextTick()
+
+		const vm = wrapper.vm as any
+		expect(vm.form.name).toBe('Source Template - CLONE')
+		expect(vm.formTemplate.template_ids).toEqual(['link-1'])
+		expect(templatesApi.getTemplates).toHaveBeenCalledTimes(1)
+
+		// User changing cluster after initialization should reset template_ids and refetch
+		vm.selectedCluster = 'http://cluster-default'
+		await flushPromises()
+		await nextTick()
+
+		expect(vm.formTemplate.template_ids).toEqual([])
+		expect(templatesApi.getTemplates).toHaveBeenCalledTimes(2)
 	})
 })

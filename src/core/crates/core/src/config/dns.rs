@@ -49,102 +49,66 @@ pub enum DnsMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Dns {
-    #[serde(default)]
     pub mode: DnsMode,
     /// Where recursion starts. Recursive mode only.
-    #[serde(default = "default_root_servers")]
     pub root_servers: Vec<IpAddr>,
     /// Applied to both of the recursor's limits. Its default of 24 fails every
     /// IPv6 reverse lookup: an `ip6.arpa` name has 34 labels.
-    #[serde(default = "default_recursion_limit")]
     pub recursion_limit: u8,
     /// Zones whose name servers the recursor remembers.
-    #[serde(default = "default_recursor_ns_cache_size")]
     pub recursor_ns_cache_size: usize,
-    #[serde(default = "default_recursor_response_cache_size")]
     pub recursor_response_cache_size: u64,
     /// Questions resolved concurrently. Each UDP query opens its own socket.
-    #[serde(default = "default_max_inflight")]
     pub max_inflight: usize,
     /// Questions waiting for a resolver; past it new ones are dropped and
     /// asked again on their next lookup.
-    #[serde(default = "default_queue_capacity")]
     pub queue_capacity: usize,
     /// Per recursive lookup, in milliseconds.
-    #[serde(
-        default = "default_lookup_timeout",
-        with = "crate::common::serde::duration_millis"
-    )]
+    #[serde(with = "crate::common::serde::duration_millis")]
     pub lookup_timeout: Duration,
     /// Answers kept in memory, positive, negative and failed together.
-    #[serde(default = "default_max_entries")]
     pub max_entries: u64,
     /// Clamp, in seconds, for the TTL of a found name.
-    #[serde(default, with = "crate::common::serde::duration_seconds")]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub positive_ttl_min: Duration,
-    #[serde(
-        default = "default_positive_ttl_max",
-        with = "crate::common::serde::duration_seconds"
-    )]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub positive_ttl_max: Duration,
     /// Clamp, in seconds, for the TTL of "no such name" (from the SOA).
-    #[serde(default, with = "crate::common::serde::duration_seconds")]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub negative_ttl_min: Duration,
-    #[serde(
-        default = "default_negative_ttl_max",
-        with = "crate::common::serde::duration_seconds"
-    )]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub negative_ttl_max: Duration,
     /// For a negative answer that carries no SOA record, in seconds.
-    #[serde(
-        default = "default_negative_ttl_default",
-        with = "crate::common::serde::duration_seconds"
-    )]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub negative_ttl_default: Duration,
     /// How long a failed lookup (timeout, refused, server failure) is
     /// remembered before it is asked again, in seconds.
-    #[serde(
-        default = "default_failure_ttl",
-        with = "crate::common::serde::duration_seconds"
-    )]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub failure_ttl: Duration,
     /// How long past its TTL an answer is still served while it is
     /// refreshed, in seconds. A refresh that fails keeps the last answer
     /// until then.
-    #[serde(
-        default = "default_serve_stale",
-        with = "crate::common::serde::duration_seconds"
-    )]
+    #[serde(with = "crate::common::serde::duration_seconds")]
     pub serve_stale: Duration,
     /// `udp://ip[:port]`, `tcp://ip[:port]` or `https://host[:port][/path]`
     /// (DNS over HTTPS). Required in forward mode; a fallback for failures in
     /// recursive mode.
-    #[serde(default)]
     pub forwarders: Vec<Forwarder>,
     /// Concurrent queries per forwarder.
-    #[serde(default = "default_forwarder_max_inflight")]
     pub forwarder_max_inflight: usize,
     /// Per forwarder query, in milliseconds.
-    #[serde(
-        default = "default_forwarder_timeout",
-        with = "crate::common::serde::duration_millis"
-    )]
+    #[serde(with = "crate::common::serde::duration_millis")]
     pub forwarder_timeout: Duration,
     /// Consecutive errors or timeouts after which a forwarder is skipped for
     /// `forwarder_cooldown`. Negative answers count as successes.
-    #[serde(default = "default_forwarder_failure_threshold")]
     pub forwarder_failure_threshold: u32,
     /// In milliseconds.
-    #[serde(
-        default = "default_forwarder_cooldown",
-        with = "crate::common::serde::duration_millis"
-    )]
+    #[serde(with = "crate::common::serde::duration_millis")]
     pub forwarder_cooldown: Duration,
     /// Address ranges answered only by their own forwarders (internal DNS),
     /// never by the recursor or `forwarders`; the longest prefix wins.
-    #[serde(default)]
     pub zones: Vec<Zone>,
 }
 
@@ -171,26 +135,26 @@ impl Default for Dns {
     fn default() -> Self {
         Self {
             mode: DnsMode::default(),
-            root_servers: default_root_servers(),
-            recursion_limit: default_recursion_limit(),
-            recursor_ns_cache_size: default_recursor_ns_cache_size(),
-            recursor_response_cache_size: default_recursor_response_cache_size(),
-            max_inflight: default_max_inflight(),
-            queue_capacity: default_queue_capacity(),
-            lookup_timeout: default_lookup_timeout(),
-            max_entries: default_max_entries(),
+            root_servers: ROOT_SERVERS.iter().copied().map(IpAddr::V4).collect(),
+            recursion_limit: 64,
+            recursor_ns_cache_size: 200_000,
+            recursor_response_cache_size: 1_048_576,
+            max_inflight: 512,
+            queue_capacity: 50_000,
+            lookup_timeout: Duration::from_millis(5000),
+            max_entries: 1_000_000,
             positive_ttl_min: Duration::ZERO,
-            positive_ttl_max: default_positive_ttl_max(),
+            positive_ttl_max: Duration::from_secs(86_400),
             negative_ttl_min: Duration::ZERO,
-            negative_ttl_max: default_negative_ttl_max(),
-            negative_ttl_default: default_negative_ttl_default(),
-            failure_ttl: default_failure_ttl(),
-            serve_stale: default_serve_stale(),
+            negative_ttl_max: Duration::from_secs(3600),
+            negative_ttl_default: Duration::from_secs(300),
+            failure_ttl: Duration::from_secs(60),
+            serve_stale: Duration::from_secs(3600),
             forwarders: Vec::new(),
-            forwarder_max_inflight: default_forwarder_max_inflight(),
-            forwarder_timeout: default_forwarder_timeout(),
-            forwarder_failure_threshold: default_forwarder_failure_threshold(),
-            forwarder_cooldown: default_forwarder_cooldown(),
+            forwarder_max_inflight: 256,
+            forwarder_timeout: Duration::from_millis(2000),
+            forwarder_failure_threshold: 3,
+            forwarder_cooldown: Duration::from_secs(30),
             zones: Vec::new(),
         }
     }
@@ -486,74 +450,6 @@ fn is_hostname(host: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
-}
-
-fn default_root_servers() -> Vec<IpAddr> {
-    ROOT_SERVERS.iter().copied().map(IpAddr::V4).collect()
-}
-
-fn default_recursion_limit() -> u8 {
-    64
-}
-
-fn default_recursor_ns_cache_size() -> usize {
-    200_000
-}
-
-fn default_recursor_response_cache_size() -> u64 {
-    1_048_576
-}
-
-fn default_max_inflight() -> usize {
-    512
-}
-
-fn default_queue_capacity() -> usize {
-    50_000
-}
-
-fn default_lookup_timeout() -> Duration {
-    Duration::from_millis(5000)
-}
-
-fn default_max_entries() -> u64 {
-    1_000_000
-}
-
-fn default_positive_ttl_max() -> Duration {
-    Duration::from_secs(86_400)
-}
-
-fn default_negative_ttl_max() -> Duration {
-    Duration::from_secs(3600)
-}
-
-fn default_negative_ttl_default() -> Duration {
-    Duration::from_secs(300)
-}
-
-fn default_failure_ttl() -> Duration {
-    Duration::from_secs(60)
-}
-
-fn default_serve_stale() -> Duration {
-    Duration::from_secs(3600)
-}
-
-fn default_forwarder_max_inflight() -> usize {
-    256
-}
-
-fn default_forwarder_timeout() -> Duration {
-    Duration::from_millis(2000)
-}
-
-fn default_forwarder_failure_threshold() -> u32 {
-    3
-}
-
-fn default_forwarder_cooldown() -> Duration {
-    Duration::from_secs(30)
 }
 
 #[cfg(test)]

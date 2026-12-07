@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script setup lang="ts">
 import appHelper from '@/app/helpers/app.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
+import { useClusterUrlSync } from '@/composables/useClusterUrlSync'
 import { useAppStore } from '@/stores/app.store'
 import { useAuthStore } from '@/stores/auth.store'
 import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
@@ -21,6 +22,7 @@ const authStore = useAuthStore()
 const pipelineBuildStore = usePipelineBuildStore()
 const { activeClusterURL } = storeToRefs(appStore)
 const { isClusterReadonly, user } = storeToRefs(authStore)
+const { buildRouteWithCluster, syncClusterFromRoute, onHeaderClusterChange } = useClusterUrlSync()
 
 const isMobileMenuOpen = ref(false)
 
@@ -38,6 +40,11 @@ const activePath = computed(() => {
 
 const isSingleCluster = computed(() => appHelper.getBaseURLs().length <= 1)
 
+const handleHeaderClusterChange = (val: string | null) => {
+	if (isClusterReadonly.value || isSingleCluster.value || isPipelineBuilderRoute.value) return
+	onHeaderClusterChange(val)
+}
+
 const isPipelineBuilderRoute = computed(() => /^\/pipeline\/[^/]+\/builder(\/|$)/.test(route.path))
 
 const resolvePipelineBuilderCluster = (): string | null => {
@@ -50,35 +57,53 @@ const resolvePipelineBuilderCluster = (): string | null => {
 	return appHelper.getDefaultClusterValue() || null
 }
 
-const validateActiveCluster = () => {
-	const available = appHelper.getBaseURLs()
-	if (available.length === 1 && available[0]?.value) {
-		activeClusterURL.value = available[0].value
-	} else if (available.length > 1) {
-		const validValues = available.map((c) => c.value)
-		if (isPipelineBuilderRoute.value) {
-			activeClusterURL.value = resolvePipelineBuilderCluster()
-		} else if (activeClusterURL.value && !validValues.includes(activeClusterURL.value)) {
+const resolveReadonlyCluster = (
+	available: ReturnType<typeof appHelper.getBaseURLs>
+): string | null => {
+	const validValues = available.map((c) => c.value)
+	if (activeClusterURL.value && validValues.includes(activeClusterURL.value)) {
+		return activeClusterURL.value
+	}
+	return available[0]?.value || null
+}
+
+const validateActiveCluster = (isInitial = false) => {
+	if (isPipelineBuilderRoute.value) {
+		const available = appHelper.getBaseURLs()
+		if (available.length === 1 && available[0]?.value) {
+			activeClusterURL.value = available[0].value
+		} else if (available.length > 1) {
+			activeClusterURL.value = isClusterReadonly.value
+				? resolveReadonlyCluster(available)
+				: resolvePipelineBuilderCluster()
+		} else {
 			activeClusterURL.value = null
 		}
-	} else {
-		activeClusterURL.value = null
+		return
 	}
+
+	syncClusterFromRoute({
+		isInitial,
+		readonly: isClusterReadonly.value
+	})
 }
 
 watch(
 	() => appHelper.getBaseURLs(),
 	() => {
-		validateActiveCluster()
+		validateActiveCluster(true)
 	},
-	{ immediate: true, deep: true }
+	{ deep: true }
 )
+
+watch(isClusterReadonly, () => {
+	validateActiveCluster(true)
+})
 
 watch(
 	() => route.path,
 	(newPath, oldPath) => {
 		isMobileMenuOpen.value = false
-		if (isClusterReadonly.value) return
 
 		const isEnteringBuilder = /^\/pipeline\/[^/]+\/builder(\/|$)/.test(newPath)
 		const isLeavingBuilder = oldPath
@@ -86,37 +111,54 @@ watch(
 			: false
 
 		if (isEnteringBuilder) {
-			activeClusterURL.value = resolvePipelineBuilderCluster()
+			if (!isClusterReadonly.value) {
+				activeClusterURL.value = resolvePipelineBuilderCluster()
+			}
 		} else if (isLeavingBuilder) {
-			if (!isSingleCluster.value) {
+			if (isClusterReadonly.value || isSingleCluster.value || route.query?.cluster) {
+				validateActiveCluster(false)
+			} else {
 				activeClusterURL.value = null
 			}
 		} else {
-			validateActiveCluster()
+			validateActiveCluster(!oldPath)
 		}
 	},
 	{ immediate: true }
 )
 
 watch(
+	() => route.query?.cluster,
+	() => {
+		if (!isPipelineBuilderRoute.value) {
+			validateActiveCluster(false)
+		}
+	}
+)
+
+watch(
 	() => [route.query?.cluster_url, pipelineBuildStore.clusterUrl],
 	() => {
-		if (isPipelineBuilderRoute.value) {
+		if (isPipelineBuilderRoute.value && !isClusterReadonly.value) {
 			activeClusterURL.value = resolvePipelineBuilderCluster()
 		}
 	}
 )
 
-onMounted(async () => {
-	await authStore.ensureCurrentUser()
-	validateActiveCluster()
-	const handleResize = () => {
-		if (window.innerWidth >= 768 && isMobileMenuOpen.value) {
-			isMobileMenuOpen.value = false
-		}
+const handleResize = () => {
+	if (window.innerWidth >= 768 && isMobileMenuOpen.value) {
+		isMobileMenuOpen.value = false
 	}
+}
+
+onMounted(async () => {
 	window.addEventListener('resize', handleResize)
-	onUnmounted(() => window.removeEventListener('resize', handleResize))
+	await authStore.ensureCurrentUser()
+	validateActiveCluster(true)
+})
+
+onUnmounted(() => {
+	window.removeEventListener('resize', handleResize)
 })
 </script>
 
@@ -127,7 +169,10 @@ onMounted(async () => {
 		>
 			<!-- Left: Logo & Brand -->
 			<div class="flex items-center gap-6 lg:gap-8">
-				<NuxtLink to="/configuration/host" class="flex items-center select-none">
+				<NuxtLink
+					:to="buildRouteWithCluster('/configuration/host')"
+					class="flex items-center select-none"
+				>
 					<div class="text-[28px] font-bold leading-none tracking-[0.089em]">
 						<span class="text-primary">PATR</span
 						><span class="text-foreground">OLLI</span>
@@ -138,7 +183,7 @@ onMounted(async () => {
 				<div class="hidden md:flex items-center gap-2">
 					<template v-for="menu in menuList" :key="menu.key">
 						<RouterLink
-							:to="menu.to"
+							:to="buildRouteWithCluster(menu.to)"
 							class="h-9 px-3 text-sm font-bold transition-all flex items-center justify-center select-none"
 							:class="{
 								'border border-primary text-primary bg-accent dark:bg-primary/20 rounded-[10px]':
@@ -158,12 +203,13 @@ onMounted(async () => {
 				<!-- Desktop Cluster Selector -->
 				<div class="hidden md:flex items-center pl-1">
 					<AppInputCluster
-						v-model="activeClusterURL"
+						:model-value="activeClusterURL"
 						class="w-[180px]"
 						:disabled="isClusterReadonly || isSingleCluster || isPipelineBuilderRoute"
 						:clearable="
 							!isClusterReadonly && !isSingleCluster && !isPipelineBuilderRoute
 						"
+						@update:model-value="handleHeaderClusterChange"
 					/>
 				</div>
 
@@ -241,10 +287,11 @@ onMounted(async () => {
 					Active Cluster
 				</span>
 				<AppInputCluster
-					v-model="activeClusterURL"
+					:model-value="activeClusterURL"
 					class="w-full"
 					:disabled="isClusterReadonly || isSingleCluster || isPipelineBuilderRoute"
 					:clearable="!isClusterReadonly && !isSingleCluster && !isPipelineBuilderRoute"
+					@update:model-value="handleHeaderClusterChange"
 				/>
 			</div>
 
@@ -257,7 +304,7 @@ onMounted(async () => {
 				</span>
 				<template v-for="menu in menuList" :key="menu.key">
 					<RouterLink
-						:to="menu.to"
+						:to="buildRouteWithCluster(menu.to)"
 						class="px-3 py-2 rounded-[10px] font-semibold text-sm transition-all flex items-center justify-between border"
 						:class="{
 							'bg-accent/80 border-primary text-primary font-bold':

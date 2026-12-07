@@ -206,10 +206,12 @@ function resolveUnion(
 	unionSchema: z.ZodType,
 	basePath: FieldPath,
 	hints: Record<string, UiHint>,
-	isNullableUnion = false
+	isNullableUnion = false,
+	isOptionalUnion = false
 ): {
 	discriminator: string
 	tagMode: 'internal' | 'external'
+	noneMode?: 'branch' | 'null' | 'undefined'
 	options: Array<{ label: string; value: string }>
 	branches: Record<string, FieldDescriptor[]>
 } {
@@ -219,7 +221,14 @@ function resolveUnion(
 		(opt: z.ZodType) =>
 			unwrapZodType(opt).typeName !== 'null' && unwrapZodType(opt).typeName !== 'undefined'
 	)
-	const hasNull = rawOptions.length > nonNullOptions.length || isNullableUnion
+	const hasNullBranch = rawOptions.some(
+		(opt: z.ZodType) => unwrapZodType(opt).typeName === 'null'
+	)
+	const hasUndefinedBranch = rawOptions.some(
+		(opt: z.ZodType) => unwrapZodType(opt).typeName === 'undefined'
+	)
+	const allowsNull = hasNullBranch || isNullableUnion
+	const allowsEmpty = allowsNull || hasUndefinedBranch || isOptionalUnion
 
 	// 1. Check if this is an internally tagged discriminated union (has discriminator fields like 'type', 'module', 'kind', 'method', 'strategy')
 	const candidateDiscriminators = [
@@ -309,14 +318,16 @@ function resolveUnion(
 			}
 		}
 
-		if (hasNull || parentHint.optionsOrder?.includes('none')) {
-			if (!selectOptions.some((o) => o.value === 'none')) {
-				selectOptions.unshift({
-					label: 'None',
-					value: 'none'
-				})
-				branches['none'] = []
-			}
+		let noneMode: 'branch' | 'null' | 'undefined' | undefined
+		if (selectOptions.some((o) => o.value === 'none')) {
+			noneMode = 'branch'
+		} else if (allowsEmpty || parentHint.optionsOrder?.includes('none')) {
+			selectOptions.unshift({
+				label: 'None',
+				value: 'none'
+			})
+			branches['none'] = []
+			noneMode = allowsNull ? 'null' : 'undefined'
 		}
 
 		sortSelectOptions(selectOptions, parentHint)
@@ -324,13 +335,14 @@ function resolveUnion(
 		return {
 			discriminator,
 			tagMode: 'internal',
+			noneMode,
 			options: selectOptions,
 			branches
 		}
 	}
 
 	// 2. Nullable single-object union (e.g. z.union([z.null(), z.object(...)]) for optional sections like auth/privacy/tls/v2c)
-	if (hasNull && nonNullOptions.length === 1) {
+	if (allowsEmpty && nonNullOptions.length === 1) {
 		const singleUnwrapped = unwrapZodType(nonNullOptions[0])
 		if (singleUnwrapped.typeName === 'object' || singleUnwrapped.typeName === 'intersection') {
 			const objShape = extractObjectShape(singleUnwrapped.innerType)
@@ -341,6 +353,7 @@ function resolveUnion(
 			return {
 				discriminator: '__enabled__',
 				tagMode: 'internal',
+				noneMode: allowsNull ? 'null' : 'undefined',
 				options: [
 					{ label: 'None', value: 'none' },
 					{
@@ -374,14 +387,6 @@ function resolveUnion(
 		const branches: Record<string, FieldDescriptor[]> = {}
 		const selectOptions: Array<{ label: string; value: string }> = []
 
-		if (hasNull || parentHint.optionsOrder?.includes('none')) {
-			selectOptions.push({
-				label: 'None',
-				value: 'none'
-			})
-			branches['none'] = []
-		}
-
 		for (const optSchema of nonNullOptions) {
 			const unwrapped = unwrapZodType(optSchema)
 			const shape = extractObjectShape(unwrapped.innerType)
@@ -414,11 +419,24 @@ function resolveUnion(
 			branches[variantKey] = [payloadDesc]
 		}
 
+		let noneMode: 'branch' | 'null' | 'undefined' | undefined
+		if (selectOptions.some((o) => o.value === 'none')) {
+			noneMode = 'branch'
+		} else if (allowsEmpty || parentHint.optionsOrder?.includes('none')) {
+			selectOptions.unshift({
+				label: 'None',
+				value: 'none'
+			})
+			branches['none'] = []
+			noneMode = allowsNull ? 'null' : 'undefined'
+		}
+
 		sortSelectOptions(selectOptions, parentHint)
 
 		return {
 			discriminator,
 			tagMode: 'external',
+			noneMode,
 			options: selectOptions,
 			branches
 		}
@@ -493,9 +511,10 @@ export function introspectField(
 	let resolveChildren: (() => FieldDescriptor[]) | undefined
 	let unionDiscriminator: string | undefined
 	let unionTagMode: 'internal' | 'external' | undefined
+	let unionNoneMode: 'branch' | 'null' | 'undefined' | undefined
 	let unionBranches: Record<string, FieldDescriptor[]> | undefined
 	let isNullable = unwrapped.isNullable
-	const isOptional = unwrapped.isOptional
+	let isOptional = unwrapped.isOptional
 
 	const innerDef = getZodDef(inner)
 
@@ -679,27 +698,35 @@ export function introspectField(
 					unwrapZodType(opt).typeName !== 'null' &&
 					unwrapZodType(opt).typeName !== 'undefined'
 			)
-			const hasNull = unionOpts.length > nonNullOpts.length
-			if (hasNull) {
+			const hasNullBranch = unionOpts.some(
+				(opt: z.ZodType) => unwrapZodType(opt).typeName === 'null'
+			)
+			const hasUndefinedBranch = unionOpts.some(
+				(opt: z.ZodType) => unwrapZodType(opt).typeName === 'undefined'
+			)
+			const hasEmptyBranch = hasNullBranch || hasUndefinedBranch
+			if (hasNullBranch) {
 				isNullable = true
+			}
+			if (hasUndefinedBranch) {
+				isOptional = true
 			}
 
 			const singleOptType =
 				nonNullOpts.length === 1 ? unwrapZodType(nonNullOpts[0]).typeName : ''
 			const isNullableObjectUnion =
-				hasNull &&
+				hasEmptyBranch &&
 				nonNullOpts.length === 1 &&
 				(singleOptType === 'object' || singleOptType === 'intersection')
 
 			if (nonNullOpts.length === 1 && !isNullableObjectUnion) {
 				const innerDesc = introspectField(key, nonNullOpts[0], basePath, hints)
-				const isOpt = isOptional || hasNull
-				const isNull = hasNull || isNullable
+				const isOpt = isOptional || hasEmptyBranch
 				return {
 					...innerDesc,
 					isOptional: isOpt || innerDesc.isOptional,
-					isNullable: isNull || innerDesc.isNullable,
-					required: isOpt || isNull ? false : innerDesc.required
+					isNullable: isNullable || innerDesc.isNullable,
+					required: isOpt || isNullable ? false : innerDesc.required
 				}
 			}
 
@@ -725,11 +752,12 @@ export function introspectField(
 				break
 			}
 
-			const resolved = resolveUnion(inner, path, hints, hasNull || isNullable || isOptional)
+			const resolved = resolveUnion(inner, path, hints, isNullable, isOptional)
 			if (resolved.options.length > 0) {
 				widget = 'discriminated-union'
 				unionDiscriminator = resolved.discriminator
 				unionTagMode = resolved.tagMode
+				unionNoneMode = resolved.noneMode
 				options = resolved.options
 				unionBranches = resolved.branches
 				if (isNullableObjectUnion && resolved.branches.enabled) {
@@ -795,6 +823,7 @@ export function introspectField(
 		resolveChildren,
 		unionDiscriminator,
 		unionTagMode,
+		unionNoneMode,
 		unionBranches,
 		hints: hint
 	}

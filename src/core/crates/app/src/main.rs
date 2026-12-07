@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
 use common::mib;
+use patrolli::cache::item::{CHECK_LOG_TARGET, STATE_LOG_TARGET};
 use patrolli::chan::new as new_channel;
 use patrolli::common::internal_metrics::INTERNAL_METRICS;
 use patrolli::common::log_export::{self, LOG_EXPORT};
@@ -446,12 +447,9 @@ pub fn init_logging(config: &Logger) -> WorkerGuard {
     // occurrence of an event must be seen (debugging a burst, or a capture fed
     // to an external aggregator that does its own deduplication). `None` filters
     // nothing, so the cost is that a hot path logging unconditionally is no
-    // longer bounded.
+    // longer bounded. It covers this output only: log export has its own
+    // throttle, see `export_layer`.
     let throttle = NoLevelBound((!config.disable_throttle).then(|| build_throttle(true)));
-    // Log export gets its own throttle instance: a clone shares storage, so
-    // two layers consulting one instance would charge every event twice.
-    // Summaries stay off here so they aren't printed twice.
-    let export_throttle = NoLevelBound((!config.disable_throttle).then(|| build_throttle(false)));
     let filter = targets.and(throttle);
 
     let registry = tracing_subscriber::registry();
@@ -462,10 +460,7 @@ pub fn init_logging(config: &Logger) -> WorkerGuard {
                 .with_timer(LocalTimer)
                 .json()
                 .with_filter(filter);
-            registry
-                .with(layer)
-                .with(export_layer(export_throttle))
-                .init();
+            registry.with(layer).with(export_layer()).init();
         }
         Format::Text => {
             let mut layer = tracing_subscriber::fmt::layer()
@@ -475,10 +470,7 @@ pub fn init_logging(config: &Logger) -> WorkerGuard {
                 layer = layer.with_ansi(false);
             }
             let layer = layer.with_filter(filter);
-            registry
-                .with(layer)
-                .with(export_layer(export_throttle))
-                .init();
+            registry.with(layer).with(export_layer()).init();
         }
     }
     guard
@@ -486,12 +478,20 @@ pub fn init_logging(config: &Logger) -> WorkerGuard {
 
 /// Added after the fmt layer so it runs second: stdout is never delayed by
 /// export. See `common::log_export` for why its `on_event` never blocks.
-fn export_layer<S>(throttle: NoLevelBound<Option<TracingRateLimitLayer>>) -> impl Layer<S>
+///
+/// Log export gets its own throttle instance: a clone shares storage, so two
+/// layers consulting one instance would charge every event twice. Summaries
+/// stay off here so they aren't printed twice. It is handed to the layer
+/// rather than stacked as a filter, and always built: whether it applies is
+/// each `internal_logs` listener's `enable_throttle`, not
+/// `logger.disable_throttle`.
+fn export_layer<S>() -> impl Layer<S>
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
     log_export::layer(LOG_EXPORT.clone())
-        .with_filter(log_export::filter(LOG_EXPORT.clone()).and(throttle))
+        .with_throttle(build_throttle(false))
+        .with_filter(log_export::filter(LOG_EXPORT.clone()))
 }
 
 /// Passes every call through to `F` but reports no level bound.
@@ -550,6 +550,14 @@ fn build_throttle(active_emission: bool) -> TracingRateLimitLayer {
             "rows".to_string(),
             "reason".to_string(),
             "row_id".to_string(),
+        ])
+        // The item streams carry `item_id` and per-check values: each event is
+        // a fact of its own, never a repeat, so in the signature they would
+        // only evict the ones being tracked, and out of it every item would
+        // share one bucket.
+        .with_exempt_targets(vec![
+            STATE_LOG_TARGET.to_string(),
+            CHECK_LOG_TARGET.to_string(),
         ])
         .with_max_signatures(MAX_LOG_SIGNATURES)
         .with_summary_interval(Duration::from_secs(60))
@@ -1095,26 +1103,7 @@ mod logging_tests {
     fn capturing_subscriber() -> (impl subscriber::Subscriber, Capture) {
         let capture = Capture::default();
         let targets = Targets::default().with_target("patrolli", LevelFilter::TRACE);
-        let throttle = TracingRateLimitLayer::builder()
-            .with_policy(Policy::token_bucket(50.0, 1.0).unwrap())
-            .with_excluded_fields(vec![
-                "error".to_string(),
-                "request_id".to_string(),
-                "stats".to_string(),
-                "latency_ms".to_string(),
-                "user".to_string(),
-                "peer".to_string(),
-                "batch_id".to_string(),
-                "records".to_string(),
-                "rows".to_string(),
-                "reason".to_string(),
-                "row_id".to_string(),
-            ])
-            .with_max_signatures(MAX_LOG_SIGNATURES)
-            .with_summary_interval(Duration::from_secs(60))
-            .with_active_emission(true)
-            .build()
-            .unwrap();
+        let throttle = build_throttle(true);
         let layer = tracing_subscriber::fmt::layer()
             .with_writer(capture.clone())
             .with_ansi(false)
@@ -1123,6 +1112,33 @@ mod logging_tests {
     }
 
     const BURST: usize = 500;
+
+    /// `enable_throttle` of an `internal_logs` listener: the one export
+    /// throttle holds a burst back from the registration that asked for it and
+    /// from no other.
+    #[tokio::test]
+    async fn the_export_throttle_applies_per_registration() {
+        let export = log_export::LogExport::new();
+        let targets = || Targets::default().with_target("patrolli", LevelFilter::INFO);
+        let (_throttled, throttled) = export.register(targets(), BURST, true);
+        let (_unthrottled, unthrottled) = export.register(targets(), BURST, false);
+        let sub = tracing_subscriber::registry().with(
+            log_export::layer(export.clone())
+                .with_throttle(build_throttle(false))
+                .with_filter(log_export::filter(export.clone())),
+        );
+        subscriber::with_default(sub, || {
+            for i in 0..BURST {
+                error!(target: "patrolli::x", error = %format!("connection {i} refused"), "kafka send failed");
+            }
+        });
+        assert_eq!(unthrottled.len(), BURST);
+        assert!(
+            (1..BURST / 2).contains(&throttled.len()),
+            "got {} of {BURST} events",
+            throttled.len()
+        );
+    }
 
     /// The convention's whole mechanical justification: the throttle signature includes the
     /// rendered message text, so an error interpolated into the message makes every occurrence
@@ -1158,5 +1174,26 @@ mod logging_tests {
             "an interpolated message defeats the throttle entirely -- this is why the convention \
              requires a constant message literal"
         );
+    }
+
+    /// The item streams repeat nothing: with every field but the identity
+    /// excluded from the signature, as here, a throttled stream would lose all
+    /// but the first burst.
+    #[tokio::test]
+    async fn the_item_streams_are_never_throttled() {
+        for target in [STATE_LOG_TARGET, CHECK_LOG_TARGET] {
+            let (sub, capture) = capturing_subscriber();
+            let lines = subscriber::with_default(sub, || {
+                for _ in 0..BURST {
+                    if target == STATE_LOG_TARGET {
+                        tracing::info!(target: STATE_LOG_TARGET, "item state changed");
+                    } else {
+                        tracing::debug!(target: CHECK_LOG_TARGET, "item checked");
+                    }
+                }
+                capture.lines()
+            });
+            assert_eq!(lines, BURST, "{target} was throttled");
+        }
     }
 }

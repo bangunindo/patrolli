@@ -23,7 +23,6 @@ import {
 	performTokenRefresh,
 	sanitizeUnauthenticatedHeaders
 } from '@@/server/services/auth-refresh.service'
-import { verifyUserClusterAccess } from '@@/server/services/cluster-access.service'
 import type { AuthProvider } from '@@/shared/types/auth.type'
 import type { ICluster } from '@@/shared/types/cluster.type'
 import { forwardAuthToCluster } from './auth.api'
@@ -65,7 +64,7 @@ async function forwardAuthToTargets(
 	return Promise.all(targetClusters.map((cluster) => executeItem(cluster, options.reqHeaders)))
 }
 
-export async function establishAuthSession(
+export function establishAuthSession(
 	event: H3Event,
 	rawData: any,
 	provider: AuthProvider,
@@ -73,10 +72,7 @@ export async function establishAuthSession(
 ) {
 	const tokens = extractTokenPayload(rawData)
 	setAuthCookies(event, tokens, provider, activeClusterUrl)
-	if (tokens.access_token) {
-		await verifyUserClusterAccess(event, tokens.access_token)
-	}
-	return buildAuthSessionPayload(tokens)
+	return buildAuthSessionPayload(tokens, provider)
 }
 
 export async function handleAuthProxy(event: H3Event) {
@@ -183,7 +179,7 @@ export async function handleAuthProxy(event: H3Event) {
 		setResponseStatus(event, successfulResponse.status)
 		const tokens = extractTokenPayload(successfulResponse.data)
 		if (tokens.access_token || tokens.refresh_token) {
-			const sessionData = await establishAuthSession(
+			const sessionData = establishAuthSession(
 				event,
 				tokens,
 				'local',
@@ -231,12 +227,14 @@ export async function handleAuthRefresh(event: H3Event, forcedProvider?: AuthPro
 		return errorPayload
 	}
 
+	const effectiveProvider = forcedProvider ?? authProvider
 	const result = await performTokenRefresh(event, {
 		refreshToken: String(refreshToken),
-		authProvider: forcedProvider ?? authProvider,
+		authProvider: effectiveProvider,
 		clusterHeader,
 		reqHeaders,
-		query
+		query,
+		emitExpiryHeader: false
 	})
 
 	setResponseStatus(event, result.status)
@@ -247,6 +245,6 @@ export async function handleAuthRefresh(event: H3Event, forcedProvider?: AuthPro
 	return {
 		status_code: result.status,
 		success: true,
-		data: buildAuthSessionPayload(result.tokens)
+		data: buildAuthSessionPayload(result.tokens, effectiveProvider)
 	}
 }

@@ -9,7 +9,14 @@ import { BasePage } from './base.page'
 export class ItemsPage extends BasePage {
 	readonly createItemButton: Locator
 	readonly searchInput: Locator
-	readonly filterDropdownButton: Locator
+	readonly statusFilterInput: Locator
+	readonly nodeFilterInput: Locator
+	readonly typeFilterInput: Locator
+	readonly hostFilterInput: Locator
+	readonly endpointFilterInput: Locator
+	readonly listenerFilterInput: Locator
+	readonly templateFilterInput: Locator
+	readonly resetFilterButton: Locator
 	readonly table: Locator
 	readonly tableRows: Locator
 	readonly modalDialog: Locator
@@ -26,7 +33,9 @@ export class ItemsPage extends BasePage {
 	readonly formTimeoutInput: Locator
 	readonly formOidInput: Locator
 	readonly formSaveButton: Locator
+	readonly formSaveCloneButton: Locator
 	readonly formCancelButton: Locator
+	readonly cloneWarningBanner: Locator
 
 	// Select Host Dialog
 	readonly selectHostDialog: Locator
@@ -43,7 +52,14 @@ export class ItemsPage extends BasePage {
 
 		this.createItemButton = page.getByRole('button', { name: /create item for host/i })
 		this.searchInput = page.getByPlaceholder(/search by name/i)
-		this.filterDropdownButton = page.getByRole('button', { name: /^filter$/i })
+		this.statusFilterInput = page.getByPlaceholder(/all status/i)
+		this.nodeFilterInput = page.getByPlaceholder(/all nodes/i)
+		this.typeFilterInput = page.getByPlaceholder(/all types/i)
+		this.hostFilterInput = page.getByPlaceholder(/all hosts/i)
+		this.endpointFilterInput = page.getByPlaceholder(/all endpoints/i)
+		this.listenerFilterInput = page.getByPlaceholder(/all listeners/i)
+		this.templateFilterInput = page.getByPlaceholder(/all templates/i)
+		this.resetFilterButton = page.getByRole('button', { name: /^reset$/i })
 		this.table = page.locator('table')
 		this.tableRows = page.locator('table tbody tr')
 		this.modalDialog = page.locator('[role="dialog"]')
@@ -88,9 +104,13 @@ export class ItemsPage extends BasePage {
 			.filter({ has: page.locator('label:has-text("OID")') })
 			.locator('input')
 		this.formSaveButton = page.locator('#item-form').getByRole('button', { name: /^save$/i })
+		this.formSaveCloneButton = page
+			.locator('#item-form')
+			.getByRole('button', { name: /^save clone$/i })
 		this.formCancelButton = page
 			.locator('#item-form')
 			.getByRole('button', { name: /^cancel$/i })
+		this.cloneWarningBanner = page.locator('[role="dialog"] [role="alert"]')
 
 		this.selectHostDialog = page
 			.locator('[role="dialog"]')
@@ -238,6 +258,10 @@ export class ItemsPage extends BasePage {
 		await this.formSaveButton.click()
 	}
 
+	async submitClone() {
+		await this.formSaveCloneButton.click()
+	}
+
 	async cancelForm() {
 		await this.formCancelButton.click()
 		await this.modalDialog.waitFor({ state: 'hidden', timeout: 5_000 })
@@ -317,19 +341,19 @@ export class ItemsPage extends BasePage {
 		await this.modalDetail.waitFor({ state: 'visible', timeout: 5_000 })
 	}
 
-	async openTrends(itemName: string) {
+	async openStats(itemName: string) {
 		const row = await this.getRowByName(itemName)
 		await row.waitFor({ state: 'visible', timeout: 10_000 })
 		const actionButton = row.locator('button').last()
 		await actionButton.click()
 
-		const trendsOption = this.page.getByRole('menuitem', { name: /view trends/i })
-		await trendsOption.waitFor({ state: 'visible', timeout: 5_000 })
+		const statsOption = this.page.getByRole('menuitem', { name: /view stats/i })
+		await statsOption.waitFor({ state: 'visible', timeout: 5_000 })
 		const itemFetchPromise = this.page.waitForResponse(
 			(res) => res.url().includes('/api/items/') && res.status() === 200,
 			{ timeout: 10_000 }
 		)
-		await trendsOption.click()
+		await statsOption.click()
 		await itemFetchPromise
 		await this.drawer.waitFor({ state: 'visible', timeout: 5_000 })
 	}
@@ -352,6 +376,23 @@ export class ItemsPage extends BasePage {
 			{ timeout: 10_000 }
 		)
 		await editOption.click()
+		await itemFetchPromise
+		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
+	}
+
+	async openClone(itemName: string) {
+		const row = await this.getRowByName(itemName)
+		await row.waitFor({ state: 'visible', timeout: 10_000 })
+		const actionButton = row.locator('button').last()
+		await actionButton.click()
+
+		const cloneOption = this.page.getByRole('menuitem', { name: /clone item/i })
+		await cloneOption.waitFor({ state: 'visible', timeout: 5_000 })
+		const itemFetchPromise = this.page.waitForResponse(
+			(res) => res.url().includes('/api/items/') && res.status() === 200,
+			{ timeout: 10_000 }
+		)
+		await cloneOption.click()
 		await itemFetchPromise
 		await this.modalDialog.waitFor({ state: 'visible', timeout: 5_000 })
 	}

@@ -18,11 +18,14 @@ export type { AxiosInstance }
 declare module 'axios' {
 	export interface AxiosRequestConfig {
 		suppressErrorStatuses?: number[]
+		suppressErrorToast?: boolean
+		suppressSuccessToast?: boolean
 		rethrowErrors?: boolean
 	}
 }
 
 function shouldShowErrorToast(error: unknown, config?: AxiosRequestConfig): boolean {
+	if (config?.suppressErrorToast) return false
 	const status = (error as ApiError | undefined)?.status
 	return typeof status !== 'number' || !config?.suppressErrorStatuses?.includes(status)
 }
@@ -99,7 +102,23 @@ export class AxiosService {
 	}
 
 	private handleResponse(response: AxiosResponse): ApiResponse {
-		showSuccessMessage(response)
+		const refreshedExpiresInHeader =
+			response.headers?.['x-auth-expires-in'] ?? response.headers?.['X-Auth-Expires-In']
+		if (refreshedExpiresInHeader !== undefined && refreshedExpiresInHeader !== null) {
+			const parsedExpiresIn = Number(refreshedExpiresInHeader)
+			if (Number.isFinite(parsedExpiresIn) && parsedExpiresIn > 0) {
+				try {
+					const authStore = useAuthStore()
+					authStore.syncTokenExpiryFromSeconds(parsedExpiresIn)
+				} catch {
+					// Ignore if Pinia store is not active in isolated contexts
+				}
+			}
+		}
+
+		if (!response.config?.suppressSuccessToast) {
+			showSuccessMessage(response)
+		}
 		return {
 			data: response.data,
 			status: response.status,
@@ -117,6 +136,22 @@ export class AxiosService {
 
 			if (error.response?.status === 401 && originalRequest) {
 				const isAuthLifecyclePath = AUTH_LIFECYCLE_RE.test(originalRequest.url ?? '')
+				const isSessionInvalid = error.response.data?.is_session_invalid === true
+
+				if (isSessionInvalid) {
+					if (!isAuthLifecyclePath) {
+						try {
+							const authStore = useAuthStore()
+							if (authStore.hasActiveSession()) {
+								await authStore.logout({ preserveRedirect: true })
+							}
+						} catch {
+							// Ignore if Pinia store is not active in isolated contexts
+						}
+					}
+
+					return Promise.reject(error.response)
+				}
 
 				if (!isAuthLifecyclePath && !originalRequest._retry) {
 					originalRequest._retry = true

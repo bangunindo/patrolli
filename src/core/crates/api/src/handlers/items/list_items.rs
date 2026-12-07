@@ -4,13 +4,14 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::handlers::list_filters::LabelFilter;
 use crate::items::{ItemsStatsResponse, collect_item_stats};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{extract::State, http::StatusCode};
 use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
-use patrolli::config::item::ItemKind;
+use patrolli::config::item::{ItemKind, Retry};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::{ItemColumn, ItemParams, items};
 use patrolli::db::schema::{AdmStatus, HostTemplates, Templates, default_adm_status};
@@ -50,6 +51,9 @@ pub struct ListItemResponseInner {
     pub name: Option<String>,
     pub schedule: Option<String>,
     pub timeout_ms: Option<i32>,
+    /// What this item sets itself: null takes the defaults, or inherits.
+    #[schema(value_type = Option<Retry>)]
+    pub retry: Option<serde_json::Value>,
     #[serde(serialize_with = "serialize_utc_as_local")]
     pub last_updated: DateTime<Utc>,
     pub labels: Option<serde_json::Value>,
@@ -65,14 +69,23 @@ pub struct ListItemResponseInner {
     pub resolved_name: Option<String>,
     pub resolved_schedule: Option<String>,
     pub resolved_timeout_ms: Option<i32>,
+    /// What applies after template inheritance; null is the defaults.
+    #[schema(value_type = Option<Retry>)]
+    pub resolved_retry: Option<serde_json::Value>,
     pub resolved_outputs: Option<Vec<Option<Uuid>>>,
     pub root_item_id: Uuid,
     pub root_template_id: Option<Uuid>,
     pub root_template_name: Option<String>,
 
+    /// Deprecated. Use `/ws/v1/items/subscribe_stats` instead.
+    /// This field will be removed once Patrolli Web has migrated to the WebSocket endpoint.
+    #[deprecated(
+        note = "Use /ws/v1/items/subscribe_stats instead. This field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
+    )]
     pub stats: Option<ItemsStatsResponse>,
 }
 
+#[allow(deprecated)]
 impl TryFrom<&tokio_postgres::Row> for ListItemResponseInner {
     type Error = Box<dyn std::error::Error>;
 
@@ -96,6 +109,7 @@ impl TryFrom<&tokio_postgres::Row> for ListItemResponseInner {
             name: row.try_get(ItemColumn::Name.as_str())?,
             schedule: row.try_get(ItemColumn::Schedule.as_str())?,
             timeout_ms: row.try_get(ItemColumn::TimeoutMs.as_str())?,
+            retry: row.try_get(ItemColumn::Retry.as_str())?,
             last_updated: row.try_get(ItemColumn::LastUpdated.as_str())?,
             labels: row.try_get(ItemColumn::Labels.as_str())?,
 
@@ -110,6 +124,7 @@ impl TryFrom<&tokio_postgres::Row> for ListItemResponseInner {
             resolved_name: row.try_get(ItemColumn::ResolvedName.as_str())?,
             resolved_schedule: row.try_get(ItemColumn::ResolvedSchedule.as_str())?,
             resolved_timeout_ms: row.try_get(ItemColumn::ResolvedTimeoutMs.as_str())?,
+            resolved_retry: row.try_get(ItemColumn::ResolvedRetry.as_str())?,
             resolved_outputs: row.try_get(ItemColumn::ResolvedOutputs.as_str())?,
             root_item_id: row.try_get(ItemColumn::RootItemId.as_str())?,
             root_template_id: row.try_get(ItemColumn::RootTemplateId.as_str())?,
@@ -142,6 +157,20 @@ impl From<ItemOrderBy> for Expr {
 #[derive(Clone, Debug, Deserialize, IntoParams, ToSchema)]
 #[into_params(parameter_in = Query)]
 pub struct ListItemParams {
+    /// Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.
+    #[param(value_type = Option<i16>)]
+    #[schema(value_type = Option<i16>)]
+    pub adm_status: Option<AdmStatus>,
+    /// Filter by effective administrative status computed from the item, endpoint, and host, not health. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.
+    #[param(value_type = Option<i16>)]
+    #[schema(value_type = Option<i16>)]
+    pub resolved_adm_status: Option<AdmStatus>,
+    /// Filter by the node ID assigned to the item's host. Omitted or empty values impose no restriction.
+    pub monitored_by: Option<Uuid>,
+    /// JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.
+    #[param(value_type = Option<String>)]
+    #[schema(value_type = Option<String>)]
+    pub labels: Option<LabelFilter>,
     pub item_ids: Option<Vec<uuid::Uuid>>,
     pub name: Option<String>,
     #[serde(default = "default_list_item_limit")]
@@ -210,6 +239,7 @@ pub struct ListItemResponse {
         ("bearerAuth" = [])
     )
 )]
+#[allow(deprecated)]
 pub async fn list_items(
     State(state): State<Arc<AppState>>,
     ApiQuery(params): ApiQuery<ListItemParams>,
@@ -217,6 +247,7 @@ pub async fn list_items(
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut query_params = ItemParams::new();
+    query_params.with_monitored_by(params.monitored_by);
     query_params.with_columns(vec![
         ItemColumn::ItemId,
         ItemColumn::HostTemplateId,
@@ -232,6 +263,7 @@ pub async fn list_items(
         ItemColumn::Name,
         ItemColumn::Schedule,
         ItemColumn::TimeoutMs,
+        ItemColumn::Retry,
         ItemColumn::LastUpdated,
         // ItemColumn::Config,
         ItemColumn::Labels,
@@ -246,6 +278,7 @@ pub async fn list_items(
         ItemColumn::ResolvedName,
         ItemColumn::ResolvedSchedule,
         ItemColumn::ResolvedTimeoutMs,
+        ItemColumn::ResolvedRetry,
         // ItemColumn::ResolvedConfig,
         // ItemColumn::ResolvedConfigEmbed,
         ItemColumn::ResolvedOutputs,
@@ -256,6 +289,17 @@ pub async fn list_items(
 
     let mut filters = Vec::new();
     let mut filters_last = Vec::new();
+    if let Some(status) = params.resolved_adm_status {
+        filters_last.push(ItemColumn::ResolvedAdmStatus.eq(status as i16));
+    }
+    if let Some(adm_status) = params.adm_status {
+        filters.push(ItemColumn::AdmStatus.eq(adm_status as i16));
+    }
+    if let Some(labels) = &params.labels
+        && let Some(predicate) = labels.contains(ItemColumn::Labels.into())
+    {
+        filters.push(predicate);
+    }
     if let Some(name) = &params.name {
         filters_last.push(
             ItemColumn::Name

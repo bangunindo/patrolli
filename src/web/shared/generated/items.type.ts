@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.5
+ * OpenAPI spec version: 0.1.0-beta.16
  */
 import * as zod from 'zod'
 
@@ -14,6 +14,7 @@ import {
 	ItemKind,
 	ResponseDataCreateHostItemResponse,
 	ResponseDataCreateTemplateItemResponse,
+	ResponseDataExecuteNowResponse,
 	ResponseDataItemSchema,
 	ResponseDataListItemResponse,
 	ResponseDataTupleUnit,
@@ -36,6 +37,30 @@ export const listItemsQueryLimitMin = 0
 export const listItemsQueryOffsetMin = 0
 
 export const ListItemsQueryParams = zod.object({
+	adm_status: zod
+		.int()
+		.optional()
+		.describe(
+			'Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.'
+		),
+	resolved_adm_status: zod
+		.int()
+		.optional()
+		.describe(
+			'Filter by effective administrative status computed from the item, endpoint, and host, not health. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.'
+		),
+	monitored_by: zod
+		.uuid()
+		.optional()
+		.describe(
+			"Filter by the node ID assigned to the item's host. Omitted or empty values impose no restriction."
+		),
+	labels: zod
+		.string()
+		.optional()
+		.describe(
+			'JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.'
+		),
 	item_ids: zod.array(zod.uuid()).optional(),
 	name: zod.string().optional(),
 	limit: zod.int().min(listItemsQueryLimitMin).optional(),
@@ -145,7 +170,7 @@ export const DeleteItemResponse = ResponseDataTupleUnit
 
 /**
  * Only accepts items on a host that are derived from a template item. name,
- * schedule, timeout_ms and config are optional: leave them null to keep
+ * schedule, timeout_ms, retry and config are optional: leave them null to keep
  * inheriting the template item's value, or set them to override it. A config
  * override cannot change the item type.
  * @summary Update an applied template item by ID
@@ -157,6 +182,15 @@ export const UpdateAppliedTemplateItemParams = zod.object({
 export const UpdateAppliedTemplateItemBody = UpdateAppliedTemplateItemRequest
 
 export const UpdateAppliedTemplateItemResponse = ResponseDataUpdateAppliedTemplateItemRequest
+
+/**
+ * @summary Schedule an item on its owning node's next tick, without waiting for completion.
+ */
+export const ExecuteNowParams = zod.object({
+	item_id: zod.uuid().describe('Item UUID')
+})
+
+export const ExecuteNowResponse = ResponseDataExecuteNowResponse
 
 /**
  * Only accepts items that belong directly to a host, i.e. items that are not
@@ -176,7 +210,8 @@ export const UpdateHostItemResponse = ResponseDataUpdateHostItemRequest
  * endpoint association. An item linked from another template inherits name,
  * schedule, timeout_ms and config: leave them null to keep inheriting, or set
  * them to override. On a template item that is not linked to a template they
- * are mandatory. A config cannot change the item type, not even on a template
+ * are mandatory. retry is inherited as well, and is never mandatory: null on
+ * a template item that is not linked takes the defaults. A config cannot change the item type, not even on a template
  * item that is not linked to a template, since the items derived from it keep
  * their own type.
  * @summary Update a template item by ID

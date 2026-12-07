@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.1.0-beta.10"
+    "version": "0.1.0-beta.16"
   },
   "paths": {
     "/api/v1/auth/change-password": {
@@ -251,6 +251,16 @@
         "summary": "List all endpoints",
         "operationId": "list_endpoints",
         "parameters": [
+          {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
           {
             "name": "host_ids",
             "in": "query",
@@ -559,6 +569,38 @@
         "operationId": "list_hosts",
         "parameters": [
           {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "template_ids",
+            "in": "query",
+            "description": "Return hosts using any of these templates, preserving the complete template list.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
             "name": "host_ids",
             "in": "query",
             "required": false,
@@ -843,6 +885,45 @@
         "description": "Returns all items from the database",
         "operationId": "list_items",
         "parameters": [
+          {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "resolved_adm_status",
+            "in": "query",
+            "description": "Filter by effective administrative status computed from the item, endpoint, and host, not health. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "monitored_by",
+            "in": "query",
+            "description": "Filter by the node ID assigned to the item's host. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "item_ids",
             "in": "query",
@@ -1361,7 +1442,7 @@
           "items"
         ],
         "summary": "Update an applied template item by ID",
-        "description": "Only accepts items on a host that are derived from a template item. name,\nschedule, timeout_ms and config are optional: leave them null to keep\ninheriting the template item's value, or set them to override it. A config\noverride cannot change the item type.",
+        "description": "Only accepts items on a host that are derived from a template item. name,\nschedule, timeout_ms, retry and config are optional: leave them null to keep\ninheriting the template item's value, or set them to override it. A config\noverride cannot change the item type.",
         "operationId": "update_applied_template_item",
         "parameters": [
           {
@@ -1418,6 +1499,97 @@
           },
           "500": {
             "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{item_id}/execute-now": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Schedule an item on its owning node's next tick, without waiting for completion.",
+        "operationId": "execute_now",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "description": "Item UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Item scheduled for the next tick, not completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_ExecuteNowResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid item UUID"
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item not found in any node's cache",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Item is already running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Item is not schedulable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Some nodes did not answer; error.data.failed_nodes contains the count",
             "content": {
               "application/json": {
                 "schema": {
@@ -1519,7 +1691,7 @@
           "items"
         ],
         "summary": "Update a template item by ID",
-        "description": "Only accepts items that belong to a template, they have no listener or\nendpoint association. An item linked from another template inherits name,\nschedule, timeout_ms and config: leave them null to keep inheriting, or set\nthem to override. On a template item that is not linked to a template they\nare mandatory. A config cannot change the item type, not even on a template\nitem that is not linked to a template, since the items derived from it keep\ntheir own type.",
+        "description": "Only accepts items that belong to a template, they have no listener or\nendpoint association. An item linked from another template inherits name,\nschedule, timeout_ms and config: leave them null to keep inheriting, or set\nthem to override. On a template item that is not linked to a template they\nare mandatory. retry is inherited as well, and is never mandatory: null on\na template item that is not linked takes the defaults. A config cannot change the item type, not even on a template\nitem that is not linked to a template, since the items derived from it keep\ntheir own type.",
         "operationId": "update_template_item",
         "parameters": [
           {
@@ -1600,6 +1772,25 @@
         "summary": "List all listeners",
         "operationId": "list_listeners",
         "parameters": [
+          {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "listener_ids",
             "in": "query",
@@ -2989,6 +3180,25 @@
         "summary": "List all sinks",
         "operationId": "list_sinks",
         "parameters": [
+          {
+            "name": "adm_status",
+            "in": "query",
+            "description": "Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "JSON object encoded as a query string, matched with PostgreSQL JSONB containment. All pairs must match, case- and type-sensitively; nested values follow containment semantics. Omitted values, empty values, and {} impose no restriction, including on null labels. Nonempty values must be valid JSON objects.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "sink_ids",
             "in": "query",
@@ -4556,21 +4766,24 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "key": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Dotted attribute key, matched byte for byte. A flattened array element\nis addressed by its literal index, such as `interfaces.0.ifIndex`; no\nsegment carries a special meaning. Column inputs align by parent ID,\nnever by Arrow row position; the stored key comes from the configured\nkey-column values.\n\nOmitted, the binding is pivoted and the rule must set `pivot`."
+            "description": "Dotted attribute key, matched byte for byte. A flattened array element\nis addressed by its literal index, such as `interfaces.0.ifIndex`; no\nsegment carries a special meaning. Column inputs align by parent ID,\nnever by Arrow row position; the stored key comes from the configured\nkey-column values.\n\nOmitted, the binding is pivoted and the rule must set `pivot`.",
+            "default": null
           },
           "name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Pivoted bindings only: the normalized element name to bind when it\ndiffers from the lookup-table column name, so a column `description`\ncan be fed by the object `ifDescr`."
+            "description": "Pivoted bindings only: the normalized element name to bind when it\ndiffers from the lookup-table column name, so a column `description`\ncan be fed by the object `ifDescr`.",
+            "default": null
           },
           "table": {
             "oneOf": [
@@ -4581,14 +4794,16 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "value": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Pivoted bindings only: the element field supplying the cell instead of\n`pivot.value`, for instance `value` to store the raw SNMP value where\nthe default is the MIB-formatted one."
+            "description": "Pivoted bindings only: the element field supplying the cell instead of\n`pivot.value`, for instance `value` to store the raw SNMP value where\nthe default is the MIB-formatted one.",
+            "default": null
           }
         },
         "additionalProperties": false
@@ -4914,6 +5129,7 @@
           "keys": {
             "type": "object",
             "description": "Lookup-table key/partition column -> input attribute. Empty only for an\nunpartitioned prefix lookup. The prefix column is not a probe binding.",
+            "default": {},
             "additionalProperties": {
               "$ref": "#/components/schemas/AttributeLookupInput"
             },
@@ -4924,6 +5140,7 @@
           "literals": {
             "type": "object",
             "description": "Lookup-table key/partition column -> a constant every record probes\nwith, such as `vrf: global` on a route table. Parsed as the column's type\nwhen the table resolves, so `router: 192.0.2.1` binds an ip column with\nno cast. A column is bound here or in `keys`, never both, and a hash\nkey needs at least one column from `keys`.",
+            "default": {},
             "additionalProperties": {
               "$ref": "#/components/schemas/AttributeLookupLiteral"
             },
@@ -4940,7 +5157,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           }
         },
         "additionalProperties": false
@@ -5759,6 +5977,17 @@
           "name": {
             "type": "string"
           },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "schedule": {
             "type": "string"
           },
@@ -5815,6 +6044,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "schedule": {
             "type": "string"
@@ -6216,6 +6456,17 @@
           "name": {
             "type": "string"
           },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "schedule": {
             "type": "string"
           },
@@ -6259,6 +6510,17 @@
           "labels": {},
           "name": {
             "type": "string"
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "schedule": {
             "type": "string"
@@ -6392,36 +6654,45 @@
           "channel_buffer_size": {
             "type": "integer",
             "description": "Slots between the disk bridge and the consumer. A payload that finds a\nfree slot skips the disk; 0 spills whenever the consumer is busy.",
+            "default": 10,
             "minimum": 0
           },
           "compression": {
-            "$ref": "#/components/schemas/OtapCompression"
+            "$ref": "#/components/schemas/OtapCompression",
+            "default": "zstd"
           },
           "max_disk_size": {
             "type": "integer",
             "format": "int64",
             "description": "Bytes of payloads (as stored, after compression) the topic holds\nbefore a send waits or, with `non_blocking`, fails; 0 is unbounded.\nNot the size of its files, which keep delivered payloads until a\ncompaction drops them.",
+            "default": 1073741824,
             "minimum": 0
           },
           "max_memtable_size": {
             "type": "integer",
             "format": "int64",
+            "default": 67108864,
             "minimum": 0
           },
           "non_blocking": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "transport_optimized": {
             "type": "boolean",
-            "description": "Stores payloads in the OTAP transport encoding (batches sorted, ids\ndelta-encoded) before `compression`: smaller on disk, mostly for\nmetrics, for a costlier encode and decode. Payloads come back with\ntheir attributes reordered. A topic still reads what it stored with\nthe other setting."
+            "description": "Stores payloads in the OTAP transport encoding (batches sorted, ids\ndelta-encoded) before `compression`: smaller on disk, mostly for\nmetrics, for a costlier encode and decode. Payloads come back with\ntheir attributes reordered. A topic still reads what it stored with\nthe other setting.",
+            "default": false
           },
           "worker_count": {
             "type": "integer",
+            "description": "Omitted or 0 takes one per core.",
+            "default": 0,
             "minimum": 0
           },
           "write_through": {
             "type": "boolean",
-            "description": "Every payload is written to disk before it is handed on, and its key is\ndeleted only once the sink acks it, so a crash or kill loses nothing\nthat was accepted (at-least-once: expect duplicates after one). Only\nfor a sink's channel; `channel_buffer_size` then bounds what is read\nahead of the workers, not what skips the disk."
+            "description": "Every payload is written to disk before it is handed on, and its key is\ndeleted only once the sink acks it, so a crash or kill loses nothing\nthat was accepted (at-least-once: expect duplicates after one). Only\nfor a sink's channel; `channel_buffer_size` then bounds what is read\nahead of the workers, not what skips the disk.",
+            "default": false
           }
         },
         "additionalProperties": false
@@ -6761,6 +7032,23 @@
           "title": {
             "type": "string",
             "example": "An error occurred"
+          }
+        }
+      },
+      "ExecuteNowResponse": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "node_id"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -7852,7 +8140,8 @@
           },
           "ip_version": {
             "$ref": "#/components/schemas/IpVersion",
-            "description": "Which address family of a hostname target to ping."
+            "description": "Which address family of a hostname target to ping.",
+            "default": "any"
           },
           "payload_size": {
             "type": "integer",
@@ -7889,6 +8178,11 @@
             "description": "Events held between capture and this listener; beyond it events are\ndropped and counted, never waited for.",
             "default": 10000,
             "minimum": 0
+          },
+          "enable_throttle": {
+            "type": "boolean",
+            "description": "Rate-limit repeats of one event (same level, target, message and field\nvalues), as the logger does for its own output. Off by default: every\noccurrence is exported and `buffer_size` is the only bound on a burst.\nIndependent of `global.logger.disable_throttle`.",
+            "default": false
           },
           "exclude": {
             "type": "array",
@@ -8093,6 +8387,51 @@
           "last_updated"
         ]
       },
+      "ItemRetry": {
+        "type": "object",
+        "description": "How a monitor item retries a check that failed in a way worth retrying:\nup to `max_retries` more attempts, the first `initial_interval` after the\nfailure, each wait growing by `multiplier` up to `max_interval`.\n\nThe defaults are two retries 30 seconds apart.",
+        "properties": {
+          "clamp_to_schedule": {
+            "type": "boolean",
+            "description": "Give a retry up when it would run at or after the item's next\nscheduled check: the item reads as failing and that scheduled check is\nits next attempt. With `false` the retry is taken anyway, and the item\nis off its schedule for as long as it retries.",
+            "default": true
+          },
+          "initial_interval": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds between a failed check and its first retry. Omitted or 0\ntakes the default of 30000.",
+            "default": 30000,
+            "minimum": 0
+          },
+          "jitter": {
+            "type": "number",
+            "format": "double",
+            "description": "How far each wait is randomized, as a ratio of it either way: 0.2\nspreads it over ±20%. At least 0, below 1.",
+            "default": 0.0
+          },
+          "max_interval": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds; the longest wait between two attempts. 0 (the default)\nis no cap.",
+            "default": 0,
+            "minimum": 0
+          },
+          "max_retries": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Retries after the first failed attempt, at most 255. 0 never retries:\na failed check waits for its next scheduled one.",
+            "default": 2,
+            "minimum": 0
+          },
+          "multiplier": {
+            "type": "number",
+            "format": "double",
+            "description": "Growth of the wait from one retry to the next, at least 1. Omitted or 0\ntakes the default of 1, a fixed interval.",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": false
+      },
       "ItemSchema": {
         "type": "object",
         "required": [
@@ -8221,6 +8560,17 @@
               "format": "uuid"
             }
           },
+          "resolved_retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "What applies after template inheritance; null is the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resolved_schedule": {
             "type": [
               "string",
@@ -8233,6 +8583,17 @@
               "null"
             ],
             "format": "int32"
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "What this item sets itself: null takes the defaults, or inherits."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "root_item_id": {
             "type": "string",
@@ -8260,7 +8621,8 @@
           "stats": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ItemsStatsResponse"
+                "$ref": "#/components/schemas/ItemsStatsResponse",
+                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
               },
               {
                 "type": "null"
@@ -8342,7 +8704,8 @@
         "properties": {
           "since": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When this item's counters started on the node that holds it."
           },
           "snapshot": {
             "$ref": "#/components/schemas/StatsSnapshot"
@@ -8941,6 +9304,17 @@
               "format": "uuid"
             }
           },
+          "resolved_retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "What applies after template inheritance; null is the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resolved_schedule": {
             "type": [
               "string",
@@ -8953,6 +9327,17 @@
               "null"
             ],
             "format": "int32"
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "What this item sets itself: null takes the defaults, or inherits."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "root_item_id": {
             "type": "string",
@@ -8980,7 +9365,8 @@
           "stats": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ItemsStatsResponse"
+                "$ref": "#/components/schemas/ItemsStatsResponse",
+                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
               },
               {
                 "type": "null"
@@ -9131,6 +9517,8 @@
           "pipeline_id",
           "name",
           "visibility",
+          "sink_count",
+          "host_count",
           "adm_status",
           "created_at",
           "last_updated"
@@ -9143,6 +9531,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "host_count": {
+            "type": "integer",
+            "format": "int64"
           },
           "last_updated": {
             "type": "string",
@@ -9161,6 +9553,10 @@
           "pipeline_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "sink_count": {
+            "type": "integer",
+            "format": "int64"
           },
           "visibility": {
             "type": "integer",
@@ -9399,8 +9795,25 @@
       "Listener": {
         "type": "object",
         "properties": {
+          "expect_every": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The longest this item's source may stay quiet, in seconds, like an\ninterval `schedule`. Past it the item reads as `stale`, and the rows\nthat end the silence log how long it lasted. Unset (the default): the\nitem is never stale, however long it hears nothing.",
+            "default": null,
+            "minimum": 0
+          },
           "match_strategy": {
-            "$ref": "#/components/schemas/ListenerItemMatchStrategy"
+            "$ref": "#/components/schemas/ListenerItemMatchStrategy",
+            "default": {
+              "method": "none"
+            }
+          },
+          "unforwarded": {
+            "$ref": "#/components/schemas/ListenerItemUnforwarded",
+            "default": "process"
           }
         },
         "additionalProperties": false
@@ -9623,6 +10036,15 @@
               }
             }
           }
+        ]
+      },
+      "ListenerItemUnforwarded": {
+        "type": "string",
+        "description": "What a node does with a row of this item when another node monitors the\nitem's host and the row is not forwarded to that node: the listener has\n`disable_cluster_forwarding`, or the row could not be handed over (the\nowner is unreachable, or this node's forwarder queue took no more).",
+        "enum": [
+          "process",
+          "passthrough",
+          "drop"
         ]
       },
       "ListenerKind": {
@@ -9929,10 +10351,12 @@
         "properties": {
           "channel_buffer_size": {
             "type": "integer",
+            "default": 0,
             "minimum": 0
           },
           "non_blocking": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false
@@ -9992,23 +10416,36 @@
         "type": "object",
         "properties": {
           "listener": {
-            "$ref": "#/components/schemas/UdpListener"
+            "$ref": "#/components/schemas/UdpListener",
+            "default": {
+              "address": "0.0.0.0:2055",
+              "buffer_cap": 100,
+              "ip_blacklist": [],
+              "ip_whitelist": [],
+              "max_packet_size": 4096,
+              "recv_buffer_size": 33554432,
+              "spin_before_block_us": 0,
+              "worker_count": 1
+            }
           },
           "max_sources": {
             "type": "integer",
             "description": "Exporter sources tracked for template state, per parser shard. The\nparser is sharded by source IP, so the process-wide ceiling is this\ntimes the shard count.",
+            "default": 10000,
             "minimum": 0
           },
           "prune_idle_after": {
             "type": "integer",
             "format": "int64",
             "description": "A source unseen for this long is dropped by the sweep.",
+            "default": 3600,
             "minimum": 0
           },
           "prune_interval": {
             "type": "integer",
             "format": "int64",
             "description": "How often idle sources are swept out of the parser caches.",
+            "default": 300,
             "minimum": 0
           }
         },
@@ -10876,10 +11313,12 @@
         "type": "object",
         "properties": {
           "accept_protobuf": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "stream": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false
@@ -11091,6 +11530,17 @@
               },
               "name": {
                 "type": "string"
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "schedule": {
                 "type": "string"
@@ -11417,6 +11867,17 @@
               "name": {
                 "type": "string"
               },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "schedule": {
                 "type": "string"
               },
@@ -11526,6 +11987,42 @@
               },
               "username": {
                 "type": "string"
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResponseData_ExecuteNowResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "item_id",
+              "node_id"
+            ],
+            "properties": {
+              "item_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "node_id": {
+                "type": "string",
+                "format": "uuid"
               }
             }
           },
@@ -12062,6 +12559,17 @@
                   "format": "uuid"
                 }
               },
+              "resolved_retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "What applies after template inheritance; null is the defaults."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "resolved_schedule": {
                 "type": [
                   "string",
@@ -12074,6 +12582,17 @@
                   "null"
                 ],
                 "format": "int32"
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "What this item sets itself: null takes the defaults, or inherits."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "root_item_id": {
                 "type": "string",
@@ -12101,7 +12620,8 @@
               "stats": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/ItemsStatsResponse"
+                    "$ref": "#/components/schemas/ItemsStatsResponse",
+                    "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
                   },
                   {
                     "type": "null"
@@ -12685,7 +13205,7 @@
         "properties": {
           "data": {
             "type": "object",
-            "description": "An applied template item inherits name, schedule, timeout_ms and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.",
+            "description": "An applied template item inherits name, schedule, timeout_ms, retry and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.",
             "required": [
               "flags",
               "adm_status",
@@ -12731,6 +13251,17 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "schedule": {
@@ -12864,6 +13395,17 @@
               "name": {
                 "type": "string"
               },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "schedule": {
                 "type": "string"
               },
@@ -12988,6 +13530,17 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "schedule": {
@@ -13233,7 +13786,7 @@
         "properties": {
           "data": {
             "type": "object",
-            "description": "A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override.",
+            "description": "A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override. retry\nis optional on both: null is the defaults on a root template item, and the\nlinked item's on the other.",
             "required": [
               "flags",
               "adm_status",
@@ -13265,6 +13818,17 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "retry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ItemRetry",
+                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "schedule": {
@@ -13790,10 +14354,21 @@
         "type": "object",
         "properties": {
           "listener": {
-            "$ref": "#/components/schemas/UdpListener"
+            "$ref": "#/components/schemas/UdpListener",
+            "default": {
+              "address": "0.0.0.0:162",
+              "buffer_cap": 100,
+              "ip_blacklist": [],
+              "ip_whitelist": [],
+              "max_packet_size": 4096,
+              "recv_buffer_size": 33554432,
+              "spin_before_block_us": 0,
+              "worker_count": 1
+            }
           },
           "use_mib": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "v1": {
             "oneOf": [
@@ -13803,7 +14378,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "v2c": {
             "oneOf": [
@@ -13813,7 +14389,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "v3": {
             "oneOf": [
@@ -13823,7 +14400,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           }
         },
         "additionalProperties": false
@@ -14106,16 +14684,44 @@
         "type": "object",
         "properties": {
           "cef": {
-            "$ref": "#/components/schemas/Cef"
+            "$ref": "#/components/schemas/Cef",
+            "default": {
+              "enabled": true
+            }
           },
           "cisco": {
-            "$ref": "#/components/schemas/Cisco"
+            "$ref": "#/components/schemas/Cisco",
+            "default": {
+              "enabled": true
+            }
           },
           "cise": {
-            "$ref": "#/components/schemas/Cise"
+            "$ref": "#/components/schemas/Cise",
+            "default": {
+              "enabled": true,
+              "max_pending": 16384,
+              "max_pending_bytes": 67108864,
+              "max_segments": 256,
+              "reassembly_timeout": 10000
+            }
           },
           "listener": {
-            "$ref": "#/components/schemas/SyslogListener"
+            "$ref": "#/components/schemas/SyslogListener",
+            "default": {
+              "idle_timeout": 600,
+              "tcp": null,
+              "tls": null,
+              "udp": {
+                "address": "0.0.0.0:514",
+                "buffer_cap": 100,
+                "ip_blacklist": [],
+                "ip_whitelist": [],
+                "max_packet_size": 65536,
+                "recv_buffer_size": 33554432,
+                "spin_before_block_us": 0,
+                "worker_count": 1
+              }
+            }
           }
         },
         "additionalProperties": false
@@ -14229,16 +14835,19 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "default": null
           },
           "cert_path": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "default": null
           },
           "insecure_skip_verify": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "key_password": {
             "oneOf": [
@@ -14248,13 +14857,15 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "key_path": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "default": null
           }
         },
         "additionalProperties": false
@@ -14430,7 +15041,7 @@
       },
       "UpdateAppliedTemplateItemRequest": {
         "type": "object",
-        "description": "An applied template item inherits name, schedule, timeout_ms and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.",
+        "description": "An applied template item inherits name, schedule, timeout_ms, retry and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.",
         "required": [
           "flags",
           "adm_status",
@@ -14476,6 +15087,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "schedule": {
@@ -14597,6 +15219,17 @@
           "name": {
             "type": "string"
           },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "schedule": {
             "type": "string"
           },
@@ -14701,6 +15334,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "schedule": {
@@ -15074,7 +15718,7 @@
       },
       "UpdateTemplateItemRequest": {
         "type": "object",
-        "description": "A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override.",
+        "description": "A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override. retry\nis optional on both: null is the defaults on a root template item, and the\nlinked item's on the other.",
         "required": [
           "flags",
           "adm_status",
@@ -15106,6 +15750,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "retry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemRetry",
+                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "schedule": {

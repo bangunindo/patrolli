@@ -117,29 +117,29 @@ describe('axios.service Bearer token and refresh token handling', () => {
 		expect(modifiedConfig.headers['x-cluster-url']).toBe('cluster-01,cluster-02')
 	})
 
-	it('should perform pre-flight token refresh in request interceptor when access_token_exp is within 30s leeway and deduplicate concurrent requests', async () => {
+	it('should perform pre-flight token refresh in request interceptor when stored tokenExpiresAt is within 30s leeway and deduplicate concurrent requests', async () => {
 		const { AxiosService } = await import('@/app/services/axios.service')
 		const { useAuthStore } = await import('@/stores/auth.store')
+		const { AUTH_SYNC_STORAGE_KEY, writeAuthSyncMeta } =
+			await import('@/app/helpers/auth-sync.helper')
 		const authApi = (await import('@/app/api/auth.api')).default
 
+		localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
 		const service = new AxiosService()
 		const authStore = useAuthStore()
 		authStore.authenticated = true
 		const soonExp = Date.now() + 10_000
-		document.cookie = `is_authenticated=true; access_token_exp=${soonExp}`
+		document.cookie = 'is_authenticated=true'
+		writeAuthSyncMeta({ tokenExpiresAt: soonExp })
 
-		const refreshApiSpy = vi.spyOn(authApi, 'refreshToken').mockImplementation(async () => {
-			const nextExp = Date.now() + 300_000
-			document.cookie = `is_authenticated=true; access_token_exp=${nextExp}`
-			return {
-				status_code: 200,
-				success: true,
-				data: {
-					expires_in: 300,
-					user: { preferred_username: 'alice', username: 'alice' }
-				}
+		const refreshApiSpy = vi.spyOn(authApi, 'refreshToken').mockImplementation(async () => ({
+			status_code: 200,
+			success: true,
+			data: {
+				expires_in: 300,
+				user: { preferred_username: 'alice', username: 'alice' }
 			}
-		})
+		}))
 
 		const requestInterceptor = (service.instance.interceptors.request as any).handlers[0]
 			.fulfilled
@@ -152,16 +152,21 @@ describe('axios.service Bearer token and refresh token handling', () => {
 
 		expect(refreshApiSpy).toHaveBeenCalledTimes(1)
 		expect(authStore.isAccessTokenExpiringSoon()).toBe(false)
+		localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
 	})
 
 	it('should skip pre-flight refresh for auth lifecycle paths even when token is expired', async () => {
 		const { AxiosService } = await import('@/app/services/axios.service')
 		const { useAuthStore } = await import('@/stores/auth.store')
+		const { AUTH_SYNC_STORAGE_KEY, writeAuthSyncMeta } =
+			await import('@/app/helpers/auth-sync.helper')
 
+		localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
 		const service = new AxiosService()
 		const authStore = useAuthStore()
 		authStore.authenticated = true
-		document.cookie = `is_authenticated=true; access_token_exp=${Date.now() - 5000}`
+		document.cookie = 'is_authenticated=true'
+		writeAuthSyncMeta({ tokenExpiresAt: Date.now() - 5000 })
 
 		const ensureSpy = vi.spyOn(authStore, 'ensureValidAccessToken')
 		const requestInterceptor = (service.instance.interceptors.request as any).handlers[0]
@@ -173,21 +178,26 @@ describe('axios.service Bearer token and refresh token handling', () => {
 		await requestInterceptor({ url: '/auth/logout', headers: {} })
 
 		expect(ensureSpy).not.toHaveBeenCalled()
+		localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
 	})
 
-	it('should coordinate via navigator.locks and skip HTTP refresh if another tab already updated access_token_exp', async () => {
+	it('should coordinate via navigator.locks and skip HTTP refresh if another tab already updated localStorage sync meta', async () => {
 		const { useAuthStore, AUTH_REFRESH_LOCK_NAME } = await import('@/stores/auth.store')
+		const { AUTH_SYNC_STORAGE_KEY, writeAuthSyncMeta } =
+			await import('@/app/helpers/auth-sync.helper')
 		const authApi = (await import('@/app/api/auth.api')).default
 
+		localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
 		const authStore = useAuthStore()
 		authStore.authenticated = true
-		document.cookie = `is_authenticated=true; access_token_exp=${Date.now() - 1000}`
+		document.cookie = 'is_authenticated=true'
+		writeAuthSyncMeta({ tokenExpiresAt: Date.now() - 1000 })
 
 		const refreshApiSpy = vi.spyOn(authApi, 'refreshToken')
 
 		const mockLockRequest = vi.fn(async (_name: string, callback: () => Promise<any>) => {
 			// Simulate another tab completing refresh while this tab waited for the Web Lock
-			document.cookie = `is_authenticated=true; access_token_exp=${Date.now() + 300_000}`
+			writeAuthSyncMeta({ tokenExpiresAt: Date.now() + 300_000, lastRefreshedAt: Date.now() })
 			return callback()
 		})
 		Object.defineProperty(navigator, 'locks', {
@@ -208,7 +218,36 @@ describe('axios.service Bearer token and refresh token handling', () => {
 				configurable: true,
 				value: undefined
 			})
+			localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
 		}
+	})
+
+	it('should sync token expiry to authStore and localStorage when response includes x-auth-expires-in header', async () => {
+		const { AxiosService } = await import('@/app/services/axios.service')
+		const { useAuthStore } = await import('@/stores/auth.store')
+		const { AUTH_SYNC_STORAGE_KEY, readAuthSyncMeta } =
+			await import('@/app/helpers/auth-sync.helper')
+
+		localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
+		const service = new AxiosService()
+		const authStore = useAuthStore()
+		const responseInterceptor = (service.instance.interceptors.response as any).handlers[0]
+			.fulfilled
+
+		const before = Date.now()
+		responseInterceptor({
+			status: 200,
+			statusText: 'OK',
+			headers: { 'x-auth-expires-in': '600' },
+			data: { success: true },
+			config: { method: 'get', url: '/api/v1/nodes' }
+		})
+
+		const meta = readAuthSyncMeta()
+		expect(authStore.tokenExpiresAt).not.toBeNull()
+		expect(meta.tokenExpiresAt).toBeGreaterThanOrEqual(before + 599_000)
+		expect(meta.lastRefreshedAt).toBeGreaterThanOrEqual(before)
+		localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
 	})
 })
 
@@ -347,6 +386,33 @@ describe('axios.service suppressErrorStatuses', () => {
 		expect(res).toEqual({ status: 200, data: { success: true } })
 	})
 
+	it('should skip refresh retry and call logout when 401 carries is_session_invalid: true', async () => {
+		const { AxiosService } = await import('@/app/services/axios.service')
+		const { useAuthStore } = await import('@/stores/auth.store')
+		const service = new AxiosService()
+		const authStore = useAuthStore()
+		authStore.authenticated = true
+		const refreshSpy = vi.spyOn(authStore, 'refreshAccessToken').mockResolvedValue(true)
+		const logoutSpy = vi.spyOn(authStore, 'logout').mockResolvedValue()
+
+		const errorInterceptor = (service.instance.interceptors.response as any).handlers[0]
+			.rejected
+
+		await expect(
+			errorInterceptor({
+				isAxiosError: true,
+				config: { url: '/api/clusters', headers: {} },
+				response: {
+					status: 401,
+					data: { is_session_invalid: true, error: { title: 'Unauthorized' } }
+				}
+			})
+		).rejects.toMatchObject({ status: 401 })
+
+		expect(refreshSpy).not.toHaveBeenCalled()
+		expect(logoutSpy).toHaveBeenCalledTimes(1)
+	})
+
 	it('rethrows errors in delete() when rethrowErrors is true and returns undefined by default', async () => {
 		const { AxiosService } = await import('@/app/services/axios.service')
 		const appStore = useAppStore()
@@ -404,5 +470,47 @@ describe('axios.service suppressErrorStatuses', () => {
 		await vi.advanceTimersByTimeAsync(500)
 		expect(appStore.notificationItems).toHaveLength(1)
 		expect(appStore.notificationItems[0].title).toBe('Patch Failed')
+	})
+
+	it('suppresses success toast when suppressSuccessToast is true in response interceptor', async () => {
+		const { AxiosService } = await import('@/app/services/axios.service')
+		const appStore = useAppStore()
+		const service = new AxiosService()
+		const responseInterceptor = (service.instance.interceptors.response as any).handlers[0]
+			.fulfilled
+
+		responseInterceptor({
+			status: 202,
+			statusText: 'Accepted',
+			headers: {},
+			data: { success: true, data: { item_id: 'item-1', node_id: 'node-1' } },
+			config: {
+				method: 'post',
+				url: '/api/items/item-1/execute-now',
+				suppressSuccessToast: true
+			}
+		})
+
+		await vi.advanceTimersByTimeAsync(500)
+		expect(appStore.notificationItems).toHaveLength(0)
+	})
+
+	it('suppresses all error toasts when suppressErrorToast is true in post()', async () => {
+		const { AxiosService } = await import('@/app/services/axios.service')
+		const appStore = useAppStore()
+		const service = new AxiosService()
+
+		vi.spyOn(service.instance, 'post').mockRejectedValueOnce({
+			status: 503,
+			message: 'Service Unavailable',
+			data: { error: { title: 'Some nodes did not answer', data: { failed_nodes: 1 } } }
+		})
+
+		await expect(
+			service.post('/api/items/item-1/execute-now', undefined, { suppressErrorToast: true })
+		).rejects.toMatchObject({ status: 503 })
+
+		await vi.advanceTimersByTimeAsync(500)
+		expect(appStore.notificationItems).toHaveLength(0)
 	})
 })

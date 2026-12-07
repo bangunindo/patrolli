@@ -82,6 +82,9 @@ export interface UiHint {
 	/** Policy when input is cleared ('undefined' | 'null' | 'empty-string') */
 	emptyPolicy?: EmptyPolicy
 
+	/** Custom label for the reset-to-null action on optional object unions */
+	resetLabel?: string
+
 	/** Lock input to prevent editing */
 	disabled?: boolean
 
@@ -168,6 +171,7 @@ export interface FieldDescriptor {
 	resolveChildren?: () => FieldDescriptor[]
 	unionDiscriminator?: string
 	unionTagMode?: 'internal' | 'external'
+	unionNoneMode?: 'branch' | 'null' | 'undefined'
 	unionBranches?: Record<string, FieldDescriptor[]>
 	hints?: UiHint
 }

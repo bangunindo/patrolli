@@ -109,8 +109,11 @@ pub struct Listener {
     #[serde(flatten)]
     pub config: Config,
     #[serde(default)]
-    // if set to true, still honors processor defined for the listener
-    // even if the instance does not monitor the item's host
+    // If true, a row received here for a host another node monitors is not
+    // forwarded to that node: it runs the item's processors on this one. The
+    // receiving node holds neither the host nor its endpoints, so the row
+    // carries their ids without the names, and the item's ingest statistics
+    // do not count it.
     pub disable_cluster_forwarding: bool,
 }
 
@@ -147,9 +150,7 @@ impl Listener {
 #[serde(default, deny_unknown_fields)]
 #[schema(as = DummyListener)]
 pub struct Dummy {
-    #[serde(default = "default_speed")]
     pub speed: u64,
-    #[serde(default = "default_messages_per_batch")]
     pub messages_per_batch: usize,
 }
 
@@ -192,10 +193,6 @@ fn default_buffer_cap() -> usize {
 
 fn default_recv_buffer_size() -> usize {
     32 << 20
-}
-
-fn default_netflow_address() -> SocketAddr {
-    "0.0.0.0:2055".parse().unwrap()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
@@ -327,19 +324,6 @@ impl TlsListener {
     }
 }
 
-fn default_netflow_udp_listener() -> UdpListener {
-    UdpListener {
-        address: default_netflow_address(),
-        max_packet_size: default_max_packet_size(),
-        buffer_cap: default_buffer_cap(),
-        recv_buffer_size: default_recv_buffer_size(),
-        spin_before_block_us: 0,
-        worker_count: default_one(),
-        ip_whitelist: Vec::new(),
-        ip_blacklist: Vec::new(),
-    }
-}
-
 fn default_netflow_max_sources() -> usize {
     netflow_parser::DEFAULT_MAX_SOURCES
 }
@@ -353,29 +337,41 @@ fn default_netflow_prune_idle_after() -> Duration {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Netflow {
-    #[serde(default = "default_netflow_udp_listener")]
     pub listener: UdpListener,
     /// Exporter sources tracked for template state, per parser shard. The
     /// parser is sharded by source IP, so the process-wide ceiling is this
     /// times the shard count.
-    #[serde(default = "default_netflow_max_sources")]
     pub max_sources: usize,
     /// How often idle sources are swept out of the parser caches.
-    #[serde(
-        with = "crate::common::serde::duration_seconds",
-        default = "default_netflow_prune_interval"
-    )]
-    #[schema(value_type = u64)]
+    #[serde(with = "crate::common::serde::duration_seconds")]
+    #[schema(value_type = u64, default = 300)]
     pub prune_interval: Duration,
     /// A source unseen for this long is dropped by the sweep.
-    #[serde(
-        with = "crate::common::serde::duration_seconds",
-        default = "default_netflow_prune_idle_after"
-    )]
-    #[schema(value_type = u64)]
+    #[serde(with = "crate::common::serde::duration_seconds")]
+    #[schema(value_type = u64, default = 3600)]
     pub prune_idle_after: Duration,
+}
+
+impl Default for Netflow {
+    fn default() -> Self {
+        Self {
+            listener: UdpListener {
+                address: "0.0.0.0:2055".parse().unwrap(),
+                max_packet_size: default_max_packet_size(),
+                buffer_cap: default_buffer_cap(),
+                recv_buffer_size: default_recv_buffer_size(),
+                spin_before_block_us: 0,
+                worker_count: default_one(),
+                ip_whitelist: Vec::new(),
+                ip_blacklist: Vec::new(),
+            },
+            max_sources: default_netflow_max_sources(),
+            prune_interval: default_netflow_prune_interval(),
+            prune_idle_after: default_netflow_prune_idle_after(),
+        }
+    }
 }
 
 impl Netflow {
@@ -391,23 +387,6 @@ impl Netflow {
             self.prune_idle_after = default_netflow_prune_idle_after();
         }
         Ok(())
-    }
-}
-
-fn default_snmp_trap_address() -> SocketAddr {
-    "0.0.0.0:162".parse().unwrap()
-}
-
-fn default_snmp_trap_udp_listener() -> UdpListener {
-    UdpListener {
-        address: default_snmp_trap_address(),
-        max_packet_size: default_max_packet_size(),
-        buffer_cap: default_buffer_cap(),
-        recv_buffer_size: default_recv_buffer_size(),
-        spin_before_block_us: 0,
-        worker_count: default_one(),
-        ip_whitelist: Vec::new(),
-        ip_blacklist: Vec::new(),
     }
 }
 
@@ -482,15 +461,34 @@ impl V3 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct SnmpTrap {
-    #[serde(default = "default_snmp_trap_udp_listener")]
     pub listener: UdpListener,
-    #[serde(default)]
     pub use_mib: bool,
     pub v1: Option<V1V2C>,
     pub v2c: Option<V1V2C>,
     pub v3: Option<V3>,
+}
+
+impl Default for SnmpTrap {
+    fn default() -> Self {
+        Self {
+            listener: UdpListener {
+                address: "0.0.0.0:162".parse().unwrap(),
+                max_packet_size: default_max_packet_size(),
+                buffer_cap: default_buffer_cap(),
+                recv_buffer_size: default_recv_buffer_size(),
+                spin_before_block_us: 0,
+                worker_count: default_one(),
+                ip_whitelist: Vec::new(),
+                ip_blacklist: Vec::new(),
+            },
+            use_mib: false,
+            v1: None,
+            v2c: None,
+            v3: None,
+        }
+    }
 }
 
 impl SnmpTrap {
@@ -558,16 +556,28 @@ impl SyslogListener {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Syslog {
-    #[serde(default = "default_syslog_listener")]
     pub listener: SyslogListener,
-    #[serde(default)]
     pub cise: Cise,
-    #[serde(default)]
     pub cef: Cef,
-    #[serde(default)]
     pub cisco: Cisco,
+}
+
+impl Default for Syslog {
+    fn default() -> Self {
+        Self {
+            listener: SyslogListener {
+                udp: Some(default_syslog_udp_listener()),
+                tcp: None,
+                tls: None,
+                idle_timeout: default_syslog_idle_timeout(),
+            },
+            cise: Cise::default(),
+            cef: Cef::default(),
+            cisco: Cisco::default(),
+        }
+    }
 }
 
 /// CEF (Common Event Format), inside syslog or raw.
@@ -654,7 +664,7 @@ impl Cise {
 
 fn default_syslog_udp_listener() -> UdpListener {
     UdpListener {
-        address: default_syslog_address(),
+        address: "0.0.0.0:514".parse().unwrap(),
         max_packet_size: 65536,
         buffer_cap: default_buffer_cap(),
         recv_buffer_size: default_recv_buffer_size(),
@@ -665,32 +675,11 @@ fn default_syslog_udp_listener() -> UdpListener {
     }
 }
 
-fn default_syslog_listener() -> SyslogListener {
-    SyslogListener {
-        udp: Some(default_syslog_udp_listener()),
-        tcp: None,
-        tls: None,
-        idle_timeout: default_syslog_idle_timeout(),
-    }
-}
-
-fn default_syslog_address() -> SocketAddr {
-    "0.0.0.0:514".parse().unwrap()
-}
-
 impl Syslog {
     pub fn validate(&mut self) -> Result<()> {
         self.listener.validate()?;
         self.cise.validate();
         Ok(())
-    }
-}
-
-fn default_otap_listener() -> TcpListener {
-    TcpListener {
-        address: "0.0.0.0:4317".parse().unwrap(),
-        ip_whitelist: vec![],
-        ip_blacklist: vec![],
     }
 }
 
@@ -708,7 +697,6 @@ pub enum ListenerOtelMode {
 #[schema(as = OpenTelemetryListener)]
 pub struct OpenTelemetry {
     pub mode: ListenerOtelMode,
-    #[serde(default = "default_otap_listener")]
     pub listener: TcpListener,
     pub tls: Option<super::Tls>,
 }
@@ -718,7 +706,11 @@ impl Default for OpenTelemetry {
         Self {
             mode: ListenerOtelMode::default(),
             tls: None,
-            listener: default_otap_listener(),
+            listener: TcpListener {
+                address: "0.0.0.0:4317".parse().unwrap(),
+                ip_whitelist: vec![],
+                ip_blacklist: vec![],
+            },
         }
     }
 }
@@ -750,6 +742,11 @@ pub struct InternalLogs {
     /// Events held between capture and this listener; beyond it events are
     /// dropped and counted, never waited for.
     pub buffer_size: usize,
+    /// Rate-limit repeats of one event (same level, target, message and field
+    /// values), as the logger does for its own output. Off by default: every
+    /// occurrence is exported and `buffer_size` is the only bound on a burst.
+    /// Independent of `global.logger.disable_throttle`.
+    pub enable_throttle: bool,
 }
 
 fn default_internal_logs_buffer_size() -> usize {
@@ -763,6 +760,7 @@ impl Default for InternalLogs {
             include: Vec::new(),
             exclude: Vec::new(),
             buffer_size: default_internal_logs_buffer_size(),
+            enable_throttle: false,
         }
     }
 }
@@ -899,14 +897,6 @@ impl Bgp {
 /// with its BMP headers, rounded up.
 pub const BMP_MIN_MESSAGE_SIZE: usize = 1 << 17;
 
-fn default_bmp_listener() -> TcpListener {
-    TcpListener {
-        address: "0.0.0.0:10179".parse().unwrap(),
-        ip_whitelist: vec![],
-        ip_blacklist: vec![],
-    }
-}
-
 fn default_bmp_keep() -> Duration {
     Duration::from_secs(300)
 }
@@ -933,7 +923,11 @@ pub struct Bmp {
 impl Default for Bmp {
     fn default() -> Self {
         Self {
-            listener: default_bmp_listener(),
+            listener: TcpListener {
+                address: "0.0.0.0:10179".parse().unwrap(),
+                ip_whitelist: vec![],
+                ip_blacklist: vec![],
+            },
             keep: default_bmp_keep(),
             max_message_size: default_bmp_max_message_size(),
         }
@@ -955,18 +949,6 @@ impl Bmp {
         );
         Ok(())
     }
-}
-
-fn default_bgp_listener() -> TcpListener {
-    TcpListener {
-        address: "0.0.0.0:179".parse().unwrap(),
-        ip_whitelist: vec![],
-        ip_blacklist: vec![],
-    }
-}
-
-fn default_bgp_hold_time() -> u16 {
-    90
 }
 
 /// The longest TCP-MD5 key Linux takes (`TCP_MD5SIG_MAXKEYLEN`).
@@ -1004,10 +986,14 @@ pub struct BgpPeering {
 impl Default for BgpPeering {
     fn default() -> Self {
         Self {
-            listener: default_bgp_listener(),
+            listener: TcpListener {
+                address: "0.0.0.0:179".parse().unwrap(),
+                ip_whitelist: vec![],
+                ip_blacklist: vec![],
+            },
             asn: None,
             router_id: None,
-            hold_time: default_bgp_hold_time(),
+            hold_time: 90,
             keep: default_bmp_keep(),
             peers: Vec::new(),
         }

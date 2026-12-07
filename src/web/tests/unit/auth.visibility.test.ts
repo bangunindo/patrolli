@@ -4,6 +4,7 @@
 
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AUTH_SYNC_STORAGE_KEY, writeAuthSyncMeta } from '@/app/helpers/auth-sync.helper'
 import { useAuthStore } from '@/stores/auth.store'
 
 vi.hoisted(() => {
@@ -14,6 +15,7 @@ describe('auth-visibility keep-alive plugin', () => {
 	beforeEach(() => {
 		vi.useFakeTimers()
 		setActivePinia(createPinia())
+		localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
 		Object.defineProperty(document, 'cookie', {
 			writable: true,
 			value: ''
@@ -23,6 +25,7 @@ describe('auth-visibility keep-alive plugin', () => {
 	afterEach(() => {
 		vi.useRealTimers()
 		vi.restoreAllMocks()
+		localStorage.removeItem(AUTH_SYNC_STORAGE_KEY)
 		document.cookie = ''
 	})
 
@@ -240,7 +243,7 @@ describe('auth-visibility keep-alive plugin', () => {
 		expect(authStore.authenticated).toBe(false)
 	})
 
-	it('skips keep-alive HTTP refresh when another tab recently updated auth_refreshed_at cookie', async () => {
+	it('skips keep-alive HTTP refresh when another tab recently updated auth sync meta in localStorage', async () => {
 		const { KEEP_ALIVE_INTERVAL_MS, setupAuthKeepAlive } =
 			await import('@/plugins/auth-visibility.client')
 		const authApi = (await import('@/app/api/auth.api')).default
@@ -257,10 +260,114 @@ describe('auth-visibility keep-alive plugin', () => {
 
 		// Advance almost 8 minutes, then simulate another tab refreshing at 7m50s
 		await vi.advanceTimersByTimeAsync(KEEP_ALIVE_INTERVAL_MS - 10_000)
-		document.cookie = `is_authenticated=true; auth_refreshed_at=${Date.now()}; access_token_exp=${Date.now() + 900_000}`
+		writeAuthSyncMeta({ lastRefreshedAt: Date.now(), tokenExpiresAt: Date.now() + 900_000 })
 
 		await vi.advanceTimersByTimeAsync(10_000)
 		expect(refreshApiSpy).not.toHaveBeenCalled()
+
+		cleanup()
+	})
+
+	it('syncs token metadata and handles remote logout across tabs via storage events', async () => {
+		const { setupAuthKeepAlive } = await import('@/plugins/auth-visibility.client')
+		const { useAppStore } = await import('@/stores/app.store')
+		const authStore = useAuthStore()
+		const appStore = useAppStore()
+		authStore.authenticated = true
+		appStore.setAvailableClusters([
+			{ alias: 'patrolli', name: 'patrolli', label: 'patrolli', value: '/patrolli' }
+		])
+
+		const cleanup = setupAuthKeepAlive()
+
+		const remoteExp = Date.now() + 600_000
+		const remoteRefreshed = Date.now() + 5_000
+		window.dispatchEvent(
+			new StorageEvent('storage', {
+				key: AUTH_SYNC_STORAGE_KEY,
+				newValue: JSON.stringify({
+					tokenExpiresAt: remoteExp,
+					lastRefreshedAt: remoteRefreshed,
+					event: 'token_updated',
+					updatedAt: Date.now()
+				})
+			})
+		)
+
+		expect(authStore.tokenExpiresAt).toBe(remoteExp)
+		expect(authStore.lastRefreshedAt).toBe(remoteRefreshed)
+
+		// Storage key removal must not trigger remote logout
+		window.dispatchEvent(
+			new StorageEvent('storage', {
+				key: AUTH_SYNC_STORAGE_KEY,
+				newValue: null
+			})
+		)
+
+		expect(authStore.authenticated).toBe(true)
+		expect(appStore.availableClusters).toHaveLength(1)
+
+		// Payload without event field must not overwrite store
+		window.dispatchEvent(
+			new StorageEvent('storage', {
+				key: AUTH_SYNC_STORAGE_KEY,
+				newValue: JSON.stringify({
+					tokenExpiresAt: remoteExp + 123_000,
+					lastRefreshedAt: remoteRefreshed + 123_000
+				})
+			})
+		)
+
+		expect(authStore.tokenExpiresAt).toBe(remoteExp)
+
+		// Explicit logout event must clear local session state
+		window.dispatchEvent(
+			new StorageEvent('storage', {
+				key: AUTH_SYNC_STORAGE_KEY,
+				newValue: JSON.stringify({
+					tokenExpiresAt: null,
+					lastRefreshedAt: null,
+					event: 'logout',
+					updatedAt: Date.now()
+				})
+			})
+		)
+
+		expect(authStore.authenticated).toBe(false)
+		expect(authStore.tokenExpiresAt).toBeNull()
+		expect(appStore.availableClusters).toEqual([])
+
+		cleanup()
+	})
+
+	it('ignores remote logout event when tab has no active session so login cluster options stay intact', async () => {
+		const { setupAuthKeepAlive } = await import('@/plugins/auth-visibility.client')
+		const { useAppStore } = await import('@/stores/app.store')
+		const authStore = useAuthStore()
+		const appStore = useAppStore()
+		authStore.authenticated = false
+		appStore.setAvailableClusters([
+			{ alias: 'patrolli', name: 'patrolli', label: 'patrolli', value: '/patrolli' }
+		])
+		window.__APP_CONFIG__ = { API_URLS: ['patrolli'] }
+
+		const cleanup = setupAuthKeepAlive()
+
+		window.dispatchEvent(
+			new StorageEvent('storage', {
+				key: AUTH_SYNC_STORAGE_KEY,
+				newValue: JSON.stringify({
+					tokenExpiresAt: null,
+					lastRefreshedAt: null,
+					event: 'logout',
+					updatedAt: Date.now()
+				})
+			})
+		)
+
+		expect(appStore.availableClusters).toHaveLength(1)
+		expect(window.__APP_CONFIG__.API_URLS).toEqual(['patrolli'])
 
 		cleanup()
 	})

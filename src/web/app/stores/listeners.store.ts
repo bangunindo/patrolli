@@ -28,10 +28,13 @@ export const useListenerStore = defineStore(
 		})
 		const filter = reactive<IListenerListParams>({
 			name: undefined,
+			adm_status: undefined,
+			labels: undefined,
 			limit: pagination.rows,
 			offset: (pagination.currentPage - 1) * pagination.rows,
 			order_by: undefined,
-			order_dir: undefined
+			order_dir: undefined,
+			types: undefined
 		})
 		const listeners = ref<IListener[]>([])
 		const currentListener = ref<IListener | null>()
@@ -48,20 +51,45 @@ export const useListenerStore = defineStore(
 			}))
 		})
 
-		const fetchListeners = async () => {
+		let tableRequestId = 0
+		let activeClusterURLs: string[] | undefined = undefined
+
+		const resetFilter = () => {
+			tableRequestId++
+			activeClusterURLs = undefined
+			filter.name = undefined
+			filter.adm_status = undefined
+			filter.labels = undefined
+			filter.order_by = undefined
+			filter.order_dir = undefined
+			filter.types = undefined
+			filter.limit = 10
+			filter.offset = 0
+			pagination.rows = 10
+			pagination.currentPage = 1
+			loading.table = false
+		}
+
+		const fetchListeners = async (clusterURLs?: string[]) => {
+			const requestId = ++tableRequestId
+			activeClusterURLs = clusterURLs ? [...clusterURLs] : undefined
 			loading.table = true
 			error.value = null
 
 			try {
-				const response = await listenersApi.getListeners(filter)
+				const response = await listenersApi.getListeners(filter, clusterURLs)
+				if (requestId !== tableRequestId) return
 				if (response?.success) {
 					listeners.value = response.data.listeners
 					pagination.totalRecords = response.data.total ?? 0
 				}
 			} catch (err: any) {
+				if (requestId !== tableRequestId) return
 				error.value = err.message || 'Failed to fetch listeners'
 			} finally {
-				loading.table = false
+				if (requestId === tableRequestId) {
+					loading.table = false
+				}
 			}
 		}
 
@@ -91,7 +119,7 @@ export const useListenerStore = defineStore(
 			try {
 				const response = await listenersApi.createListener(payload, clusterURLs)
 				if (response && response.success) {
-					await fetchListeners()
+					await fetchListeners(activeClusterURLs)
 					return response
 				}
 			} catch (err: any) {
@@ -112,7 +140,7 @@ export const useListenerStore = defineStore(
 			try {
 				const response = await listenersApi.updateListener(listenerId, payload, clusterURLs)
 				if (response && response.success) {
-					await fetchListeners()
+					await fetchListeners(activeClusterURLs)
 					return response
 				}
 			} catch (err: any) {
@@ -178,6 +206,7 @@ export const useListenerStore = defineStore(
 			loading,
 			error,
 			selection,
+			resetFilter,
 			fetchListeners,
 			fetchHosts,
 			createListener,

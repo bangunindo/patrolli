@@ -60,9 +60,8 @@ impl PartialConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct MonitorConfig {
-    #[serde(default = "default_monitor_workers")]
     pub worker_count: usize,
     #[serde(flatten)]
     pub batch: Batch,
@@ -91,34 +90,18 @@ fn default_monitor_workers() -> usize {
     100
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct LocalFileConfig {
-    #[serde(default)]
     pub global: global::Global,
-    #[serde(default = "default_monitor_config")]
     pub monitor: MonitorConfig,
-    #[serde(default)]
     pub lookup_tables: Vec<lookup_table::LookupTable>,
-    #[serde(default)]
     pub endpoints: Vec<endpoint::Endpoint>,
-    #[serde(default)]
     pub listeners: Vec<listener::Listener>,
-    #[serde(default)]
     pub hosts: Vec<host::Host>,
-    #[serde(default)]
     pub processors: Vec<processor::Processor>,
-    #[serde(default)]
     pub items: Vec<item::Item>,
-    #[serde(default)]
     pub sinks: Vec<sink::Sink>,
-}
-
-fn default_monitor_config() -> MonitorConfig {
-    MonitorConfig {
-        worker_count: default_monitor_workers(),
-        batch: Batch::default(),
-    }
 }
 
 impl LocalFileConfig {
@@ -203,11 +186,9 @@ impl LocalFileConfig {
 }
 
 #[derive(Default, Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct MemoryChannel {
-    #[serde(default)]
     pub non_blocking: bool,
-    #[serde(default)]
     pub channel_buffer_size: usize,
 }
 
@@ -218,39 +199,33 @@ impl MemoryChannel {
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct DiskChannel {
-    #[serde(default)]
     pub non_blocking: bool,
-    #[serde(default = "default_channel_max_memtable_size")]
     pub max_memtable_size: u64,
     /// Bytes of payloads (as stored, after compression) the topic holds
     /// before a send waits or, with `non_blocking`, fails; 0 is unbounded.
     /// Not the size of its files, which keep delivered payloads until a
     /// compaction drops them.
-    #[serde(default = "default_channel_disk_max_size")]
     pub max_disk_size: u64,
-    #[serde(default = "default_worker_count")]
+    /// Omitted or 0 takes one per core.
+    #[schema(default = 0)]
     pub worker_count: usize,
-    #[serde(default)]
     pub compression: OtapCompression,
     /// Stores payloads in the OTAP transport encoding (batches sorted, ids
     /// delta-encoded) before `compression`: smaller on disk, mostly for
     /// metrics, for a costlier encode and decode. Payloads come back with
     /// their attributes reordered. A topic still reads what it stored with
     /// the other setting.
-    #[serde(default)]
     pub transport_optimized: bool,
     /// Slots between the disk bridge and the consumer. A payload that finds a
     /// free slot skips the disk; 0 spills whenever the consumer is busy.
-    #[serde(default = "default_disk_channel_buffer_size")]
     pub channel_buffer_size: usize,
     /// Every payload is written to disk before it is handed on, and its key is
     /// deleted only once the sink acks it, so a crash or kill loses nothing
     /// that was accepted (at-least-once: expect duplicates after one). Only
     /// for a sink's channel; `channel_buffer_size` then bounds what is read
     /// ahead of the workers, not what skips the disk.
-    #[serde(default)]
     pub write_through: bool,
 }
 
@@ -258,12 +233,12 @@ impl Default for DiskChannel {
     fn default() -> Self {
         Self {
             non_blocking: false,
-            max_memtable_size: default_channel_max_memtable_size(),
-            max_disk_size: default_channel_disk_max_size(),
+            max_memtable_size: 64 * 1024 * 1024,
+            max_disk_size: 1024 * 1024 * 1024,
             worker_count: default_worker_count(),
             compression: OtapCompression::default(),
             transport_optimized: false,
-            channel_buffer_size: default_disk_channel_buffer_size(),
+            channel_buffer_size: 10,
             write_through: false,
         }
     }
@@ -276,18 +251,6 @@ impl DiskChannel {
         }
         Ok(())
     }
-}
-
-fn default_channel_disk_max_size() -> u64 {
-    1024 * 1024 * 1024
-}
-
-fn default_disk_channel_buffer_size() -> usize {
-    10
-}
-
-fn default_channel_max_memtable_size() -> u64 {
-    64 * 1024 * 1024
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
@@ -480,9 +443,8 @@ pub enum Format {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Tls {
-    #[serde(default)]
     pub insecure_skip_verify: bool,
     pub ca_cert_path: Option<String>,
     pub cert_path: Option<String>,

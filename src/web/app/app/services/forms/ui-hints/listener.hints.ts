@@ -7,7 +7,7 @@ import type { UiHint } from '@@/shared/types/dynamic-form.type'
 export const listenerHints: Record<string, UiHint> = {
 	name: { order: 1, placeholder: 'Name of listener' },
 	adm_status: { order: 2, label: 'Status', widget: 'switch' },
-	disable_cluster_forwarding: { order: 3, label: 'Cluster Forwarding', widget: 'switch' },
+	disable_cluster_forwarding: { order: 3, label: 'Disable Cluster Forwarding', widget: 'switch' },
 	worker_count: { order: 4, label: 'Worker Count' },
 	labels: { order: 5, label: 'Labels', widget: 'label', emptyPolicy: 'empty-object' },
 	batch: { order: 6, label: 'Batch Configuration', hideGroup: true },
@@ -31,6 +31,13 @@ export const listenerHints: Record<string, UiHint> = {
 			dummy: {
 				messages_per_batch: 100,
 				speed: 5
+			},
+			internal_logs: {
+				buffer_size: 10000,
+				enable_throttle: false,
+				level: 'info',
+				include: [],
+				exclude: []
 			}
 		}
 	},
@@ -574,5 +581,38 @@ export const listenerHints: Record<string, UiHint> = {
 		group: 'TLS Encryption',
 		defaultValue: null,
 		emptyPolicy: 'null'
+	},
+
+	// Internal Logs
+	'config.internal_logs.buffer_size': {
+		label: 'Buffer Size',
+		defaultValue: 10000,
+		placeholder: '10000'
+	},
+	'config.internal_logs.enable_throttle': {
+		label: 'Enable Throttle',
+		widget: 'switch',
+		defaultValue: false
+	},
+	'config.internal_logs.level': {
+		label: 'Log Level',
+		defaultValue: 'info'
+	},
+	'config.internal_logs.include': {
+		label: 'Include Modules',
+		widget: 'array-object'
+	},
+	'config.internal_logs.include.name': {
+		label: 'Module Name',
+		placeholder: 'e.g. patrolli::pipeline'
+	},
+	'config.internal_logs.include.level': {
+		label: 'Log Level',
+		defaultValue: 'info'
+	},
+	'config.internal_logs.exclude': {
+		label: 'Exclude Modules',
+		widget: 'array-string',
+		placeholder: 'e.g. patrolli::noisy_module'
 	}
 }

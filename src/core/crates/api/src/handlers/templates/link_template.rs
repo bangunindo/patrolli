@@ -323,6 +323,7 @@ pub async fn link_template(
                 i.name,
                 i.schedule,
                 i.timeout_ms,
+                i.retry,
                 i.config,
                 i.labels
             FROM items i
@@ -349,6 +350,7 @@ pub async fn link_template(
                 NULL::text AS name,
                 NULL::text AS schedule,
                 NULL::int4 AS timeout_ms,
+                NULL::jsonb AS retry,
                 NULL::jsonb AS config,
                 NULL::jsonb AS labels,
                 0 AS depth
@@ -366,6 +368,7 @@ pub async fn link_template(
                 NULL::text AS name,
                 NULL::text AS schedule,
                 NULL::int4 AS timeout_ms,
+                NULL::jsonb AS retry,
                 NULL::jsonb AS config,
                 NULL::jsonb AS labels,
                 it.depth + 1
@@ -384,6 +387,7 @@ pub async fn link_template(
             name,
             schedule,
             timeout_ms,
+            retry,
             last_updated,
             config,
             labels
@@ -400,6 +404,7 @@ pub async fn link_template(
             name,
             schedule,
             timeout_ms,
+            retry,
             now(),
             config,
             labels

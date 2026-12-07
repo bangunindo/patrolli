@@ -3,15 +3,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import '@/prototypes/array.prototype'
-import { describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import PipelineTable from '@/components/pipeline/Table.vue'
 import { usePipelineStore } from '@/stores/pipelines.store'
 import type { IPipelineItem } from '@@/shared/types/pipeline.type'
 import pipelinesApi from '@/app/api/pipelines.api'
 
+vi.mock('vue-router', () => ({
+	useRoute: () => ({ query: {} }),
+	useRouter: () => ({
+		push: vi.fn(),
+		replace: vi.fn().mockResolvedValue(undefined)
+	})
+}))
+
 describe('Pipeline Table & Host Selector Enhancements', () => {
+	const mountedWrappers: VueWrapper[] = []
+
+	afterEach(() => {
+		while (mountedWrappers.length > 0) {
+			mountedWrappers.pop()?.unmount()
+		}
+		vi.restoreAllMocks()
+	})
 	const dummyPipelines: IPipelineItem[] = [
 		{
 			id: 'pipe-1',
@@ -55,12 +71,7 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 	]
 
 	const commonStubs = {
-		AppInputText: {
-			props: ['modelValue', 'placeholder'],
-			template:
-				'<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />'
-		},
-		'app-table': {
+		AppTable: {
 			props: ['columns', 'data', 'selected'],
 			template: `
 				<div v-if="data?.length" class="mock-app-table">
@@ -72,25 +83,29 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 				</div>
 			`
 		},
-		'b-dropdown': { template: '<div><slot/></div>' },
-		'b-dropdown-toggle': { template: '<div><slot/></div>' },
-		'b-dropdown-content': { template: '<div><slot/></div>' },
-		'b-button': {
-			props: ['iconLeft', 'color', 'variant'],
+		UiIcon: true,
+		UiInput: {
+			props: ['modelValue', 'placeholder'],
+			template:
+				'<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />'
+		},
+		UiButton: {
 			template: '<button type="button" @click="$emit(\'click\')"><slot/></button>'
 		},
-		'b-icon': true,
-		'b-tag': true,
-		'b-modal': {
-			props: ['modelValue'],
-			template:
-				'<div v-if="modelValue" class="mock-modal"><slot name="header"/><slot/><slot name="footer"/></div>'
+		UiDropdownMenu: { template: '<div><slot/></div>' },
+		UiDropdownMenuTrigger: { template: '<div><slot/></div>' },
+		UiDropdownMenuContent: { template: '<div><slot/></div>' },
+		UiDropdownMenuItem: { template: '<div><slot/></div>' },
+		UiDropdownMenuSeparator: true,
+		UiDialog: {
+			props: ['open'],
+			template: '<div v-if="open" class="mock-modal"><slot/></div>'
 		},
-		'b-modal-header': { template: '<div><slot/></div>' },
-		'b-modal-body': { template: '<div><slot/></div>' },
-		'b-modal-footer': { template: '<div><slot/></div>' },
-		'b-heading': true,
-		'modal-confirmation-delete': true
+		UiDialogContent: { template: '<div><slot/></div>' },
+		UiDialogHeader: { template: '<div><slot/></div>' },
+		UiDialogTitle: { template: '<div><slot/></div>' },
+		UiDialogFooter: { template: '<div><slot/></div>' },
+		ModalConfirmationDelete: true
 	}
 
 	it('startSelected starts pipelines that are not yet running', async () => {
@@ -131,6 +146,7 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 		const pinia = createPinia()
 		setActivePinia(pinia)
 		const store = usePipelineStore()
+		vi.spyOn(store, 'fetchPipelines').mockResolvedValue(undefined)
 		store.pipelines = JSON.parse(JSON.stringify(dummyPipelines))
 
 		const wrapper = mount(PipelineTable, {
@@ -139,6 +155,7 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 				stubs: commonStubs
 			}
 		})
+		mountedWrappers.push(wrapper)
 
 		await flushPromises()
 
@@ -157,6 +174,7 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 		const pinia = createPinia()
 		setActivePinia(pinia)
 		const store = usePipelineStore()
+		vi.spyOn(store, 'fetchPipelines').mockResolvedValue(undefined)
 		store.pipelines = JSON.parse(JSON.stringify(dummyPipelines))
 
 		const wrapper = mount(PipelineTable, {
@@ -165,6 +183,7 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 				stubs: commonStubs
 			}
 		})
+		mountedWrappers.push(wrapper)
 
 		await flushPromises()
 

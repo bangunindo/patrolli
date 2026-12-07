@@ -12,7 +12,7 @@ import type {
 	ItemState,
 	StatsSnapshot
 } from '@@/shared/generated/patrolliAPI.schemas.type'
-import type { IItem, IItems } from '@@/shared/types/item.type'
+import type { ItemStatsConnectionState, ItemStatsStatus } from '@@/shared/types/item-stats-ws.type'
 import { computed } from 'vue'
 
 import StatsActivityStrip from '@/components/configuration/items/stats/StatsActivityStrip.vue'
@@ -28,7 +28,9 @@ defineOptions({
 })
 
 const props = defineProps<{
-	item?: IItem | IItems | null
+	stats?: ItemsStatsResponse | null
+	statsStatus?: ItemStatsStatus
+	connectionState?: ItemStatsConnectionState
 }>()
 
 const itemsStore = useItemsStore()
@@ -38,10 +40,40 @@ const currentItem = computed(() => {
 })
 
 const statsResponse = computed<ItemsStatsResponse | null>(() => {
-	return (currentItem.value as any)?.stats || null
+	return props.stats ?? (currentItem.value as any)?.stats ?? null
 })
 
-const stats = computed<StatsSnapshot | null>(() => {
+const isWaitingInitialStats = computed(() => {
+	return props.statsStatus === 'pending' && !statsResponse.value
+})
+
+const waitingStatsMeta = computed(() => {
+	if (props.connectionState === 'reconnecting') {
+		return {
+			dotClass: 'bg-amber-500 animate-pulse',
+			message: 'Reconnecting to live stats stream...',
+			showSkeleton: false
+		}
+	}
+	if (props.connectionState === 'disconnected') {
+		return {
+			dotClass: 'bg-rose-500',
+			message: 'Live stats stream is offline. Waiting to reconnect...',
+			showSkeleton: false
+		}
+	}
+	return {
+		dotClass: 'bg-slate-400 animate-pulse',
+		message: 'Waiting for live stats snapshot...',
+		showSkeleton: true
+	}
+})
+
+const isStatsUnavailable = computed(() => {
+	return props.statsStatus === 'unavailable' && !statsResponse.value
+})
+
+const snapshot = computed<StatsSnapshot | null>(() => {
 	return statsResponse.value?.snapshot || null
 })
 
@@ -68,8 +100,8 @@ const isListenerItem = computed(() => {
 })
 
 const itemState = computed<ItemState>(() => {
-	if (!stats.value) return 'unknown'
-	return stats.value.state || 'unknown'
+	if (!snapshot.value) return 'unknown'
+	return snapshot.value.state || 'unknown'
 })
 
 const collectionSchedule = computed(() => {
@@ -96,46 +128,75 @@ const collectionSchedule = computed(() => {
 			:item-state="itemState"
 		/>
 
-		<!-- 2. Active Alert / Status Banner -->
-		<StatsAlertBanner
-			:item-state="itemState"
-			:last-failure="stats?.last_failure"
-			:consecutive-failures="stats?.consecutive_failures"
-			:retries-spent="stats?.retries"
-		/>
+		<div
+			v-if="isWaitingInitialStats"
+			class="flex flex-col gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 bg-white dark:bg-slate-900"
+		>
+			<div class="flex items-center gap-2 text-xs text-muted-foreground">
+				<span class="w-2 h-2 rounded-full shrink-0" :class="waitingStatsMeta.dotClass" />
+				<span>{{ waitingStatsMeta.message }}</span>
+			</div>
+			<div v-if="waitingStatsMeta.showSkeleton" class="grid grid-cols-2 gap-3">
+				<div class="h-16 rounded-xl bg-muted animate-pulse" />
+				<div class="h-16 rounded-xl bg-muted animate-pulse" />
+				<div class="h-16 rounded-xl bg-muted animate-pulse" />
+				<div class="h-16 rounded-xl bg-muted animate-pulse" />
+			</div>
+		</div>
 
-		<!-- 3. Metrics 2x2 Grid -->
-		<StatsMetricsGrid
-			:last-success="stats?.last_success"
-			:last-nonempty="stats?.last_nonempty"
-			:total-checks="stats?.total_checks"
-			:total-failures="stats?.total_failures"
-			:last-duration-ms="stats?.last_duration_ms"
-			:last-lag-ms="stats?.last_lag_ms"
-			:last-record-count="stats?.last_record_count"
-			:is-listener="isListenerItem"
-			:schedule="collectionSchedule"
-			:next-check="stats?.next_check"
-		/>
+		<template v-else>
+			<div
+				v-if="isStatsUnavailable"
+				class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 px-3.5 py-2.5 text-xs text-muted-foreground flex items-center gap-2"
+			>
+				<UiIcon name="information-outline" size="16px" class="shrink-0" />
+				<span>
+					Live stats are currently unavailable for this item. Data will appear
+					automatically once the owning node reports a snapshot.
+				</span>
+			</div>
 
-		<!-- 4. Collection Counters (All since `since`) -->
-		<StatsCounters
-			:total-checks="stats?.total_checks"
-			:total-records="stats?.total_records"
-			:total-failures="stats?.total_failures"
-			:total-dropped="stats?.total_dropped"
-			:since="since"
-			:is-listener="isListenerItem"
-		/>
+			<!-- 2. Active Alert / Status Banner -->
+			<StatsAlertBanner
+				:item-state="itemState"
+				:last-failure="snapshot?.last_failure"
+				:consecutive-failures="snapshot?.consecutive_failures"
+				:retries-spent="snapshot?.retries"
+			/>
 
-		<!-- 5. 24-Hour Activity Strip (288 × 5-min Buckets) -->
-		<StatsActivityStrip
-			:activity-ok="stats?.activity_ok"
-			:activity-fail="stats?.activity_fail"
-			:activity-window-end="stats?.activity_window_end"
-		/>
+			<!-- 3. Metrics 2x2 Grid -->
+			<StatsMetricsGrid
+				:last-success="snapshot?.last_success"
+				:last-nonempty="snapshot?.last_nonempty"
+				:total-checks="snapshot?.total_checks"
+				:total-failures="snapshot?.total_failures"
+				:last-duration-ms="snapshot?.last_duration_ms"
+				:last-lag-ms="snapshot?.last_lag_ms"
+				:last-record-count="snapshot?.last_record_count"
+				:is-listener="isListenerItem"
+				:schedule="collectionSchedule"
+				:next-check="snapshot?.next_check"
+			/>
 
-		<!-- 6. Recent Failures (Up to 10 entries) -->
-		<StatsRecentFailures :failures="stats?.recent_failures" />
+			<!-- 4. Collection Counters (All since `since`) -->
+			<StatsCounters
+				:total-checks="snapshot?.total_checks"
+				:total-records="snapshot?.total_records"
+				:total-failures="snapshot?.total_failures"
+				:total-dropped="snapshot?.total_dropped"
+				:since="since"
+				:is-listener="isListenerItem"
+			/>
+
+			<!-- 5. 24-Hour Activity Strip (288 × 5-min Buckets) -->
+			<StatsActivityStrip
+				:activity-ok="snapshot?.activity_ok"
+				:activity-fail="snapshot?.activity_fail"
+				:activity-window-end="snapshot?.activity_window_end"
+			/>
+
+			<!-- 6. Recent Failures (Up to 10 entries) -->
+			<StatsRecentFailures :failures="snapshot?.recent_failures" />
+		</template>
 	</div>
 </template>

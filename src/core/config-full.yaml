@@ -59,6 +59,7 @@ global:
     # are rate-limited by default, with a periodic summary of what was
     # suppressed. Set true to emit every occurrence instead — useful when
     # debugging a burst, at the cost of unbounded log volume from hot paths.
+    # Log output only: an internal_logs listener has its own enable_throttle.
     disable_throttle: false
     # Per-module overrides — handy to silence noisy crates like async_snmp.
     modules:
@@ -277,6 +278,14 @@ global:
   #           type: memory
   #           non_blocking: false
   #           channel_buffer_size: 0
+  #       # How this node checks that it can reach each peer's inter-node port.
+  #       # Every `interval` it dials each peer anew (never over a connection it
+  #       # already holds, which can outlive a firewall change) and writes what
+  #       # it found to `cluster_node_links`, when that changed. A closed port
+  #       # then shows as every row to that node failing. Main nodes only.
+  #       link_check:
+  #         interval: 15             # seconds between rounds
+  #         timeout: 5               # seconds per probe, below interval
 
 # ──────────────────────────────────────────────────────────────────────────────
 # monitor — worker pool that picks snmp / snmp_walk / prometheus_scrape /
@@ -468,8 +477,12 @@ monitor:
 
 # ──────────────────────────────────────────────────────────────────────────────
 # listeners — passive receivers. Each runs its own worker pool and feeds the
-# processor. `disable_cluster_forwarding: true` keeps locally-received
-# metrics local even if the destination host is owned by another cluster node.
+# processor. `disable_cluster_forwarding: true` keeps what a node receives on
+# that node even when another cluster node monitors the host it belongs to,
+# instead of forwarding it to the owner. What becomes of such a row, and of one
+# that could not be forwarded (the owner is unreachable, or this node's
+# forwarder queue took no more), is up to
+# its listener item: see `unforwarded` under items.
 #
 # These sit next to `type`, on the listener itself, never under `config:`:
 #   worker_count   default available_parallelism(); 0 means the same
@@ -761,12 +774,27 @@ listeners:
           level: info
         - name: patrolli_cluster
           level: debug
+        # One event per monitor check, per item, with the item's statistics
+        # after it (state, duration, records, failure, counters, next check):
+        # what an external consumer needs to follow every item. Its volume is
+        # every item times its check rate, so size buffer_size for it. A
+        # listener item logs its totals here too, once per 5 minutes while
+        # rows arrive. Never throttled, like patrolli::item_state (one info
+        # per state change, and one when an item is removed).
+        - name: patrolli::item_check
+          level: debug
       # Modules never exported. The longest matching prefix wins, so an
       # exclusion can carve a submodule out of an include.
       exclude:
         - patrolli_sink::kafka
       # Events held between capture and this listener. Default 10000.
       buffer_size: 10000
+      # Rate-limit repeats of one event (same level, target, message and
+      # field values), as global.logger does for its own output. Default
+      # false: every occurrence is exported and buffer_size is the only bound
+      # on a burst, so exclude the destination sink's module (see above).
+      # Independent of global.logger.disable_throttle.
+      enable_throttle: false
 
   # ── Internal metrics: patrolli's own throughput / queue counters, every
   #    `interval`. Every main cluster node runs its listeners, so each node
@@ -1190,6 +1218,23 @@ processors:
 #   schedule: integer seconds ("60"), cron ("0 */5 * * * *"), or "never".
 #             Default 300s.
 #   timeout:  milliseconds per check. Default 1000.
+#   retry:    how a monitor item retries a failed check (timeouts, unreachable
+#             targets; a bad config or a rejected credential is never retried).
+#             Optional; the defaults are two retries 30s apart.
+#               initial_interval:  ms before the first retry. Default 30000.
+#               max_retries:       retries after the first failure, 0-255.
+#                                  0 = never retry. Default 2.
+#               multiplier:        growth of the wait per retry, >= 1. Default 1.
+#               max_interval:      ms, the longest wait. 0 = no cap (default).
+#               jitter:            randomize each wait by this ratio either way,
+#                                  0 <= jitter < 1. Default 0.
+#               clamp_to_schedule: default true. A retry that would run at or
+#                                  after the next scheduled check is given up:
+#                                  the item goes failing and that check is its
+#                                  next attempt. So with the defaults, an item
+#                                  scheduled every 30s or less never retries.
+#                                  false takes the retry anyway: the item is
+#                                  off its schedule for as long as it retries.
 # ──────────────────────────────────────────────────────────────────────────────
 items:
   # ── Listener item for the internal_metrics listener above: every report
@@ -1225,6 +1270,26 @@ items:
       #   none               — accept all
       match_strategy:
         method: none
+      # The longest this item's source may stay quiet, in seconds. Past it the
+      # item reads as stale, and the rows that end the silence log how long it
+      # lasted (`silent_ms` on patrolli::item_state). Nothing is logged while
+      # the silence lasts. Leave it out (the default) and the item is never
+      # stale, however long it hears nothing.
+      expect_every: 300
+      # What a node does with a row of this item when another cluster node
+      # monitors the item's host and the row is not forwarded there: the
+      # listener has disable_cluster_forwarding, or the row could not be
+      # handed over (the owner is unreachable, or this node's forwarder queue
+      # took no more). A row already on its way when the connection to the
+      # owner breaks is lost.
+      #   process (default) — it runs this item's processors on the node that
+      #     received it. It carries the host and endpoint ids without their
+      #     names (only the owner holds them), and the item's ingest
+      #     statistics do not count it.
+      #   passthrough — it skips the processors and goes to the sinks that
+      #     have no `inputs`, naming only its item (patrolli.item.id).
+      #   drop — it is dropped, and counted in the listener's dropped records.
+      unforwarded: process
 
   # ── Listener item for internal logs: every record of the internal_logs
   #    listener above goes to this item's processors.
@@ -1248,6 +1313,13 @@ items:
     endpoint_id: 019c65dc-3e74-70a2-875c-6035bf8990f6
     schedule: "60"
     timeout: 5000
+    retry:
+      initial_interval: 5000
+      max_retries: 3
+      multiplier: 2
+      max_interval: 20000
+      jitter: 0.1
+      clamp_to_schedule: true
     processors:
       - 019c98c8-5512-70a2-906e-7ccd03618702
     config:

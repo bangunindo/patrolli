@@ -133,6 +133,12 @@ monitor::WorkerGroup   (snmp, snmp_walk, prometheus_scrape,         │
   (OPL for now, keyed by language) on otel-arrow's query engine — each processor worker keeps its own
   lazily planned engine per processor, see `processor::transform`). The enrichment processors share
   their input side (`attr_input`) and their write-back (`attr_write::{Writes, apply}`).
+- **Monitor retries** are per item (`config::item::Retry`, the item's `retry:`, column
+  `items.retry`, inherited whole from the template item; NULL = defaults: two retries 30s apart).
+  `monitor::Worker::fail_unit` decides: a retryable failure waits `Retry::delay` off the schedule,
+  unless `clamp_to_schedule` (default on) finds that at or after the next scheduled check, which
+  then is the next attempt. The jitter is drawn once per check, so a failed SNMP batch comes back
+  as one batch.
 - **Caches** (`cache::*`) are the hot, in-memory view of configuration that the data path reads:
   `item`, `endpoint`, `listener`, `host`, `processor`, `lookup_table`, `dns`. `cache::get_cache()` returns
   the process-wide singletons (each module holds a `LazyLock`); `Cache::new()` builds an isolated one
@@ -159,12 +165,25 @@ monitor::WorkerGroup   (snmp, snmp_walk, prometheus_scrape,         │
   A node stale past `heartbeat_stale_after` (or `heartbeat_timeout`, if shorter) hands its hosts
   as one block to a spare. Stale and expired are judged against the leader's own previous
   heartbeat, never the clock, so a database stall that holds every heartbeat up marks nobody.
+  A process that just started judges against the heartbeat it found on its `cluster_nodes` row.
   A returning node becomes the spare (nothing moves back), and lowering the cap evacuates one
   node per tick. Hosts always move straight to their new owner, never via
   `monitored_by = NULL` (each change makes the hosts trigger log to every node), and an expired
   node is deleted only once it owns no hosts. Sticky hosts are invisible to the balancer and never
   moved: a dead node still owning one keeps its `cluster_nodes` row (inactive, logs purged every
   tick) until it or its standby returns.
+- `cluster::link_monitor` records whether this node can reach each peer's inter-node gRPC port,
+  in `cluster_node_links` (one row per directed link, written by the source): a node whose
+  port is closed still heartbeats, so only its peers can say it. Every
+  `inter_node.link_check.interval` a main node probes every peer with `Hello`
+  (`InterComm::probe_links`), each over a connection made for that probe, never the peer's
+  shared `Channel`, which can outlive a firewall change. The probe classifies the failure
+  (`db::schema::LinkStatus`; `ok` and `version_skew` mean the link works) and sets the
+  `forwarder.peer.reachable` gauge. The monitor reads its rows each round and writes only
+  those that differ, so a row is only as fresh as its source's heartbeat, and
+  `state_since` moves only with the status. Rows go by cascade with either node. A task of
+  its own, never part of the heartbeat: a probe of a dropped port waits its whole timeout.
+  Standbys neither probe nor are probed.
 - `cluster::config_watcher` polls the database (`watcher_interval`) and diffs it into the caches and
   worker groups, adding/removing listeners, monitors and sinks in place. It aborts with
   `NodeLockLost` if the node's lock goes away mid-transaction.
@@ -322,9 +341,49 @@ invariants are `error`.
 
 Some events use an explicit `target:` outside their module path so they can be filtered and
 exported on their own: `patrolli::api::audit` (config mutations) and `patrolli::item_state`
-(`cache::item::STATE_LOG_TARGET` — one `info` per item state change, emitted only through
-`Transition::log` from what the `Stats::record_*` write paths return). `Stale` is derived on read
-and deliberately not logged: detecting it would mean sweeping every item on a timer.
+(`cache::item::STATE_LOG_TARGET` — one `info` per item state change, `item state changed`, emitted
+only through `Transition::log` from what the `Stats::record_*` write paths return). Besides a
+change of state it reports:
+- a failure of another `FailureKind` than the one before it, as a transition from the state to
+  itself (the reason text is not compared);
+- `to = removed` when an item leaves the node's cache (`Item::remove`, the reload sweep). A word
+  of the log only, not an `ItemState`. A whole cache going away (a node entering standby) is one
+  `item cache cleared` with `items`, not an event per item;
+- `Stale`, late. Nothing here runs on a timer: detecting staleness as it happens would mean
+  sweeping every item, so it stays derived on read (`Stats::snapshot_at`), and a writer logs it
+  only once the wait is over. An overdue check logs `→ stale` as it starts (`record_attempt`), then
+  its outcome. A listener item with `expect_every` (seconds, on the item's `config`, unset = never
+  stale) logs `stale → ok` with `silent_ms` on the rows that end the silence (`record_ingest`).
+  An item nobody picks up, or a source still quiet, logs nothing.
+
+`patrolli::item_check` (`cache::item::CHECK_LOG_TARGET`) is the per-execution stream: one `debug`
+per monitor check, per item (a batched SNMP get logs one per member), `item checked`, emitted by
+`Stats::log_check` from `monitor::Worker::process_item` after the requeue. It carries what the
+stats read after that check: `state`, `duration_ms`, `lag_ms`, `records`, `retries`, the failure,
+the `total_*` counters, `next_check_unix_ms`, `started_unix_ms`, `last_success_unix_ms` and
+`last_nonempty_unix_ms`, so a consumer can rebuild the item statistics, derive `Stale` itself and
+survive a dropped event. The totals run since `since_unix_ms` (the item entered this node's cache:
+they restart with the process and when a host moves), so a new value means a reset. `records`
+counts the rows of that attempt, those a failed streaming check (SNMP walk, Prometheus `stream`)
+had already shipped included. `total_dropped` trails by one event: the batcher charges a check's
+drops after its event is out. A check cancelled by shutdown logs nothing. Opt-in per target: its
+volume is every item times its check rate.
+
+A listener item logs `item received` on the same target (`Stats::log_ingest`), not per batch but
+on its first rows of each 5-minute activity bucket (`Ingest::new_bucket`, the writer that wins
+`mark_activity`'s compare-and-swap): the totals and timestamps above, no duration, lag, retries or
+next check. A quiet item logs none, which is how a consumer sees silence while it lasts. Rows a
+listener could not hand to the processors are charged to their item on the failed send
+(`annotate::charge_dropped`), never on the hot path.
+
+Every per-item event on both streams carries `host` (the name) next to `host_id`. The item does
+not hold it, so the caller hands it in from `cache::host`, and the field is left out when the host
+is not cached (a reload sweep of an item whose host left with it).
+
+Both item streams are exempt from the log throttle (`with_exempt_targets` in `build_throttle`),
+for the log output and for export alike: every event is a fact of its own, so `item_id` in the
+signature would only evict the signatures being tracked, and out of it every item would share
+one bucket.
 
 ### Export
 
@@ -333,6 +392,11 @@ Logs can also be exported into the pipeline. `common::log_export` is a layer, in
 of every registration. `listener::internal_logs` (listener type `internal_logs`) is the consumer:
 one registration per listener, shared by all its workers. It turns events into log records with
 event fields and span fields as attributes.
+- **Throttling is per listener** (`enable_throttle`, default `false`), decided at capture, before
+  the bounded buffer. The export layer owns one throttle instance (`with_throttle`, never a
+  `with_filter`, which would decide for every registration) and asks it once per event, only when
+  a registration that wants it matches. `global.logger.disable_throttle` is about the log output
+  alone.
 - **`on_event` runs inside the caller's `warn!`**, so it never blocks, awaits, does I/O or logs. A
   full buffer drops the event and counts it in the listener's `total_items_dropped`.
 - **INFO spans are always recorded**, so identity set on long-lived task spans survives until a
@@ -343,8 +407,8 @@ event fields and span fields as attributes.
   the filters' `max_level_hint` (so every filter must report one — see `NoLevelBound` in
   `main.rs`), and registrations move it along in `rebuild_interest`.
 - **Feedback loops.** The listener excludes its own module. Warnings from the path it sends
-  through (`patrolli_listener`, the destination sink) can still come back through it. The export
-  layer's own throttle instance and the bounded buffer keep that finite.
+  through (`patrolli_listener`, the destination sink) can still come back through it. The bounded
+  buffer keeps that finite, and the export throttle too with `enable_throttle: true`.
 
 ### API layer
 

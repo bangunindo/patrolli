@@ -332,16 +332,17 @@ fn item_for(listener_id: Uuid) -> cache::Cache {
     let item = config::item::Item::new(
         Uuid::now_v7(),
         "syslog-item".into(),
-        None,
         host_id,
-        config::item::Schedule::Never,
-        Some(listener_id),
-        Duration::from_secs(1),
-        vec![Uuid::now_v7()],
         config::item::Config::Listener(config::item::Listener {
             match_strategy: config::item::ListenerItemMatchStrategy::None,
+            expect_every: None,
+            unforwarded: Default::default(),
         }),
-    );
+    )
+    .with_listener_id(Some(listener_id))
+    .with_schedule(config::item::Schedule::Never)
+    .with_timeout(Duration::from_secs(1))
+    .with_processors(vec![Uuid::now_v7()]);
     cache.item.write().insert(item.clone());
     cache.listener.write().insert_item(item, None);
     cache

@@ -36,8 +36,6 @@ use tracing::{Span, debug, error, info, warn};
 use uuid::Uuid;
 
 static MAX_ITEMS_PER_WORKER: usize = 10;
-static MAX_RETRIES: u32 = 3;
-static RETRY_INTERVAL: Duration = Duration::from_secs(30);
 enum MonitorItem {
     Single(cache::item::Entry),
     Batch(Vec<cache::item::Entry>),
@@ -161,6 +159,20 @@ impl Collected {
     }
 }
 
+/// What a failed check does next, decided by [`Worker::fail_unit`].
+#[derive(Clone, Copy)]
+enum Next {
+    /// Another attempt at this instant, off the item's schedule.
+    Retry(Instant),
+    /// No retry for this failure: the next scheduled check.
+    Scheduled,
+    /// A retry was left, but `clamp_to_schedule` found it at or after the
+    /// next scheduled check.
+    Clamped,
+    /// `max_retries` used up: the next scheduled check.
+    Exhausted,
+}
+
 /// The outcome of one check attempt.
 ///
 /// `Cancelled` is deliberately not an [`Error`]: shutdown used to arrive as
@@ -191,11 +203,12 @@ impl Error {
         }
     }
 
-    /// Whether waiting `RETRY_INTERVAL` and trying again could plausibly help.
+    /// Whether waiting and trying again could plausibly help, whatever the
+    /// item's `retry` settings allow.
     ///
     /// `Config` and `Internal` need a human. `Auth` and `NotSupported` are the
     /// judgement calls: a rejected community or an OID outside the agent's VACM
-    /// view will not start working within 90 seconds, so retrying them only
+    /// view will not start working within a retry window, so retrying them only
     /// delays the item's next real check and hides the actionable state behind
     /// `Retrying`.
     fn retryable(&self) -> bool {
@@ -313,7 +326,11 @@ struct Worker {
 }
 
 impl Worker {
-    async fn execute(&self, item: &MonitorItem) -> Result<Collected, Error> {
+    /// `shipped` counts the rows a streaming collector has already sent down
+    /// `sender`. It belongs to the caller because a check that hits its deadline
+    /// is dropped mid-flight and returns nothing, yet those rows are on their way
+    /// to the sinks and have to be counted.
+    async fn execute(&self, item: &MonitorItem, shipped: &AtomicU64) -> Result<Collected, Error> {
         let host = self
             .config_cache
             .host
@@ -329,8 +346,15 @@ impl Worker {
             MonitorItem::Single(unit) => match &unit.item.config {
                 item::Config::SnmpWalk(_) => {
                     let endpoint = endpoint.ok_or_else(|| Error::config("endpoint not found"))?;
-                    snmp::process_snmp_walk(&unit.item, &endpoint, &host, &unit.stats, &self.sender)
-                        .await
+                    snmp::process_snmp_walk(
+                        &unit.item,
+                        &endpoint,
+                        &host,
+                        &unit.stats,
+                        &self.sender,
+                        shipped,
+                    )
+                    .await
                 }
                 item::Config::Dummy(_) => dummy::generate_data(&unit.item, &host, &unit.stats),
                 item::Config::PrometheusScrape(_) => {
@@ -341,6 +365,7 @@ impl Worker {
                         &host,
                         &unit.stats,
                         &self.sender,
+                        shipped,
                     )
                     .await
                 }
@@ -400,26 +425,42 @@ impl Worker {
         // queued on `monitor_channel`.
         let started = Instant::now();
         let attempt_ms = common::now().timestamp_millis();
+        // The units of a batch share one host. Read once, for the item events.
+        let host = self
+            .config_cache
+            .host
+            .read()
+            .name(&item.first().host_id)
+            .map(SmolStr::new);
+        let host = host.as_deref();
         for unit in item.units() {
             let lag = started.saturating_duration_since(unit.monitor.next_check);
-            unit.stats.record_attempt(attempt_ms, lag);
+            if let Some(t) = unit.stats.record_attempt(attempt_ms, lag) {
+                t.log(&unit.item, host, None);
+            }
         }
 
+        let shipped = AtomicU64::new(0);
         let attempt = tokio::select! {
             biased;
 
             _ = self.token.cancelled() => Attempt::Cancelled,
             _ = sleep(item.timeout()) => Attempt::Failed(Error::timeout("check deadline elapsed")),
-            result = self.execute(&item) => match result {
+            result = self.execute(&item, &shipped) => match result {
                 Ok(collected) => Attempt::Done(collected),
                 Err(e) => Attempt::Failed(e),
             },
         };
         let elapsed = started.elapsed();
+        // One draw for the whole check: see `item::Retry::random_spread`.
+        let spread = item::Retry::random_spread();
 
         // Monitors are updated and stats recorded first, then requeued in one
         // pass, so the cache write lock is held only for the requeues.
         let mut pending = Vec::with_capacity(item.units().len());
+        // Whether this check wrote an outcome to its items' stats. Shutdown
+        // records nothing, so it has nothing to log either.
+        let mut recorded = false;
 
         match attempt {
             Attempt::Done(Collected {
@@ -452,8 +493,9 @@ impl Worker {
                     // Shutdown, as in the `Cancelled` arm: requeued untouched,
                     // nothing recorded.
                     debug!("monitor record dropped during shutdown");
-                    pending.extend(item.units().iter().map(|unit| unit.monitor));
+                    pending.extend(item.units().iter().map(|unit| (unit.monitor, None)));
                 }
+                recorded = handed_over;
 
                 let now_ms = common::now().timestamp_millis();
                 for unit in item.units().iter().filter(|_| handed_over) {
@@ -461,7 +503,9 @@ impl Worker {
                         self.internal_metrics
                             .total_items_errored
                             .fetch_add(1, Ordering::Relaxed);
-                        pending.push(self.fail_unit(unit, e, &e.to_failure(), elapsed));
+                        // A batch check hands its rows over in one piece, and a
+                        // failed member has none in it.
+                        pending.push(self.fail_unit(unit, e, &e.to_failure(), elapsed, 0, spread));
                         continue;
                     }
                     let rows = match &per_item {
@@ -469,11 +513,11 @@ impl Worker {
                         Some(counts) => counts.get(&unit.item.id).copied().unwrap_or(0),
                     };
                     if let Some(t) = unit.stats.record_success(now_ms, elapsed, rows) {
-                        t.log(unit.item.id, &unit.item.name, None);
+                        t.log(&unit.item, host, None);
                     }
                     let mut monitor = unit.monitor;
                     monitor.retries = 0;
-                    pending.push(monitor);
+                    pending.push((monitor, None));
                 }
             }
             Attempt::Failed(e) => {
@@ -481,9 +525,12 @@ impl Worker {
                     .total_items_errored
                     .fetch_add(count, Ordering::Relaxed);
 
+                recorded = true;
                 let failure = e.to_failure();
+                // Only a single item streams, so the rows are all its own.
+                let shipped = shipped.load(Ordering::Relaxed);
                 for unit in item.units() {
-                    pending.push(self.fail_unit(unit, &e, &failure, elapsed));
+                    pending.push(self.fail_unit(unit, &e, &failure, elapsed, shipped, spread));
                 }
             }
             Attempt::Cancelled => {
@@ -492,67 +539,115 @@ impl Worker {
                 // writing a failure here would put a red dot on healthy items and
                 // punch a hole in their activity maps.
                 debug!("monitor check cancelled during shutdown");
-                pending.extend(item.units().iter().map(|unit| unit.monitor));
+                pending.extend(item.units().iter().map(|unit| (unit.monitor, None)));
             }
         }
 
-        let mut item_cache = self.config_cache.item.write();
-        for monitor in pending {
-            item_cache.requeue(monitor);
+        {
+            let mut item_cache = self.config_cache.item.write();
+            for (monitor, retry_at) in pending {
+                item_cache.requeue(monitor, retry_at);
+            }
+        }
+        // After the requeue, which is what publishes the next check.
+        if recorded {
+            for unit in item.units() {
+                unit.stats.log_check(&unit.item, host);
+            }
         }
     }
 
-    /// Record `e` against one unit of a check and decide when it runs next: in
-    /// `RETRY_INTERVAL` while retries remain and the kind is worth retrying,
-    /// otherwise on its own schedule.
+    /// Record `e` against one unit of a check and decide when it runs next:
+    /// after the wait its `retry` settings give while retries remain and the
+    /// kind is worth retrying, otherwise on its own schedule. `shipped` is the
+    /// rows the check had sent downstream before it failed, `spread` where in
+    /// its jitter the wait falls (one draw per check, see
+    /// [`item::Retry::random_spread`]).
+    ///
+    /// Returns the monitor to requeue and, for a retry, its instant. The
+    /// instant is handed over on its own because a short wait can be over by
+    /// the time the requeue runs, where a due monitor would read as one left
+    /// for its schedule.
     fn fail_unit(
         &self,
         unit: &cache::item::Entry,
         e: &Error,
         failure: &Failure,
         elapsed: Duration,
-    ) -> item::ItemMonitor {
-        let retryable = e.retryable();
-        if retryable {
-            debug!(item_id = %unit.item.id, error = %e, "monitor item failed");
-        } else {
-            warn!(item_id = %unit.item.id, error = %e, "monitor item failed");
-        }
-
+        shipped: u64,
+        spread: f64,
+    ) -> (item::ItemMonitor, Option<Instant>) {
+        let retry = &unit.item.retry;
         let mut monitor = unit.monitor;
-        let retrying = if !retryable {
+        let next = if !e.retryable() {
             // Nothing to gain from waiting — fall straight back to the
             // item's own schedule so the next real check isn't delayed.
-            monitor.retries = 0;
-            false
+            Next::Scheduled
+        } else if retry.max_retries == 0 {
+            Next::Scheduled
+        } else if monitor.retries >= retry.max_retries {
+            Next::Exhausted
         } else {
-            monitor.retries += 1;
-            if monitor.retries < MAX_RETRIES {
-                monitor.next_check = Instant::now() + RETRY_INTERVAL;
-                true
+            let at = Instant::now() + retry.delay(monitor.retries + 1, spread);
+            let mut scheduled = monitor;
+            scheduled.update_next_check(&unit.item.schedule);
+            if retry.clamp_to_schedule && at >= scheduled.next_check {
+                Next::Clamped
             } else {
+                Next::Retry(at)
+            }
+        };
+
+        match next {
+            Next::Retry(_) => {
+                debug!(item_id = %unit.item.id, error = %e, "monitor item failed");
+                monitor.retries += 1;
+            }
+            // Its next check is the requeue's to set, from the schedule the
+            // cache holds by then.
+            Next::Scheduled => {
+                warn!(item_id = %unit.item.id, error = %e, "monitor item failed");
+                monitor.retries = 0;
+            }
+            Next::Clamped => {
                 warn!(
                     item_id = %unit.item.id,
                     error = %e,
-                    retries = MAX_RETRIES,
+                    retry_skipped = true,
+                    "monitor item failed"
+                );
+                monitor.retries = 0;
+            }
+            Next::Exhausted => {
+                debug!(item_id = %unit.item.id, error = %e, "monitor item failed");
+                warn!(
+                    item_id = %unit.item.id,
+                    error = %e,
+                    retries = retry.max_retries,
                     "monitor item retries exhausted"
                 );
                 self.internal_metrics
                     .total_items_retry_dropped
                     .fetch_add(1, Ordering::Relaxed);
                 monitor.retries = 0;
-                false
             }
-        };
+        }
         if let Some(t) = unit.stats.record_failure(
             failure.clone(),
             elapsed,
             monitor.retries.min(u8::MAX as u32) as u8,
-            retrying,
+            matches!(next, Next::Retry(_)),
+            shipped,
         ) {
-            t.log(unit.item.id, &unit.item.name, Some(failure));
+            // Read here, on the rare change of state, not handed in.
+            let hosts = self.config_cache.host.read();
+            t.log(&unit.item, hosts.name(&unit.item.host_id), Some(failure));
         }
-        monitor
+        let retry_at = match next {
+            Next::Retry(at) => Some(at),
+            Next::Scheduled | Next::Clamped | Next::Exhausted => None,
+        };
+        (monitor, retry_at)
     }
 
     #[tracing::instrument(skip_all, fields(worker = self.idx))]
@@ -1265,7 +1360,7 @@ mod tests {
     use std::time::Duration as StdDuration;
 
     /// Retryability is derived from the kind, so this is the table that decides
-    /// whether a failing item waits `RETRY_INTERVAL` or falls back to its own
+    /// whether a failing item waits for a retry or falls back to its own
     /// schedule. Spelled out per kind because getting it wrong is invisible until
     /// production: a non-retryable kind that retries burns three round trips and
     /// hides the actionable state behind `Retrying`.
@@ -1303,6 +1398,7 @@ mod tests {
     }
 
     fn harness() -> Harness {
+        std::sync::LazyLock::force(&CHECK_EVENTS);
         let cache = cache::Cache::new();
         let (record_tx, records) = bounded(16);
         let (_item_tx, monitor_channel) = bounded(1);
@@ -1346,21 +1442,199 @@ mod tests {
         timeout: StdDuration,
         config: ItemConfig,
     ) -> cache::item::Entry {
-        let item = item::Item::new(
-            Uuid::now_v7(),
-            "test".into(),
-            endpoint_id,
-            host_id,
-            Schedule::Interval(StdDuration::from_secs(60)),
-            None,
-            timeout,
-            vec![],
-            config,
-        );
+        let mut item = item::Item::new(Uuid::now_v7(), "test".into(), host_id, config)
+            .with_endpoint_id(endpoint_id)
+            .with_schedule(Schedule::Interval(StdDuration::from_secs(60)))
+            .with_timeout(timeout);
+        // These units run at whatever point of their minute the test starts,
+        // so the next slot may be closer than the 30s retry: without this a
+        // test expecting `Retrying` would be clamped now and then.
+        item.retry.clamp_to_schedule = false;
         let id = item.id;
         cache.item.write().insert(item);
         cache.item.write().execute_now(&id).unwrap();
         cache.item.write().pop_due().pop().unwrap()
+    }
+
+    /// A unit on `schedule` with `retry`, to fail by hand with [`fail`].
+    fn retrying_unit(h: &Harness, schedule: Schedule, retry: item::Retry) -> cache::item::Entry {
+        let item = item::Item::new(Uuid::now_v7(), "test".into(), add_host(&h.cache), dummy(1))
+            .with_schedule(schedule)
+            .with_timeout(StdDuration::from_secs(5))
+            .with_retry(retry);
+        let id = item.id;
+        h.cache.item.write().insert(item);
+        h.cache.item.write().execute_now(&id).unwrap();
+        h.cache.item.write().pop_due().pop().unwrap()
+    }
+
+    /// Fail `unit` with a retryable error, as `process_item` would, and carry
+    /// the decision over to its next attempt. Returns how long it waits for
+    /// its retry, `None` when it is left for its schedule.
+    fn fail(h: &Harness, unit: &mut cache::item::Entry, spread: f64) -> Option<StdDuration> {
+        let e = Error::timeout("no answer");
+        let before = Instant::now();
+        let (monitor, retry_at) =
+            h.worker
+                .fail_unit(unit, &e, &e.to_failure(), StdDuration::ZERO, 0, spread);
+        unit.monitor = monitor;
+        retry_at.map(|at| at.saturating_duration_since(before))
+    }
+
+    fn retry_dropped(h: &Harness) -> u64 {
+        h.worker
+            .internal_metrics
+            .total_items_retry_dropped
+            .load(Ordering::Relaxed)
+    }
+
+    fn about(wait: StdDuration, secs: u64) -> bool {
+        let want = StdDuration::from_secs(secs);
+        wait >= want && wait < want + StdDuration::from_secs(1)
+    }
+
+    /// What the constants used to say: two retries, 30 seconds apart, then
+    /// back on the schedule.
+    #[tokio::test]
+    async fn the_default_retries_twice_thirty_seconds_apart() {
+        let h = harness();
+        let mut unit = retrying_unit(&h, Schedule::Never, item::Retry::default());
+
+        for retries in 1..=2 {
+            let wait = fail(&h, &mut unit, 0.0).expect("a retry");
+            assert!(about(wait, 30), "{wait:?}");
+            assert_eq!(unit.monitor.retries, retries);
+            let snap = unit.stats.snapshot();
+            assert_eq!(snap.state, cache::item::ItemState::Retrying);
+            assert_eq!(snap.retries as u32, retries);
+        }
+        assert_eq!(retry_dropped(&h), 0);
+
+        assert_eq!(fail(&h, &mut unit, 0.0), None, "left for the requeue");
+        assert_eq!(unit.monitor.retries, 0);
+        assert_eq!(unit.stats.snapshot().state, cache::item::ItemState::Failing);
+        assert_eq!(retry_dropped(&h), 1);
+    }
+
+    #[tokio::test]
+    async fn zero_max_retries_never_retries() {
+        let h = harness();
+        let retry = item::Retry {
+            max_retries: 0,
+            ..Default::default()
+        };
+        let mut unit = retrying_unit(&h, Schedule::Never, retry);
+
+        assert_eq!(fail(&h, &mut unit, 0.0), None);
+
+        assert_eq!(unit.monitor.retries, 0);
+        assert_eq!(unit.stats.snapshot().state, cache::item::ItemState::Failing);
+        assert_eq!(
+            retry_dropped(&h),
+            0,
+            "nothing was retried, so nothing ran out"
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_waits_grow_by_the_multiplier() {
+        let h = harness();
+        let retry = item::Retry {
+            initial_interval: StdDuration::from_secs(10),
+            multiplier: 3.0,
+            max_interval: StdDuration::from_secs(60),
+            max_retries: 3,
+            ..Default::default()
+        };
+        let mut unit = retrying_unit(&h, Schedule::Never, retry);
+
+        for secs in [10, 30, 60] {
+            let wait = fail(&h, &mut unit, 0.0).expect("a retry");
+            assert!(about(wait, secs), "{wait:?} for {secs}s");
+        }
+    }
+
+    /// A retry that would not run before the next scheduled check is given
+    /// up: that check is the next attempt.
+    #[tokio::test]
+    async fn a_retry_past_the_schedule_is_clamped() {
+        let h = harness();
+        let mut unit = retrying_unit(
+            &h,
+            Schedule::Interval(StdDuration::from_secs(10)),
+            item::Retry::default(),
+        );
+
+        assert_eq!(
+            fail(&h, &mut unit, 0.0),
+            None,
+            "left for the requeue, which puts it on its next slot"
+        );
+        assert_eq!(unit.monitor.retries, 0);
+        assert_eq!(unit.stats.snapshot().state, cache::item::ItemState::Failing);
+        assert_eq!(retry_dropped(&h), 0);
+    }
+
+    #[tokio::test]
+    async fn an_unclamped_retry_runs_past_the_schedule() {
+        let h = harness();
+        let retry = item::Retry {
+            clamp_to_schedule: false,
+            ..Default::default()
+        };
+        let mut unit = retrying_unit(&h, Schedule::Interval(StdDuration::from_secs(10)), retry);
+
+        let wait = fail(&h, &mut unit, 0.0).expect("a retry");
+
+        assert!(about(wait, 30), "{wait:?}");
+        assert_eq!(unit.monitor.retries, 1);
+        assert_eq!(
+            unit.stats.snapshot().state,
+            cache::item::ItemState::Retrying
+        );
+    }
+
+    /// The clamp only gives up retries the schedule overtakes: one that fits
+    /// before the next check is still taken.
+    #[tokio::test]
+    async fn a_retry_ahead_of_the_schedule_is_taken() {
+        let h = harness();
+        let retry = item::Retry {
+            initial_interval: StdDuration::from_millis(1),
+            ..Default::default()
+        };
+        // Its phase within the hour is the item id's, so this could only be
+        // clamped in the last millisecond before a slot.
+        let mut unit = retrying_unit(&h, Schedule::Interval(StdDuration::from_hours(1)), retry);
+
+        assert!(fail(&h, &mut unit, 0.0).is_some());
+
+        assert_eq!(unit.monitor.retries, 1);
+        assert_eq!(
+            unit.stats.snapshot().state,
+            cache::item::ItemState::Retrying
+        );
+    }
+
+    /// One spread for a whole check, so the members of a failed batch come
+    /// back in the same scheduler tick.
+    #[tokio::test]
+    async fn jitter_moves_every_item_of_a_check_alike() {
+        let h = harness();
+        let retry = item::Retry {
+            jitter: 0.5,
+            ..Default::default()
+        };
+        let mut a = retrying_unit(&h, Schedule::Never, retry);
+        let mut b = retrying_unit(&h, Schedule::Never, retry);
+
+        let short_a = fail(&h, &mut a, -1.0).expect("a retry");
+        let short_b = fail(&h, &mut b, -1.0).expect("a retry");
+        assert!(about(short_a, 15), "{short_a:?}");
+        assert!(short_a.abs_diff(short_b) < StdDuration::from_millis(50));
+
+        let long = fail(&h, &mut a, 1.0).expect("a retry");
+        assert!(about(long, 45), "{long:?}");
     }
 
     fn dummy(count: usize) -> ItemConfig {
@@ -1450,6 +1724,110 @@ mod tests {
         let cached = h.cache.item.read().stats(&id).unwrap();
         assert!(Arc::ptr_eq(&cached, &stats));
         assert!(cached.snapshot().next_check.is_some());
+    }
+
+    /// The fields of every event on the item check stream in this test binary.
+    ///
+    /// One subscriber for the whole process, installed by `harness` before any
+    /// check can run, and read per item: a subscriber scoped to one test would
+    /// race the other tests' threads for the callsite's cached interest, which
+    /// is global.
+    #[derive(Clone, Default)]
+    struct CheckEvents(Arc<parking_lot::Mutex<Vec<FxHashMap<&'static str, String>>>>);
+
+    static CHECK_EVENTS: std::sync::LazyLock<CheckEvents> = std::sync::LazyLock::new(|| {
+        use tracing_subscriber::prelude::*;
+        let events = CheckEvents::default();
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(events.clone()),
+        )
+        .expect("the only global subscriber of this test binary");
+        events
+    });
+
+    /// The check events logged for `item_id` so far, oldest first.
+    fn check_events(item_id: Uuid) -> Vec<FxHashMap<&'static str, String>> {
+        let id = item_id.to_string();
+        let events = CHECK_EVENTS.0.lock();
+        events
+            .iter()
+            .filter(|e| e["item_id"] == id)
+            .cloned()
+            .collect()
+    }
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CheckEvents {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Fields(FxHashMap<&'static str, String>);
+            impl tracing::field::Visit for Fields {
+                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                    self.0.insert(field.name(), value.to_string());
+                }
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    self.0.insert(field.name(), format!("{value:?}"));
+                }
+            }
+            if event.metadata().target() != cache::item::CHECK_LOG_TARGET {
+                return;
+            }
+            let mut fields = Fields(FxHashMap::default());
+            event.record(&mut fields);
+            self.0.lock().push(fields.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_recorded_check_logs_one_event_and_a_cancelled_one_none() {
+        let mut h = harness();
+
+        let unit = schedule(&h.cache, dummy(3));
+        let id = unit.item.id;
+        h.worker.process_item(MonitorItem::Single(unit)).await;
+        let logged = check_events(id);
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0]["item_type"], "dummy");
+        assert_eq!(logged[0]["host"], "host");
+        assert_eq!(logged[0]["state"], "ok");
+        assert_eq!(logged[0]["records"], "3");
+        assert_eq!(logged[0]["total_checks"], "1");
+        // Logged after the requeue, so the next check is the new one.
+        let next_check = h
+            .cache
+            .item
+            .read()
+            .stats(&id)
+            .unwrap()
+            .snapshot()
+            .next_check;
+        assert_eq!(
+            logged[0]["next_check_unix_ms"],
+            next_check.unwrap().timestamp_millis().to_string()
+        );
+
+        // No endpoint: a config failure.
+        let unit = schedule(&h.cache, ItemConfig::PrometheusScrape(Default::default()));
+        let id = unit.item.id;
+        h.worker.process_item(MonitorItem::Single(unit)).await;
+        let logged = check_events(id);
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0]["state"], "failing");
+        assert_eq!(logged[0]["failure_kind"], "config");
+        assert_eq!(logged[0]["reason"], "endpoint not found");
+        assert_eq!(logged[0]["records"], "0");
+
+        let unit = schedule(&h.cache, dummy(1));
+        let id = unit.item.id;
+        h.worker.token.cancel();
+        h.worker.process_item(MonitorItem::Single(unit)).await;
+        assert!(check_events(id).is_empty(), "shutdown records nothing");
     }
 
     /// Shutdown fires for every in-flight item on every deploy. It must leave no
@@ -1610,7 +1988,8 @@ mod tests {
         };
         use async_snmp::{Oid, Value};
         use patrolli::config::endpoint::{Config as EndpointConfig, SnmpV1, SnmpV2C};
-        use patrolli::config::item::Snmp;
+        use patrolli::config::item::{Snmp, SnmpWalk};
+        use patrolli::config::snmp::OidChain;
 
         use crate::snmp::TEST_RUNTIME as RUNTIME;
 
@@ -1649,36 +2028,126 @@ mod tests {
             }
         }
 
+        /// Answers a walk with `STALL_ROWS` oids, then never answers again.
+        struct Stalls;
+
+        const STALL_ROWS: u32 = 2;
+
+        impl MibHandler for Stalls {
+            fn get<'a>(
+                &'a self,
+                _ctx: &'a RequestContext,
+                _req: &'a Oid,
+            ) -> BoxFuture<'a, HandlerResult<GetResult>> {
+                Box::pin(async { Ok(GetResult::NoSuchObject) })
+            }
+
+            fn get_next<'a>(
+                &'a self,
+                _ctx: &'a RequestContext,
+                req: &'a Oid,
+            ) -> BoxFuture<'a, HandlerResult<GetNextResult>> {
+                Box::pin(async move {
+                    let next = (1..=STALL_ROWS)
+                        .map(|i| oid(&format!("{PREFIX}.{i}")))
+                        .find(|next| next > req);
+                    match next {
+                        Some(next) => Ok(GetNextResult::Value(async_snmp::VarBind::new(
+                            next,
+                            Value::Integer(1),
+                        ))),
+                        None => std::future::pending().await,
+                    }
+                })
+            }
+        }
+
+        /// Answers from a fixed set of oids: three rows of three columns.
+        ///
+        /// | row | `.1` name | `.2` index | `.4.<index>` alias |
+        /// |-----|-----------|------------|--------------------|
+        /// | 1   | eth1      | 10         | a                  |
+        /// | 2   | eth2      | 20         | b                  |
+        /// | 3   | eth3      | 30         | c                  |
+        struct Table(std::collections::BTreeMap<Oid, Value>);
+
+        impl Table {
+            fn new() -> Arc<Self> {
+                let mut oids = std::collections::BTreeMap::new();
+                for (row, alias) in [(1, "a"), (2, "b"), (3, "c")] {
+                    oids.insert(
+                        oid(&format!("{PREFIX}.1.{row}")),
+                        Value::OctetString(format!("eth{row}").into()),
+                    );
+                    oids.insert(oid(&format!("{PREFIX}.2.{row}")), Value::Integer(row * 10));
+                    oids.insert(
+                        oid(&format!("{PREFIX}.4.{}", row * 10)),
+                        Value::OctetString(alias.into()),
+                    );
+                }
+                Arc::new(Self(oids))
+            }
+        }
+
+        impl MibHandler for Table {
+            fn get<'a>(
+                &'a self,
+                _ctx: &'a RequestContext,
+                req: &'a Oid,
+            ) -> BoxFuture<'a, HandlerResult<GetResult>> {
+                Box::pin(async move {
+                    Ok(match self.0.get(req) {
+                        Some(value) => GetResult::Value(value.clone()),
+                        None => GetResult::NoSuchObject,
+                    })
+                })
+            }
+
+            fn get_next<'a>(
+                &'a self,
+                _ctx: &'a RequestContext,
+                req: &'a Oid,
+            ) -> BoxFuture<'a, HandlerResult<GetNextResult>> {
+                Box::pin(async move {
+                    let next = self.0.iter().find(|(next, _)| *next > req);
+                    Ok(match next {
+                        Some((next, value)) => GetNextResult::Value(async_snmp::VarBind::new(
+                            next.clone(),
+                            value.clone(),
+                        )),
+                        None => GetNextResult::EndOfMibView,
+                    })
+                })
+            }
+        }
+
         struct RunningAgent {
-            agent: Arc<Agent>,
-            handle: JoinHandle<async_snmp::Result<()>>,
+            agent: async_snmp::agent::RunningAgent,
         }
 
         impl RunningAgent {
             async fn start() -> Self {
+                Self::start_with(Arc::new(OneOid)).await
+            }
+
+            async fn start_with(handler: Arc<dyn MibHandler>) -> Self {
                 let agent = Agent::builder()
                     .bind("127.0.0.1:0")
                     .community(b"public")
-                    .handler(oid(PREFIX), Arc::new(OneOid))
+                    .handler(oid(PREFIX), handler)
                     .allow_all_access()
-                    .build()
+                    .spawn()
                     .await
                     .unwrap();
-                let agent = Arc::new(agent);
-                let handle = tokio::spawn({
-                    let agent = agent.clone();
-                    async move { agent.run().await }
-                });
-                Self { agent, handle }
+                Self { agent }
             }
 
             fn address(&self) -> String {
-                self.agent.local_addr().to_string()
+                self.agent.bound_addresses()[0].local_addr.to_string()
             }
 
             async fn stop(self) {
-                self.agent.cancel();
-                let _ = self.handle.await;
+                let _ = self.agent.shutdown().await;
             }
         }
 
@@ -1739,6 +2208,15 @@ mod tests {
             let (known, unknown) = (units[0].clone(), units[1].clone());
 
             h.worker.process_item(MonitorItem::Batch(units)).await;
+
+            // One check event per member, each with its own outcome.
+            let state_of = |id: Uuid| {
+                let logged = check_events(id);
+                assert_eq!(logged.len(), 1);
+                logged[0]["state"].clone()
+            };
+            assert_eq!(state_of(known.item.id), "ok");
+            assert_eq!(state_of(unknown.item.id), "failing");
 
             let snap = known.stats.snapshot();
             assert_eq!(snap.state, cache::item::ItemState::Ok);
@@ -1811,6 +2289,300 @@ mod tests {
                     Ok(MonitorRecord::BatchLog(rows)) if rows.len() == 2
                 ));
                 agent.stop().await;
+            });
+        }
+
+        /// A walk sends its rows on as it reads them, so one that runs into the
+        /// item's deadline has still collected the rows it sent. The deadline
+        /// drops the walk mid-flight: nothing it returns can carry the count.
+        #[test]
+        fn a_walk_that_times_out_counts_the_rows_it_shipped() {
+            RUNTIME.block_on(async {
+                let agent = RunningAgent::start_with(Arc::new(Stalls)).await;
+                let mut h = harness();
+                let host_id = add_host(&h.cache);
+                let endpoint_id = Uuid::now_v7();
+                h.cache.endpoint.write().insert(Endpoint::new(
+                    endpoint_id,
+                    "agent".into(),
+                    host_id,
+                    // v1 walks by GETNEXT: one oid per request, so the rows
+                    // before the stall are answered.
+                    v1(&agent.address()),
+                ));
+                let unit = schedule_on(
+                    &h.cache,
+                    host_id,
+                    Some(endpoint_id),
+                    StdDuration::from_millis(500),
+                    ItemConfig::SnmpWalk(patrolli::config::item::SnmpWalk {
+                        oids: vec![patrolli::config::snmp::OidChain {
+                            oid: oid(PREFIX),
+                            chain_strategy: Default::default(),
+                            chain: vec![],
+                        }],
+                        table_format: false,
+                        use_mib: false,
+                        disable_bulk: None,
+                        poll_worker_count: 1,
+                        max_results: 0,
+                        // One row per chunk, each sent on as soon as it is read.
+                        chunk_size: 1,
+                        request_timeout: StdDuration::from_secs(5),
+                        request_retries: 0,
+                        max_unknown_oids_per_row: None,
+                    }),
+                );
+                let (id, stats) = (unit.item.id, unit.stats.clone());
+
+                h.worker.process_item(MonitorItem::Single(unit)).await;
+
+                let rows = STALL_ROWS as u64;
+                let snap = stats.snapshot();
+                assert_eq!(snap.state, cache::item::ItemState::Retrying);
+                let kind = snap.last_failure.expect("a failure is recorded").kind;
+                assert_eq!(kind, FailureKind::Timeout);
+                assert_eq!(snap.total_records, rows);
+                assert_eq!(snap.last_record_count, Some(STALL_ROWS));
+                assert!(snap.last_success.is_none());
+
+                let logged = check_events(id);
+                assert_eq!(logged.len(), 1);
+                assert_eq!(logged[0]["state"], "retrying");
+                assert_eq!(logged[0]["failure_kind"], "timeout");
+                assert_eq!(logged[0]["records"], rows.to_string());
+                assert_eq!(logged[0]["total_records"], rows.to_string());
+
+                for _ in 0..rows {
+                    assert!(matches!(
+                        h.records.try_recv(),
+                        Ok(MonitorRecord::SingleLog(_))
+                    ));
+                }
+                // The agent is stuck in its handler and would not see a cancel.
+                agent.agent.task().abort();
+            });
+        }
+
+        fn column(n: u32) -> OidChain {
+            OidChain {
+                oid: oid(&format!("{PREFIX}.{n}")),
+                chain_strategy: Default::default(),
+                chain: vec![],
+            }
+        }
+
+        fn walk(oids: Vec<OidChain>, table_format: bool) -> SnmpWalk {
+            SnmpWalk {
+                oids,
+                table_format,
+                use_mib: false,
+                disable_bulk: None,
+                poll_worker_count: 2,
+                max_results: 0,
+                chunk_size: 100,
+                request_timeout: StdDuration::from_secs(5),
+                request_retries: 0,
+                max_unknown_oids_per_row: None,
+            }
+        }
+
+        /// Walk the `Table` agent once, and hand back the item with every row
+        /// the walk emitted, streamed or returned.
+        async fn run_walk(
+            endpoint: fn(&str) -> EndpointConfig,
+            config: SnmpWalk,
+        ) -> (cache::item::Entry, Vec<MonitorLog>) {
+            let agent = RunningAgent::start_with(Table::new()).await;
+            let mut h = harness();
+            let host_id = add_host(&h.cache);
+            let endpoint_id = Uuid::now_v7();
+            h.cache.endpoint.write().insert(Endpoint::new(
+                endpoint_id,
+                "agent".into(),
+                host_id,
+                endpoint(&agent.address()),
+            ));
+            let unit = schedule_on(
+                &h.cache,
+                host_id,
+                Some(endpoint_id),
+                StdDuration::from_secs(10),
+                ItemConfig::SnmpWalk(config),
+            );
+
+            h.worker
+                .process_item(MonitorItem::Single(unit.clone()))
+                .await;
+
+            let mut rows = Vec::new();
+            while let Ok(record) = h.records.try_recv() {
+                match record {
+                    MonitorRecord::SingleLog(row) => rows.push(*row),
+                    MonitorRecord::BatchLog(batch) => rows.extend(batch),
+                    _ => {}
+                }
+            }
+            agent.stop().await;
+            (unit, rows)
+        }
+
+        /// The row's `key` attribute, a string.
+        fn attr(row: &MonitorLog, key: &str) -> String {
+            let attr = row.row.attrs.iter().find(|(k, _)| k.as_ref() == key);
+            match attr {
+                Some((_, payload::ValueOwned::String(s))) => s.as_ref().to_string(),
+                _ => panic!("no string attribute {key}"),
+            }
+        }
+
+        /// The `value` of every entry of the row's `snmp.data`, in order.
+        fn data(row: &MonitorLog) -> Vec<String> {
+            use payload::ValueOwned as V;
+            let attr = row
+                .row
+                .attrs
+                .iter()
+                .find(|(k, _)| k.as_ref() == "snmp.data");
+            let Some((_, V::Array(data))) = attr else {
+                panic!("snmp.data is a list");
+            };
+            data.iter()
+                .map(|entry| {
+                    let V::KvList(fields) = entry else {
+                        panic!("an snmp.data entry is a kv list");
+                    };
+                    match fields.iter().find(|(k, _)| k.as_ref() == "value") {
+                        Some((_, V::String(s))) => s.as_ref().to_string(),
+                        Some((_, V::Int64(n))) => n.to_string(),
+                        _ => panic!("an snmp.data entry has a value"),
+                    }
+                })
+                .collect()
+        }
+
+        fn assert_ok(unit: &cache::item::Entry, records: u64) {
+            let snap = unit.stats.snapshot();
+            assert_eq!(snap.state, cache::item::ItemState::Ok);
+            assert!(snap.last_failure.is_none());
+            assert_eq!(snap.total_records, records);
+            let logged = check_events(unit.item.id);
+            assert_eq!(logged.len(), 1);
+            assert_eq!(logged[0]["state"], "ok");
+            assert_eq!(logged[0]["records"], records.to_string());
+        }
+
+        /// Without `table_format` a walk is one row per chunk read: the root
+        /// oid, and every value under it.
+        async fn a_column_is_walked_to_its_end(endpoint: fn(&str) -> EndpointConfig) {
+            let (unit, rows) = run_walk(endpoint, walk(vec![column(1)], false)).await;
+
+            assert_ok(&unit, 1);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(attr(&rows[0], "snmp.oid"), format!("{PREFIX}.1"));
+            // And nothing of the next column, where the walk has to stop.
+            assert_eq!(data(&rows[0]), ["eth1", "eth2", "eth3"]);
+        }
+
+        #[test]
+        fn a_v2c_walk_reads_a_column_to_its_end() {
+            RUNTIME.block_on(a_column_is_walked_to_its_end(v2c));
+        }
+
+        /// v1 has no GETBULK, so this one walks by GETNEXT.
+        #[test]
+        fn a_v1_walk_reads_a_column_to_its_end() {
+            RUNTIME.block_on(a_column_is_walked_to_its_end(v1));
+        }
+
+        /// The table's rows, by `snmp.id`, each with its values sorted: two
+        /// columns walked at once answer in either order.
+        fn table_rows(rows: &[MonitorLog]) -> Vec<(String, Vec<String>)> {
+            let mut table: Vec<_> = rows
+                .iter()
+                .map(|row| {
+                    let mut values = data(row);
+                    values.sort();
+                    (attr(row, "snmp.id"), values)
+                })
+                .collect();
+            table.sort();
+            table
+        }
+
+        fn whole_table() -> Vec<(String, Vec<String>)> {
+            (1..=3)
+                .map(|row| {
+                    let values = vec![(row * 10).to_string(), format!("eth{row}")];
+                    (row.to_string(), values)
+                })
+                .collect()
+        }
+
+        /// `table_format` joins the columns on what follows the walked oid.
+        #[test]
+        fn a_table_walk_joins_its_columns_by_row() {
+            RUNTIME.block_on(async {
+                let config = walk(vec![column(1), column(2)], true);
+                let (unit, rows) = run_walk(v2c, config).await;
+
+                assert_ok(&unit, 3);
+                assert_eq!(table_rows(&rows), whole_table());
+            });
+        }
+
+        /// Rows are sent on while the columns are still being read, a chunk at a
+        /// time. No row may leave before every column has got to it.
+        #[test]
+        fn a_table_walk_read_in_small_chunks_keeps_its_rows_whole() {
+            RUNTIME.block_on(async {
+                let mut config = walk(vec![column(1), column(2)], true);
+                config.chunk_size = 1;
+                let (unit, rows) = run_walk(v2c, config).await;
+
+                assert_ok(&unit, 3);
+                assert_eq!(table_rows(&rows), whole_table());
+            });
+        }
+
+        /// A chained oid is fetched for every row, at the oid the row's own
+        /// value points to.
+        #[test]
+        fn a_chain_follows_the_walked_value() {
+            RUNTIME.block_on(async {
+                let mut index = column(2);
+                index.chain = vec![column(4)];
+                let (unit, rows) = run_walk(v2c, walk(vec![index], true)).await;
+
+                assert_ok(&unit, 3);
+                let mut table: Vec<_> = rows
+                    .iter()
+                    .map(|row| (attr(row, "snmp.id"), data(row)))
+                    .collect();
+                table.sort();
+                let expected = [("1", ["10", "a"]), ("2", ["20", "b"]), ("3", ["30", "c"])];
+                assert_eq!(table.len(), expected.len());
+                for ((id, values), (want_id, want)) in table.iter().zip(expected) {
+                    assert_eq!(id, want_id);
+                    assert_eq!(values, &want);
+                }
+            });
+        }
+
+        /// A subtree larger than the item allows fails the check for good: the
+        /// next attempt would only find it as large.
+        #[test]
+        fn a_walk_past_max_results_fails_without_a_retry() {
+            RUNTIME.block_on(async {
+                let mut config = walk(vec![column(1)], false);
+                config.max_results = 2;
+                let (unit, _) = run_walk(v2c, config).await;
+
+                let snap = unit.stats.snapshot();
+                let failure = snap.last_failure.clone().expect("a failure is recorded");
+                assert_eq!(failure.kind, FailureKind::Config, "{failure:?}");
+                assert_eq!(snap.state, cache::item::ItemState::Failing);
+                assert_eq!(snap.retries, 0);
             });
         }
 

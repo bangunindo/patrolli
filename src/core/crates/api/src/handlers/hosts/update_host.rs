@@ -27,6 +27,16 @@ pub struct UpdateHostRequest {
     #[schema(value_type = i16)]
     pub adm_status: AdmStatus,
     pub labels: serde_json::Value,
+    /// Omit or send `null` to keep the current assignment. Send `"auto"` to remove it.
+    /// Send `{"sticky":{"node_uuid":"..."}}` to assign an active node and keep it there.
+    pub monitoring: Option<Monitoring>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Monitoring {
+    Auto,
+    Sticky { node_uuid: Uuid },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -39,6 +49,7 @@ pub struct UpdateHostResponse {
     #[serde(serialize_with = "serialize_utc_as_local")]
     pub last_updated: DateTime<Utc>,
     pub monitored_by: Option<Uuid>,
+    pub sticky_monitored_by: bool,
 }
 
 /// Update a host
@@ -85,11 +96,44 @@ pub async fn update_host(
             Hosts::Labels,
             Hosts::LastUpdated,
             Hosts::MonitoredBy,
+            Hosts::StickyMonitoredBy,
         ]))
         .value(Hosts::Name, payload.name)
         .value(Hosts::AdmStatus, payload.adm_status as i16)
         .value(Hosts::Labels, payload.labels)
         .value(Hosts::LastUpdated, chrono::Utc::now());
+
+    // update when payload monotiring has value;
+    if let Some(monitoring) = payload.monitoring {
+        let (monitored_by, sticky_monitored_by) = match monitoring {
+            Monitoring::Auto => (None, false),
+            Monitoring::Sticky { node_uuid } => {
+                let active_node = client
+                    .query_opt(
+                        "SELECT node_id FROM cluster_nodes WHERE node_id = $1 AND op_status = 1",
+                        &[&node_uuid],
+                    )
+                    .await
+                    .ctx("validate monitored node")?;
+
+                let Some(node) = active_node else {
+                    return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
+                        .with_title("Invalid monitored node")
+                        .with_detail(format!("Node {} is not active", node_uuid)));
+                };
+
+                let node_id = node.try_get::<_, Uuid>("node_id").map_err(|_| {
+                    ResponseError::from_status(StatusCode::BAD_REQUEST)
+                        .with_title("node_id failed to parse")
+                })?;
+
+                (Some(node_id), true)
+            }
+        };
+        query
+            .value(Hosts::MonitoredBy, monitored_by)
+            .value(Hosts::StickyMonitoredBy, sticky_monitored_by);
+    }
 
     let (sql, values) = query.build_postgres(PostgresQueryBuilder);
 
@@ -117,5 +161,6 @@ fn row_to_db_host(row: &tokio_postgres::Row) -> Result<UpdateHostResponse, Box<d
         labels: row.try_get(3)?,
         last_updated: row.try_get(4)?,
         monitored_by: row.try_get(5)?,
+        sticky_monitored_by: row.try_get(6)?,
     })
 }

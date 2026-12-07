@@ -516,8 +516,8 @@ async fn test_listener_item_cache_propagation() -> Result<()> {
     let item_id = Uuid::now_v7();
     let item_cfg = serde_json::json!({ "match_strategy": { "method": "endpoint_source_ip" } });
     tx.execute(
-        "INSERT INTO items (item_id, host_template_id, endpoint_id, listener_id, name, type, adm_status, last_updated, config, schedule, timeout_ms) \
-         VALUES ($1, $2, $3, $4, $5, $6, 1, now(), $7, $8, $9)",
+        "INSERT INTO items (item_id, host_template_id, endpoint_id, listener_id, name, type, adm_status, last_updated, config, schedule, timeout_ms, retry) \
+         VALUES ($1, $2, $3, $4, $5, $6, 1, now(), $7, $8, $9, '{\"max_retries\": 7}')",
         &[
             &item_id,
             &host_template_id,
@@ -551,6 +551,8 @@ async fn test_listener_item_cache_propagation() -> Result<()> {
                 .map(|it| it.cloned().collect())
                 .unwrap_or_default();
             ensure!(items.len() == 1, "{label} should have 1 listener item");
+            let retry = items[0].item.retry;
+            ensure!(retry.max_retries == 7, "{label} item retry is {retry:?}");
             ensure!(
                 items[0].monitored_by == Some(node_1_id),
                 "{label} monitored_by is {:?}",

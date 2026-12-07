@@ -22,6 +22,7 @@ vi.mock('h3', () => ({
 	getQuery: vi.fn(() => ({})),
 	parseCookies: vi.fn(() => ({})),
 	setCookie: vi.fn(),
+	setResponseHeader: vi.fn(),
 	setResponseStatus: vi.fn()
 }))
 

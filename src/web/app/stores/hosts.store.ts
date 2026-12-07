@@ -10,6 +10,7 @@ import hostsApi from '@/app/api/hosts.api'
 
 import nodesApi from '@/app/api/nodes.api'
 import templatesApi from '@/app/api/templates.api'
+import { hydrateMissingById } from '@/app/helpers/selection-hydration.helper'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IClusterNodeSelect } from '@@/shared/types/cluster.type'
 import type {
@@ -35,6 +36,9 @@ export const useHostsStore = defineStore(
 		const filter = reactive<IHostListParams>({
 			name: undefined,
 			monitored_by: undefined,
+			adm_status: undefined,
+			labels: undefined,
+			template_ids: undefined,
 			limit: pagination.rows,
 			offset: (pagination.currentPage - 1) * pagination.rows,
 			order_by: undefined,
@@ -45,27 +49,67 @@ export const useHostsStore = defineStore(
 		const currentHost = ref<IHost | null>(null)
 		const loading = reactive({
 			table: false,
-			form: false
+			form: false,
+			nodes: false,
+			filterTemplates: false
 		})
 		const error = ref<string | null>(null)
-		const selection = reactive<{ templates: ITemplateSelect[]; nodes: IClusterNodeSelect[] }>({
+		const selection = reactive<{
+			templates: ITemplateSelect[]
+			filterTemplates: ITemplateSelect[]
+			nodes: IClusterNodeSelect[]
+		}>({
 			templates: [],
+			filterTemplates: [],
 			nodes: []
 		})
 
-		const fetchHosts = async () => {
+		let tableRequestId = 0
+		let nodesRequestId = 0
+		let filterTemplatesRequestId = 0
+
+		const resetFilter = () => {
+			tableRequestId++
+			nodesRequestId++
+			filterTemplatesRequestId++
+			filter.name = undefined
+			filter.monitored_by = undefined
+			filter.adm_status = undefined
+			filter.labels = undefined
+			filter.template_ids = undefined
+			filter.order_by = undefined
+			filter.order_dir = undefined
+			filter.limit = 10
+			filter.offset = 0
+			pagination.rows = 10
+			pagination.currentPage = 1
+			selection.nodes = []
+			selection.filterTemplates = []
+			loading.table = false
+			loading.nodes = false
+			loading.filterTemplates = false
+		}
+
+		const fetchHosts = async (clusterURLs?: string[]) => {
+			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
 			try {
-				const response = await hostsApi.getHosts(filter)
+				const response = clusterURLs
+					? await hostsApi.getHosts(filter, clusterURLs)
+					: await hostsApi.getHosts(filter)
+				if (requestId !== tableRequestId) return
 				if (response?.success) {
 					hosts.value = response.data.hosts
 					pagination.totalRecords = response.data.total ?? 0
 				}
 			} catch (err: any) {
+				if (requestId !== tableRequestId) return
 				error.value = err.message || 'Failed to fetch hosts'
 			} finally {
-				loading.table = false
+				if (requestId === tableRequestId) {
+					loading.table = false
+				}
 			}
 		}
 
@@ -88,11 +132,53 @@ export const useHostsStore = defineStore(
 			}
 		}
 
-		const fetchNodes = async () => {
-			loading.form = true
-			error.value = null
+		const fetchFilterTemplates = async (
+			clusterURLs?: string[],
+			search?: string,
+			selectedIds?: string[]
+		) => {
+			const requestId = ++filterTemplatesRequestId
+			loading.filterTemplates = true
 			try {
-				const response = await nodesApi.getNodes()
+				const trimmed = search?.trim()
+				const query = { limit: 100, ...(trimmed ? { name: trimmed } : {}) }
+				const response = await templatesApi.getTemplates(query, clusterURLs)
+				if (requestId !== filterTemplatesRequestId) return
+				if (response?.success) {
+					const hydrated = await hydrateMissingById({
+						items: response.data.templates,
+						selectedIds,
+						getId: (t) => t.template_id,
+						fetchById: async (id) => {
+							const res = await templatesApi.getTemplateById(id, clusterURLs)
+							return res?.success ? res.data : null
+						},
+						isStale: () => requestId !== filterTemplatesRequestId
+					})
+					if (requestId !== filterTemplatesRequestId) return
+
+					selection.filterTemplates = hydrated.map((template) => ({
+						...template,
+						value: template.template_id,
+						label: template.name
+					}))
+				}
+			} catch (err: any) {
+				if (requestId !== filterTemplatesRequestId) return
+				console.error('Failed to fetch templates:', err)
+			} finally {
+				if (requestId === filterTemplatesRequestId) {
+					loading.filterTemplates = false
+				}
+			}
+		}
+
+		const fetchNodes = async (clusterURLs?: string[]) => {
+			const requestId = ++nodesRequestId
+			loading.nodes = true
+			try {
+				const response = await nodesApi.getNodes(clusterURLs)
+				if (requestId !== nodesRequestId) return
 				if (response?.success) {
 					selection.nodes = response.data.nodes.map((node) => ({
 						...node,
@@ -101,9 +187,12 @@ export const useHostsStore = defineStore(
 					}))
 				}
 			} catch (err: any) {
-				error.value = err.message || 'Failed to fetch hosts'
+				if (requestId !== nodesRequestId) return
+				console.error('Failed to fetch nodes:', err)
 			} finally {
-				loading.form = false
+				if (requestId === nodesRequestId) {
+					loading.nodes = false
+				}
 			}
 		}
 
@@ -287,6 +376,7 @@ export const useHostsStore = defineStore(
 			currentHost,
 			loading,
 			error,
+			resetFilter,
 			fetchHosts,
 			createHost,
 			updateHost,
@@ -298,6 +388,7 @@ export const useHostsStore = defineStore(
 			toggleHostModalForm,
 			selection,
 			fetchTemplates,
+			fetchFilterTemplates,
 			fetchNodes,
 			setDetailCanvas
 		}

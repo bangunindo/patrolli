@@ -5,12 +5,20 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import appHelper from '@/app/helpers/app.helper'
+import {
+	appendCloneSuffix,
+	getFormTitle,
+	isCreateLikeMode,
+	isEditOrCloneMode,
+	stripSensitiveValues
+} from '@/app/helpers/clone.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
 import AppInputHost from '@/components/app/input/AppInputHost.vue'
 import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue'
+import CloneWarningBanner from '@/components/configuration/CloneWarningBanner.vue'
 import { useEndpointsStore } from '@/stores/endpoints.store'
 import { useAuthStore } from '@/stores/auth.store'
 import { FormMode } from '@@/shared/types/app.type'
@@ -53,10 +61,13 @@ const form = ref<Record<string, any>>({
 	}
 })
 
+const isCloneMode = computed(() => endpointFormMode.value === FormMode.CLONE)
+const formTitle = computed(() => getFormTitle(endpointFormMode.value, 'Endpoint'))
+
 const saveOrUpdate = async (validFormData: IEndpointForm) => {
 	let res
 	const clusterURLs = [selectedCluster.value]
-	if (endpointFormMode.value === FormMode.ADD) {
+	if (isCreateLikeMode(endpointFormMode.value)) {
 		res = await endpointsStore.createEndpoint(validFormData, clusterURLs)
 	} else {
 		res = await endpointsStore.updateEndpoint(
@@ -95,10 +106,16 @@ const closeFormModal = () => {
 const setDefaultFormEdit = () => {
 	if (!currentEndpoint.value) return
 	const rawConfig = currentEndpoint.value.config
-	form.value.name = currentEndpoint.value.name ?? ''
+	form.value.name = isCloneMode.value
+		? appendCloneSuffix(currentEndpoint.value.name)
+		: (currentEndpoint.value.name ?? '')
 	form.value.host_id = currentEndpoint.value.host_id ?? ''
 	form.value.adm_status = Number(currentEndpoint.value.adm_status ?? 1) as 0 | 1
-	form.value.config = rawConfig ? JSON.parse(JSON.stringify(rawConfig)) : undefined
+	form.value.config = rawConfig
+		? isCloneMode.value
+			? stripSensitiveValues(rawConfig, endpointHints)
+			: JSON.parse(JSON.stringify(rawConfig))
+		: undefined
 }
 
 const isInitializing = ref(true)
@@ -111,21 +128,19 @@ onMounted(() => {
 			activeClusterURL
 	)
 
-	if (endpointFormMode.value === FormMode.UPDATE) {
+	if (isEditOrCloneMode(endpointFormMode.value)) {
 		setDefaultFormEdit()
 	}
 
-	endpointsStore.fetchHosts([selectedCluster.value])
-
-	setTimeout(() => {
+	nextTick(() => {
 		isInitializing.value = false
-	}, 0)
+	})
 })
 
 watch(
 	() => currentEndpoint.value,
 	() => {
-		if (endpointFormMode.value === FormMode.UPDATE && currentEndpoint.value) {
+		if (isEditOrCloneMode(endpointFormMode.value) && currentEndpoint.value) {
 			setDefaultFormEdit()
 		}
 	},
@@ -140,19 +155,21 @@ watch(selectedCluster, (newVal, oldVal) => {
 </script>
 
 <template>
-	<div id="endpoint-form" class="space-y-4">
-		<div v-if="showTitle" class="flex flex-row gap-3 items-center pb-2">
+	<div id="endpoint-form" class="flex flex-col flex-1 min-h-0 gap-4">
+		<div v-if="showTitle" class="flex flex-row gap-3 items-center pb-2 shrink-0">
 			<div
 				class="flex flex-row justify-center items-center p-2 rounded-lg bg-sky-100 dark:bg-sky-950 text-sky-600 dark:text-sky-400"
 			>
 				<UiIcon name="api" size="20px" />
 			</div>
 			<h4 class="text-base font-semibold text-foreground">
-				{{ endpointFormMode === FormMode.ADD ? 'Create Endpoint' : 'Edit Endpoint' }}
+				{{ formTitle }}
 			</h4>
 		</div>
 
-		<div class="flex flex-col gap-2 max-h-[calc(100vh-325px)] overflow-auto p-1">
+		<CloneWarningBanner v-if="isCloneMode" class="shrink-0" />
+
+		<div class="flex flex-col gap-2 flex-1 min-h-0 overflow-y-auto p-1">
 			<DynamicZodForm
 				ref="dynamicFormRef"
 				v-model="form"
@@ -185,7 +202,7 @@ watch(selectedCluster, (newVal, oldVal) => {
 			</DynamicZodForm>
 		</div>
 
-		<div class="flex items-center justify-end gap-2 pt-4">
+		<div class="flex items-center justify-end gap-2 pt-2 shrink-0">
 			<slot name="footer"></slot>
 			<UiButton
 				v-if="props.showCancel"
@@ -211,7 +228,7 @@ watch(selectedCluster, (newVal, oldVal) => {
 					class="animate-spin mr-1.5"
 					size="14px"
 				/>
-				Save
+				{{ isCloneMode ? 'Save Clone' : 'Save' }}
 			</UiButton>
 		</div>
 	</div>

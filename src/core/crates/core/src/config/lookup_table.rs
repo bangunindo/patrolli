@@ -414,40 +414,22 @@ impl Format {
     }
 }
 
-fn default_delimiter() -> char {
-    ','
-}
-
-fn default_quote() -> char {
-    '"'
-}
-
-fn default_null_values() -> Vec<String> {
-    vec![String::new()]
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Csv {
-    #[serde(default)]
     pub type_cast: FxHashMap<String, ValueType>,
-    #[serde(default = "default_delimiter")]
     pub delimiter: char,
-    #[serde(default = "default_quote")]
     pub quote: char,
     /// escape character inside quoted fields, for dumps that write `\"` rather
     /// than the RFC 4180 `""`. Doubling stays understood either way, so this
     /// only adds an alternative; unset means doubling is the only escape.
-    #[serde(default)]
     pub escape: Option<char>,
     /// field values read as null rather than as data. Defaults to `[""]`, so an
     /// empty field is null; set it to `[]` to make an empty field an empty
     /// string, or list sentinels such as `["", "\\N"]` for a MySQL-style dump.
-    #[serde(default = "default_null_values")]
     pub null_values: Vec<String>,
     /// overrides the header row when set, and is required when `has_headers` is
     /// false
-    #[serde(default)]
     pub headers: Vec<String>,
     /// whether the source files carry a header row to skip.
     ///
@@ -455,8 +437,22 @@ pub struct Csv {
     /// column *names* and says nothing about a header line, so defaulting to
     /// `false` silently fed the header row in as data. The `csv` crate's own
     /// default is the opposite, so neither guess is the obvious one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub has_headers: Option<bool>,
+}
+
+impl Default for Csv {
+    fn default() -> Self {
+        Self {
+            type_cast: FxHashMap::default(),
+            delimiter: ',',
+            quote: '"',
+            escape: None,
+            null_values: vec![String::new()],
+            headers: Vec::new(),
+            has_headers: None,
+        }
+    }
 }
 
 impl Csv {

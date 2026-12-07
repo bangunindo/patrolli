@@ -1,0 +1,197 @@
+// SPDX-FileCopyrightText: 2026 PT Bangunindo Teknusa Jaya
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+
+use axum::{
+    extract::{
+        State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    response::Response,
+};
+use chrono::Utc;
+use patrolli_cluster::inter::{InterComm, ItemStatsStream};
+use patrolli_proto::v1::ItemStatsRequest;
+use serde::{Deserialize, Serialize};
+use tokio::time::{MissedTickBehavior, interval, timeout};
+use tracing::{Instrument, info_span};
+use uuid::Uuid;
+
+use super::ItemsStatsResponse;
+use crate::state::AppState;
+
+const REFRESH: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const SEND_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_ITEMS: usize = 100;
+const MAX_MESSAGE_SIZE: usize = 16 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubscriptionRequest {
+    item_ids: Vec<Uuid>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum StatsMessage<'a> {
+    Subscribed {
+        subscription: u64,
+        item_ids: &'a [Uuid],
+    },
+    Available {
+        subscription: u64,
+        round: u64,
+        item_id: Uuid,
+        stats: &'a ItemsStatsResponse,
+    },
+    Unavailable {
+        subscription: u64,
+        round: u64,
+        item_id: Uuid,
+    },
+    Error {
+        code: &'static str,
+        message: &'static str,
+    },
+}
+
+struct Round {
+    stream: ItemStatsStream,
+    pending: BTreeSet<Uuid>,
+}
+
+/// Subscribe to item stats at `/ws/v1/items/subscribe_stats` using bearer authentication.
+///
+/// Text `{ "item_ids": [UUID, ...] }` replaces the subscription; an empty list
+/// unsubscribes. Reject more than 100 entries, including duplicates, without changing
+/// the subscription. Invalid requests return `error` messages.
+///
+/// `subscribed` acknowledges the new `subscription` number. Poll immediately and
+/// every ten seconds, forwarding `available` results as each node answers.
+/// `unavailable` means no trusted snapshot arrived before the round ended.
+/// Both result types include `subscription`, `round`, and `item_id`; `available`
+/// also carries `stats` with `since` and `snapshot`. No old-subscription output
+/// follows its replacement acknowledgement.
+pub async fn ws_subscribe_stats(
+    State(state): State<Arc<AppState>>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let comm = state.inter_comm.clone();
+    ws.max_message_size(MAX_MESSAGE_SIZE)
+        .max_frame_size(MAX_MESSAGE_SIZE)
+        .on_upgrade(move |socket| {
+            handle_socket(comm, socket).instrument(info_span!("item_stats_session"))
+        })
+}
+
+async fn send(socket: &mut WebSocket, message: StatsMessage<'_>) -> Result<(), ()> {
+    let json = serde_json::to_string(&message).map_err(|_| ())?;
+    match timeout(SEND_TIMEOUT, socket.send(Message::Text(json.into()))).await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(()),
+    }
+}
+
+async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
+    let mut subscription = 0;
+    let mut round_number = 0;
+    let mut item_ids = Vec::new();
+    let mut round: Option<Round> = None;
+    let mut refresh = interval(REFRESH);
+    refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+    let _: Result<(), ()> = async {
+        loop {
+            tokio::select! {
+                incoming = socket.recv() => {
+                    let text = match incoming {
+                        Some(Ok(Message::Text(text))) => text,
+                        Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return Ok(()),
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                        Some(Ok(_)) => {
+                            send(&mut socket, StatsMessage::Error {
+                                code: "invalid_request", message: "Expected a text subscription request",
+                            }).await?;
+                            continue;
+                        }
+                    };
+                    let request = match serde_json::from_str::<SubscriptionRequest>(&text) {
+                        Ok(request) => request,
+                        Err(_) => {
+                            send(&mut socket, StatsMessage::Error {
+                                code: "invalid_request", message: "Expected item_ids containing UUIDs",
+                            }).await?;
+                            continue;
+                        }
+                    };
+                    if request.item_ids.len() > MAX_ITEMS {
+                        send(&mut socket, StatsMessage::Error {
+                            code: "too_many_items", message: "At most 100 item_ids may be submitted",
+                        }).await?;
+                        continue;
+                    }
+                    round = None;
+                    subscription += 1;
+                    round_number = 0;
+                    item_ids = request.item_ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+                    send(&mut socket, StatsMessage::Subscribed { subscription, item_ids: &item_ids }).await?;
+                    refresh.reset_immediately();
+                }
+                (current, answer) = async {
+                    match round.as_mut() {
+                        Some(current) => {
+                            let answer = current.stream.receiver.recv_async().await;
+                            (current, answer)
+                        }
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    match answer {
+                        Ok(answer) if answer.since.is_some() && answer.error.is_none() => {
+                            for (item_id, snapshot) in answer.stats {
+                                if current.pending.remove(&item_id) {
+                                    let since = snapshot.since.with_timezone(&Utc);
+                                    send(&mut socket, StatsMessage::Available {
+                                        subscription, round: round_number, item_id,
+                                        stats: &ItemsStatsResponse { since, snapshot },
+                                    }).await?;
+                                }
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(_) => {
+                            for &item_id in &current.pending {
+                                send(&mut socket, StatsMessage::Unavailable {
+                                    subscription, round: round_number, item_id,
+                                }).await?;
+                            }
+                            round = None;
+                        }
+                    }
+                }
+                _ = refresh.tick(), if round.is_none() && !item_ids.is_empty() => {
+                    round_number += 1;
+                    let request = ItemStatsRequest {
+                        item_ids: item_ids.iter().map(|id| id.as_bytes().to_vec().into()).collect(),
+                        ..Default::default()
+                    };
+                    match comm.item_stats(request, REQUEST_TIMEOUT).await {
+                        Ok(stream) => round = Some(Round { stream, pending: item_ids.iter().copied().collect() }),
+                        Err(_) => {
+                            for &item_id in &item_ids {
+                                send(&mut socket, StatsMessage::Unavailable {
+                                    subscription, round: round_number, item_id,
+                                }).await?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }.await;
+    drop(round);
+    let _ = timeout(SEND_TIMEOUT, socket.send(Message::Close(None))).await;
+}

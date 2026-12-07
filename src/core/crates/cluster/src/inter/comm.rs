@@ -2,9 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::execute_now::{self, ExecuteNowError};
 use super::item_stats;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use bytes::Bytes;
 use chrono::{DateTime, FixedOffset};
 use flume::{Receiver, Sender};
 use futures::{Stream, StreamExt};
@@ -18,14 +20,14 @@ use patrolli::common::internal_metrics::{
     NodeMetrics,
 };
 use patrolli::{cache, common, config, payload};
-use patrolli_listener::item_listener_annotate;
+use patrolli_listener::{charge_dropped, item_listener_annotate};
 use patrolli_proto::v1::inter_cluster_service_client::InterClusterServiceClient;
 use patrolli_proto::v1::inter_cluster_service_server::{
     InterClusterService, InterClusterServiceServer,
 };
 use patrolli_proto::v1::{
-    CaptureMessage, CaptureRequest, ForwardAck, ForwardStatus, ItemStatsRequest, ItemStatsResponse,
-    NodeIdentity, PayloadBatch, SignalType,
+    CaptureMessage, CaptureRequest, ExecuteNowRequest, ExecuteNowResponse, ForwardAck,
+    ForwardStatus, ItemStatsRequest, ItemStatsResponse, NodeIdentity, PayloadBatch, SignalType,
 };
 use prost::Message;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -42,11 +44,8 @@ use tonic::service::Interceptor;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Request, Response, Status, Streaming};
-use tracing::{Instrument, debug, info, info_span, warn};
+use tracing::{Instrument, debug, info_span, warn};
 use uuid::Uuid;
-
-#[expect(dead_code, reason = "hello handshake omitted for now (61d7c5f4)")]
-const HELLO_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Topic name of the inter-node forward channel (listeners broadcast
 /// `ForwarderPayload`s here; the [`InterComm`] receiver bridge drains it).
@@ -103,7 +102,10 @@ impl Interceptor for Bearer {
     }
 }
 
-async fn build_channel(dst: &str, tls: Option<&config::Tls>) -> Result<Channel> {
+/// How a peer is dialed. The forwarder, item stats, execute now and capture
+/// share one lazily connected [`Channel`] built from it; the link check
+/// connects it anew for every probe.
+fn build_endpoint(dst: &str, tls: Option<&config::Tls>) -> Result<Endpoint> {
     let scheme = if tls.is_some() { "https" } else { "http" };
     let mut endpoint = Endpoint::from_shared(format!("{scheme}://{dst}"))?
         .tcp_nodelay(true)
@@ -119,8 +121,7 @@ async fn build_channel(dst: &str, tls: Option<&config::Tls>) -> Result<Channel> 
             }
         };
     }
-    let channel = endpoint.connect_lazy();
-    Ok(channel)
+    Ok(endpoint)
 }
 
 #[async_trait]
@@ -168,18 +169,26 @@ impl InternalMetrics {
 
 pub struct InterComm {
     conf: config::cluster::InterNode,
-    node_id: Uuid,
-    #[expect(dead_code, reason = "hello handshake omitted for now (61d7c5f4)")]
-    node_name: String,
+    pub(super) node_id: Uuid,
+    pub(super) node_name: String,
     conf_cache: cache::Cache,
     bearer: Bearer,
     internal_metrics: Arc<InternalMetrics>,
-    clients: RwLock<FxHashMap<Uuid, InterCommClient>>,
+    pub(super) clients: RwLock<FxHashMap<Uuid, InterCommClient>>,
     forward_receiver: Receiver<payload::ForwarderPayload>,
+    /// Where the rows a peer could not be handed go, see [`Self::keep`].
+    processor_sender: SenderChannel<&'static str, payload::ProcessorPayload>,
 }
 
 pub struct CaptureStream {
     pub receiver: Receiver<CaptureMessage>,
+    _guard: DropGuard,
+}
+
+/// The answers to an item-stats query, one per node, see [`InterComm::item_stats`].
+pub struct ItemStatsStream {
+    pub receiver: Receiver<ItemStats>,
+    /// Cancels the peer calls still out when the stream is dropped.
     _guard: DropGuard,
 }
 
@@ -197,9 +206,10 @@ pub struct ItemStats {
     /// Keyed by item id.
     pub stats: FxHashMap<Uuid, StatsSnapshot>,
     pub node_id: Uuid,
-    /// When this node's counters started. `None` only when it never answered:
-    /// without it every counter in the answer would be misdated, so it is not
-    /// invented.
+    /// When this node's process started: the earliest its counters go back to,
+    /// and the fallback for an item whose snapshot carries no `since` of its
+    /// own. `None` only when the node never answered: without it every counter
+    /// in the answer would be misdated, so it is not invented.
     pub since: Option<DateTime<FixedOffset>>,
     pub error: Option<String>,
 }
@@ -223,12 +233,14 @@ impl InterComm {
         node_id: Uuid,
         node_name: String,
         conf_cache: cache::Cache,
+        processor_sender: SenderChannel<&'static str, payload::ProcessorPayload>,
     ) -> Result<Arc<Self>> {
         let bearer = Bearer::new(conf.grpc.bearer.as_deref())?;
         let comm = Arc::new(Self {
             internal_metrics: Arc::new(InternalMetrics::default()),
             clients: RwLock::new(FxHashMap::default()),
             forward_receiver,
+            processor_sender,
             conf,
             node_id,
             node_name,
@@ -237,6 +249,29 @@ impl InterComm {
         });
         tokio::spawn(comm.clone().receiver_bridge());
         Ok(comm)
+    }
+
+    /// Rows their owner could not be handed (no client for it, no live stream
+    /// to it, its client gone) stay on this node, where each row's item
+    /// decides what becomes of them (`unforwarded`): they name their item, so
+    /// they are annotated again with forwarding off, as a listener does with
+    /// `disable_cluster_forwarding`. The caller has already counted them as
+    /// dropped or errored, which is about the hand-over, not about this.
+    async fn keep(&self, pl: payload::Payload) {
+        let res =
+            match item_listener_annotate(&pl, None, &self.conf_cache, Some(self.node_id), true) {
+                Ok(res) => res,
+                Err(e) => {
+                    warn!(error = %format!("{e:#}"), "failed to annotate an unforwarded payload");
+                    return;
+                }
+            };
+        for pl in res.for_process {
+            if let Err(e) = self.processor_sender.broadcast(pl).await {
+                charge_dropped(&e, &self.conf_cache);
+                warn!(error = %e, "failed to process an unforwarded payload");
+            }
+        }
     }
 
     async fn receiver_bridge(self: Arc<Self>) {
@@ -257,7 +292,7 @@ impl InterComm {
                 let client_guard = self.clients.read().await;
                 match client_guard.get(&payload.node_id) {
                     None => {
-                        debug!(peer_node_id = %payload.node_id, "no client for node, dropping payload");
+                        debug!(peer_node_id = %payload.node_id, "no client for node, keeping payload");
                         None
                     }
                     Some(client) => Some((
@@ -274,31 +309,37 @@ impl InterComm {
                 self.internal_metrics
                     .total_records_errored
                     .fetch_add(pl_len, Ordering::Relaxed);
+                self.keep(payload.payload).await;
                 self.internal_metrics
                     .total_time_spent
                     .fetch_add(n_iter.elapsed().as_nanos() as u64, Ordering::Relaxed);
                 continue;
             };
             let n = Instant::now();
-            tokio::select! {
+            // a clone shares the Arrow buffers: it is what stays here when the
+            // send below does not go through
+            let kept = payload.payload.clone();
+            let handed_over = tokio::select! {
                 res = sender.send_async(payload.payload) => {
                     match res {
                         Ok(()) => {
                             self.internal_metrics
                                 .total_records_sent
                                 .fetch_add(pl_len, Ordering::Relaxed);
+                            true
                         }
                         Err(e) => {
                             self.internal_metrics
                                 .total_records_errored
                                 .fetch_add(pl_len, Ordering::Relaxed);
-                            warn!(error = %e, "failed to forward payload")
+                            warn!(error = %e, "failed to forward payload");
+                            false
                         }
                     }
                 }
                 // without a live stream nobody drains the rendezvous channel,
                 // and blocking here would stall forwarding to every other
-                // node: drop until the peer reconnects
+                // node: keep them here until the peer reconnects
                 _ = connected.wait_for(|live| *live == 0) => {
                     self.internal_metrics
                         .total_records_dropped
@@ -308,9 +349,13 @@ impl InterComm {
                         .fetch_add(pl_len, Ordering::Relaxed);
                     debug!(
                         peer_node_id = %payload.node_id,
-                        "dropping payload, no live stream to peer"
+                        "keeping payload, no live stream to peer"
                     );
+                    false
                 }
+            };
+            if !handed_over {
+                self.keep(kept).await;
             }
             self.internal_metrics
                 .send_wait_time
@@ -321,42 +366,8 @@ impl InterComm {
         }
     }
 
-    #[expect(dead_code, reason = "hello handshake omitted for now (61d7c5f4)")]
-    async fn hello(&self, transport: &Channel, expect_node_id: Uuid, dst: &str) -> Result<()> {
-        let mut client = InterClusterServiceClient::new(transport.clone());
-        let identity = NodeIdentity {
-            node_id: self.node_id.as_bytes().to_vec().into(),
-            node_name: self.node_name.clone(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
-        };
-        let mut request = Request::new(identity);
-        self.bearer.apply(&mut request);
-        let peer = tokio::time::timeout(HELLO_TIMEOUT, client.hello(request))
-            .await
-            .map_err(|_| anyhow::anyhow!("hello to {dst} timed out"))?
-            .map_err(|e| anyhow::anyhow!("hello to {dst} failed: {e}"))?
-            .into_inner();
-
-        let peer_id = Uuid::from_slice(peer.node_id.as_ref())
-            .map_err(|e| anyhow::anyhow!("peer {dst} returned an invalid node_id: {e}"))?;
-        if peer_id != expect_node_id {
-            anyhow::bail!(
-                "peer {dst} identified as node {peer_id} ({}), expected node {expect_node_id}",
-                peer.node_name
-            );
-        }
-        if peer.version != env!("CARGO_PKG_VERSION") {
-            anyhow::bail!(
-                "peer {dst} runs version {}, expected {}",
-                peer.version,
-                env!("CARGO_PKG_VERSION")
-            );
-        }
-        info!(peer_node_id = %peer_id, peer_node = %peer.node_name, dst, "verified peer node");
-        Ok(())
-    }
-
-    /// Item stats from every node in the cluster, one element per node.
+    /// Item stats from every node in the cluster, one element per node, each
+    /// handed over as soon as its node has answered.
     ///
     /// This node answers first and from its own cache — it holds stats like any other
     /// node, and the caller asking it shouldn't get an answer that omits it. An
@@ -365,32 +376,86 @@ impl InterComm {
     /// rather than an item problem.
     ///
     /// Self comes first; peers follow in the order they finish. Every element names
-    /// its node, so a caller wanting a stable order sorts on `node_id`.
+    /// its node, so a caller wanting a stable order sorts on `node_id`. The receiver
+    /// disconnects once every node has answered or run into `timeout`, and dropping
+    /// the stream cancels the peer calls still out.
     ///
-    /// An empty `item_ids` asks for nothing, so it returns an empty `Vec` without
-    /// contacting any node.
+    /// An empty `item_ids` asks for nothing, so its stream is already over, with no
+    /// node contacted. A malformed id fails the call itself.
     pub async fn item_stats(
         &self,
         req: ItemStatsRequest,
         timeout: Duration,
-    ) -> Result<Vec<ItemStats>> {
+    ) -> Result<ItemStatsStream> {
+        let token = CancellationToken::new();
         if req.item_ids.is_empty() {
-            return Ok(Vec::new());
+            let (_, receiver) = flume::bounded(0);
+            return Ok(ItemStatsStream {
+                receiver,
+                _guard: token.drop_guard(),
+            });
         }
         // Locally first, so a malformed id fails the whole call here rather than
         // reaching every peer as a request none of them can serve.
-        let mut out = vec![item_stats::local_stats(
-            self.node_id,
-            &self.conf_cache.item,
-            &req,
-        )?];
+        let local = item_stats::local_stats(self.node_id, &self.conf_cache.item, &req)?;
 
+        // Scoped to the spawn loop. It's a tokio `RwLock`, and holding it across
+        // the peer streams would stall `add`/`remove` for the whole fan-out.
+        let clients = self.clients.read().await;
+        // A slot per answer: no send waits on the caller, so a slow reader holds
+        // no peer call open past its answer.
+        let (sender, receiver) = flume::bounded(clients.len() + 1);
+        let _ = sender.try_send(local);
+        for client in clients.values() {
+            let (node_id, transport, bearer) = (
+                client.node_id,
+                client.transport.clone(),
+                client.bearer.clone(),
+            );
+            let (req, sender, token) = (req.clone(), sender.clone(), token.clone());
+            // Only these tasks hold a sender, so the stream ends with the last of
+            // them.
+            tokio::spawn(async move {
+                let fetch = peer_item_stats(node_id, transport, bearer, req, timeout);
+                if let Some(stats) = token.run_until_cancelled(fetch).await {
+                    let _ = sender.try_send(stats);
+                }
+            });
+        }
+        Ok(ItemStatsStream {
+            receiver,
+            _guard: token.drop_guard(),
+        })
+    }
+
+    /// Run a monitor item at once, on whichever node monitors it, and return
+    /// that node's id.
+    ///
+    /// This node answers first. If it does not hold the item, every peer is
+    /// asked at once and the first that does hold it decides the call, for
+    /// better or worse; an item has one owner, so no second node can run it.
+    /// `timeout` bounds each peer.
+    ///
+    /// [`ExecuteNowError::NotFound`] means every node answered and none has the
+    /// item. With a peer that did not answer it is
+    /// [`ExecuteNowError::Unreachable`] instead, since that peer may be the owner.
+    pub async fn execute_now(
+        &self,
+        item_id: Uuid,
+        timeout: Duration,
+    ) -> Result<Uuid, ExecuteNowError> {
+        let outcome = execute_now::local(&self.conf_cache.item, &item_id);
+        if let Some(settled) = execute_now::settle(outcome, self.node_id) {
+            return settled;
+        }
+
+        let req = ExecuteNowRequest {
+            item_id: Bytes::copy_from_slice(item_id.as_bytes()),
+        };
         let mut joins = JoinSet::new();
         {
-            // Scoped to the spawn loop. It's a tokio `RwLock`, and holding it across
-            // the peer streams would stall `add`/`remove` for the whole fan-out.
+            // Scoped to the spawn loop, as in `item_stats`.
             let clients = self.clients.read().await;
-            out.reserve(clients.len());
             for client in clients.values() {
                 let (node_id, transport, bearer) = (
                     client.node_id,
@@ -399,20 +464,39 @@ impl InterComm {
                 );
                 let req = req.clone();
                 joins.spawn(async move {
-                    peer_item_stats(node_id, transport, bearer, req, timeout).await
+                    (
+                        node_id,
+                        execute_now::peer(transport, bearer, req, timeout).await,
+                    )
                 });
             }
         }
 
+        // Returning early drops the `JoinSet`, which aborts the calls still out.
+        let mut failed_nodes = 0;
         while let Some(joined) = joins.join_next().await {
             match joined {
-                Ok(stats) => out.push(stats),
-                // A panicked task loses which node it was for, so this can't be
-                // attributed. Better surfaced than silently short by one.
-                Err(e) => warn!(error = %e, "item stats task failed"),
+                Ok((node_id, Ok(outcome))) => {
+                    if let Some(settled) = execute_now::settle(outcome, node_id) {
+                        return settled;
+                    }
+                }
+                // Logged here because the caller only gets the count.
+                Ok((node_id, Err(e))) => {
+                    failed_nodes += 1;
+                    warn!(peer_node_id = %node_id, error = %e, "execute now failed on peer");
+                }
+                Err(e) => {
+                    failed_nodes += 1;
+                    warn!(error = %e, "execute now task failed");
+                }
             }
         }
-        Ok(out)
+        if failed_nodes > 0 {
+            Err(ExecuteNowError::Unreachable { failed_nodes })
+        } else {
+            Err(ExecuteNowError::NotFound)
+        }
     }
 
     pub async fn capture(&self, req: CaptureRequest) -> Result<CaptureStream> {
@@ -490,7 +574,7 @@ impl InterComm {
 /// Ask one peer for its item stats and fold its stream into a single answer.
 ///
 /// Takes the channel and bearer by value rather than borrowing an `InterCommClient`,
-/// because the fan-out runs these on a `JoinSet` and so needs `'static` futures. Both
+/// because the fan-out runs these on spawned tasks and so needs `'static` futures. Both
 /// clones are cheap: a `Channel` is a handle, and `Bearer` holds one header value.
 ///
 /// Never returns an error — every failure becomes `error` on the answer, so a bad peer
@@ -557,6 +641,8 @@ impl InterCommManager for InterComm {
         }
         let mut joins = JoinSet::new();
         for (_, client) in clients {
+            // nobody probes a closed peer: its last answer is no longer one
+            client.metrics.clear_reachable();
             joins.spawn(async move {
                 client.forwarder.close().await;
             });
@@ -576,7 +662,8 @@ impl InterCommManager for InterComm {
             if clients.get(&node_id).map(|c| c.dst == dst).unwrap_or(false) {
                 return Ok(());
             }
-            let transport = build_channel(&dst, self.conf.grpc.tls.as_ref()).await?;
+            let endpoint = build_endpoint(&dst, self.conf.grpc.tls.as_ref())?;
+            let transport = endpoint.connect_lazy();
             let token = CancellationToken::new();
             let (forward_sender, forward_receiver) = flume::bounded(0);
             let metrics = self
@@ -601,6 +688,7 @@ impl InterCommManager for InterComm {
                 metrics,
                 node_id,
                 dst,
+                endpoint,
                 transport,
                 bearer: self.bearer.clone(),
                 forwarder,
@@ -634,18 +722,20 @@ impl InterCommManager for InterComm {
     }
 }
 
-struct InterCommClient {
+pub(super) struct InterCommClient {
     forward_sender: Sender<payload::Payload>,
     /// Mirrors the forwarder's live-stream count; the receiver bridge selects
     /// on this to drop instead of block while the peer is disconnected.
     connected: watch::Receiver<usize>,
     /// Per-node counters, shared with the `ForwarderClient` and registered in
     /// the aggregate's `nodes` map for snapshots.
-    metrics: Arc<NodeMetrics>,
-    node_id: Uuid,
-    dst: String,
+    pub(super) metrics: Arc<NodeMetrics>,
+    pub(super) node_id: Uuid,
+    pub(super) dst: String,
+    /// What `transport` was built from, for the link check's own connections.
+    pub(super) endpoint: Endpoint,
     transport: Channel,
-    bearer: Bearer,
+    pub(super) bearer: Bearer,
 
     forwarder: Arc<super::forwarder::ForwarderClient>,
 }
@@ -713,7 +803,7 @@ pub struct InterCommServer {
 
 impl InterCommServer {
     /// Build the inter-node gRPC service (`Hello`, `ForwardPayloads`,
-    /// `ProcessorCapture`), enforcing bearer auth when `conf.bearer` is set and
+    /// `ProcessorCapture`, `GetItemStats`, `ExecuteNow`), enforcing bearer auth when `conf.bearer` is set and
     /// accepting messages up to [`MAX_GRPC_MESSAGE_SIZE`]. The caller serves it
     /// via `tonic::transport::Server::builder().add_service(...)`. Also spawns
     /// the metrics reporter, which runs until `shutdown` (the same token that
@@ -765,24 +855,17 @@ impl InterCommServer {
 impl InterClusterService for InterCommServer {
     async fn hello(
         &self,
-        request: Request<NodeIdentity>,
+        _request: Request<NodeIdentity>,
     ) -> Result<Response<NodeIdentity>, Status> {
-        let version = env!("CARGO_PKG_VERSION");
+        // Answered whatever the caller runs: a node mid rolling upgrade is
+        // reachable, and the caller (the link check) reports the skew itself
+        // from the version it reads here.
         // TODO: rethink of how to deal with cross-version compatibility
-        if version != request.get_ref().version {
-            warn!(
-                peer_version = %request.get_ref().version,
-                version,
-                "peer version mismatch"
-            );
-            Err(Status::failed_precondition("version mismatch"))
-        } else {
-            Ok(Response::new(NodeIdentity {
-                version: version.to_string(),
-                node_id: self.node_id.as_bytes().to_vec().into(),
-                node_name: self.node_name.clone(),
-            }))
-        }
+        Ok(Response::new(NodeIdentity {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            node_id: self.node_id.as_bytes().to_vec().into(),
+            node_name: self.node_name.clone(),
+        }))
     }
 
     type ForwardPayloadsStream = Pin<Box<dyn Stream<Item = Result<ForwardAck, Status>> + Send>>;
@@ -870,7 +953,11 @@ impl InterClusterService for InterCommServer {
                     let items = pl.payload.num_items() as u64;
                     match processor_sender.broadcast(pl).await {
                         Ok(()) => metrics.total_records_sent.fetch_add(items, Ordering::Relaxed),
-                        Err(_) => metrics.total_records_errored.fetch_add(items, Ordering::Relaxed),
+                        Err(e) => {
+                            // Counted as received by the annotate above.
+                            charge_dropped(&e, &conf_cache);
+                            metrics.total_records_errored.fetch_add(items, Ordering::Relaxed)
+                        }
                     };
                 };
                 metrics
@@ -947,6 +1034,21 @@ impl InterClusterService for InterCommServer {
         };
         Ok(Response::new(Box::pin(sweep.into_stream().map(Ok))))
     }
+
+    async fn execute_now(
+        &self,
+        request: Request<ExecuteNowRequest>,
+    ) -> Result<Response<ExecuteNowResponse>, Status> {
+        let req = request.into_inner();
+        // `invalid_argument`, for the reason `item_stats::parse_ids` gives.
+        let item_id = Uuid::from_slice(&req.item_id)
+            .map_err(|e| Status::invalid_argument(format!("item_id: {e}")))?;
+        let outcome = execute_now::local(&self.conf_cache.item, &item_id);
+        Ok(Response::new(ExecuteNowResponse {
+            outcome: outcome.into(),
+            node_id: Bytes::copy_from_slice(self.node_id.as_bytes()),
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -959,6 +1061,302 @@ mod tests {
     use tonic::Request;
     use tonic::service::Interceptor;
     use uuid::Uuid;
+
+    /// `InterComm::item_stats` as a stream: this node first, then each peer, then
+    /// the end.
+    mod item_stats_stream {
+        use super::super::{InterComm, InterCommManager};
+        use patrolli::common::internal_metrics::INTERNAL_METRICS;
+        use patrolli::{cache, config};
+        use patrolli_proto::v1::ItemStatsRequest;
+        use std::sync::Arc;
+        use std::time::Duration;
+        use uuid::Uuid;
+
+        const TIMEOUT: Duration = Duration::from_secs(5);
+
+        fn comm(node_id: Uuid) -> Arc<InterComm> {
+            let (_admin, processor_sender) = patrolli::chan::new(
+                Duration::from_secs(60),
+                INTERNAL_METRICS.processor_channel.clone(),
+            );
+            let (_forward_tx, forward_rx) = flume::unbounded();
+            InterComm::new(
+                forward_rx,
+                config::cluster::InterNode::default(),
+                node_id,
+                "local".to_string(),
+                cache::Cache::new(),
+                processor_sender,
+            )
+            .unwrap()
+        }
+
+        fn request(ids: &[Uuid]) -> ItemStatsRequest {
+            ItemStatsRequest {
+                item_ids: ids.iter().map(|id| id.as_bytes().to_vec().into()).collect(),
+                ..Default::default()
+            }
+        }
+
+        #[tokio::test]
+        async fn empty_ids_end_the_stream_at_once() {
+            let comm = comm(Uuid::now_v7());
+            let stream = comm.item_stats(request(&[]), TIMEOUT).await.unwrap();
+            assert!(stream.receiver.recv_async().await.is_err());
+        }
+
+        #[tokio::test]
+        async fn malformed_id_fails_the_call() {
+            let comm = comm(Uuid::now_v7());
+            let req = ItemStatsRequest {
+                item_ids: vec![vec![1u8, 2, 3].into()],
+                ..Default::default()
+            };
+            assert!(comm.item_stats(req, TIMEOUT).await.is_err());
+        }
+
+        #[tokio::test]
+        async fn this_node_answers_first_then_each_peer() {
+            let node_id = Uuid::now_v7();
+            let peer_id = Uuid::now_v7();
+            let comm = comm(node_id);
+            // an address nothing listens on
+            let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = closed.local_addr().unwrap().to_string();
+            drop(closed);
+            comm.add(peer_id, addr).await.unwrap();
+
+            let stream = comm
+                .item_stats(request(&[Uuid::now_v7()]), TIMEOUT)
+                .await
+                .unwrap();
+            let local = stream.receiver.recv_async().await.unwrap();
+            assert_eq!(local.node_id, node_id);
+            assert!(local.error.is_none());
+            assert!(local.since.is_some());
+
+            let peer = stream.receiver.recv_async().await.unwrap();
+            assert_eq!(peer.node_id, peer_id);
+            assert!(peer.error.is_some(), "an unreachable peer is still named");
+
+            assert!(stream.receiver.recv_async().await.is_err());
+        }
+
+        #[tokio::test]
+        async fn dropping_the_stream_cancels_the_peer_calls() {
+            let peer_id = Uuid::now_v7();
+            let comm = comm(Uuid::now_v7());
+            // accepts and never answers, so only the cancel can end the call
+            let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            comm.add(peer_id, silent.local_addr().unwrap().to_string())
+                .await
+                .unwrap();
+
+            let stream = comm
+                .item_stats(request(&[Uuid::now_v7()]), Duration::from_secs(3600))
+                .await
+                .unwrap();
+            let receiver = stream.receiver.clone();
+            receiver.recv_async().await.unwrap();
+            drop(stream);
+            // the peer task gives its sender up without an answer
+            let ended = tokio::time::timeout(TIMEOUT, receiver.recv_async()).await;
+            assert!(ended.expect("the peer call outlived the stream").is_err());
+        }
+    }
+
+    /// The bridge with rows it cannot hand to their owner: each row's item
+    /// decides what becomes of them on this node.
+    mod unforwarded {
+        use super::super::{InterComm, InterCommManager};
+        use otel_arrow_dfe_pdata::encode::encode_logs_otap_batch;
+        use otel_arrow_dfe_pdata::proto::opentelemetry::logs::v1::{
+            LogRecord, LogsData, ResourceLogs, ScopeLogs,
+        };
+        use patrolli::chan::PROCESSOR_CHANNEL_NAME;
+        use patrolli::common::HasLength;
+        use patrolli::common::internal_metrics::INTERNAL_METRICS;
+        use patrolli::config::item::ListenerItemUnforwarded;
+        use patrolli::{cache, config, payload};
+        use patrolli_listener::item_listener_annotate;
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+        use uuid::Uuid;
+
+        const ROWS: usize = 2;
+
+        /// Whether the bridge knows the owner at all.
+        #[derive(Clone, Copy, Debug)]
+        enum Owner {
+            /// No client for it.
+            Unknown,
+            /// A client whose stream never came up.
+            Unreachable,
+        }
+
+        /// Runs `ROWS` rows of an item of another node's host through the
+        /// bridge, and returns what reached the processor topic (the processor
+        /// each payload is for, and its rows) with the id of the item's
+        /// processor.
+        async fn bridge(
+            owner: Owner,
+            unforwarded: ListenerItemUnforwarded,
+        ) -> (Vec<(Option<Uuid>, usize)>, Uuid) {
+            let node_id = Uuid::now_v7();
+            let owner_id = Uuid::now_v7();
+            let listener_id = Uuid::now_v7();
+            let processor_id = Uuid::now_v7();
+            let listener = config::listener::Listener::new(
+                listener_id,
+                "listener".into(),
+                1,
+                config::Batch::default(),
+                config::listener::Config::Dummy(config::listener::Dummy {
+                    speed: 1,
+                    messages_per_batch: 1,
+                }),
+                false,
+            );
+            let item = config::item::Item::new(
+                Uuid::now_v7(),
+                "listener-item".into(),
+                Uuid::now_v7(),
+                config::item::Config::Listener(config::item::Listener {
+                    match_strategy: config::item::ListenerItemMatchStrategy::None,
+                    expect_every: None,
+                    unforwarded,
+                }),
+            )
+            .with_listener_id(Some(listener_id))
+            .with_schedule(config::item::Schedule::Never)
+            .with_timeout(Duration::from_secs(1))
+            .with_processors(vec![processor_id]);
+            // as on a node that does not monitor the host: the listener cache
+            // alone knows the item
+            let conf_cache = cache::Cache::new();
+            conf_cache
+                .listener
+                .write()
+                .insert_item(item, Some(owner_id));
+
+            // what the listener queues for the owner
+            let received = payload::Payload::new(
+                encode_logs_otap_batch(&LogsData {
+                    resource_logs: vec![ResourceLogs {
+                        resource: None,
+                        scope_logs: vec![ScopeLogs {
+                            scope: None,
+                            log_records: (0..ROWS)
+                                .map(|i| LogRecord {
+                                    time_unix_nano: i as u64 + 1,
+                                    ..Default::default()
+                                })
+                                .collect(),
+                            schema_url: String::new(),
+                        }],
+                        schema_url: String::new(),
+                    }],
+                })
+                .unwrap(),
+            );
+            let mut for_forward = item_listener_annotate(
+                &received,
+                Some(&listener),
+                &conf_cache,
+                Some(node_id),
+                false,
+            )
+            .unwrap()
+            .for_forward;
+            assert_eq!(for_forward.len(), 1);
+            let queued = for_forward.pop().unwrap();
+            assert_eq!(queued.node_id, owner_id);
+
+            let (admin, processor_sender) = patrolli::chan::new(
+                Duration::from_secs(60),
+                INTERNAL_METRICS.processor_channel.clone(),
+            );
+            let processor_rx = admin
+                .get_receiver(
+                    &PROCESSOR_CHANNEL_NAME,
+                    config::Channel::Memory(config::MemoryChannel {
+                        non_blocking: false,
+                        channel_buffer_size: 8,
+                    }),
+                )
+                .await
+                .unwrap();
+            let (forward_tx, forward_rx) = flume::unbounded();
+            let comm = InterComm::new(
+                forward_rx,
+                config::cluster::InterNode::default(),
+                node_id,
+                "local".to_string(),
+                conf_cache,
+                processor_sender,
+            )
+            .unwrap();
+            if let Owner::Unreachable = owner {
+                // an address nothing listens on
+                let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = closed.local_addr().unwrap().to_string();
+                drop(closed);
+                comm.add(owner_id, addr).await.unwrap();
+            }
+
+            forward_tx.send(queued).unwrap();
+            // the bridge books its time on a payload once it is through with it
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while comm
+                    .internal_metrics
+                    .total_time_spent
+                    .load(Ordering::Relaxed)
+                    == 0
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the bridge never finished the payload");
+            assert_eq!(
+                comm.internal_metrics
+                    .total_records_sent
+                    .load(Ordering::Relaxed),
+                0,
+                "{owner:?}: nothing reached the owner"
+            );
+            let sent = processor_rx
+                .try_iter()
+                .map(|pl| (pl.processor_id, pl.len()))
+                .collect();
+            (sent, processor_id)
+        }
+
+        #[tokio::test]
+        async fn process_runs_the_items_processors() {
+            for owner in [Owner::Unknown, Owner::Unreachable] {
+                let (sent, processor_id) = bridge(owner, ListenerItemUnforwarded::Process).await;
+                assert_eq!(sent, vec![(Some(processor_id), ROWS)], "{owner:?}");
+            }
+        }
+
+        #[tokio::test]
+        async fn passthrough_skips_the_processors() {
+            for owner in [Owner::Unknown, Owner::Unreachable] {
+                let (sent, _) = bridge(owner, ListenerItemUnforwarded::Passthrough).await;
+                assert_eq!(sent, vec![(None, ROWS)], "{owner:?}");
+            }
+        }
+
+        #[tokio::test]
+        async fn drop_sends_nothing() {
+            for owner in [Owner::Unknown, Owner::Unreachable] {
+                let (sent, _) = bridge(owner, ListenerItemUnforwarded::Drop).await;
+                assert_eq!(sent, vec![], "{owner:?}");
+            }
+        }
+    }
 
     #[test]
     fn bearer_disabled_allows_all() {

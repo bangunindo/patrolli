@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
@@ -17,6 +17,7 @@ import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalDetail from '@/components/configuration/templates/ModalDetail.vue'
 import ModalTemplateForm from '@/components/configuration/templates/ModalForm.vue'
 import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { FormMode } from '@@/shared/types/app.type'
 import type { ITemplate } from '@@/shared/types/template.type'
 import { watchDebounced } from '@vueuse/core'
@@ -24,6 +25,27 @@ import { watchDebounced } from '@vueuse/core'
 const router = useRouter()
 
 const templatesStore = useTemplatesStore()
+
+const templateUrlSync = useUrlFilterSync(
+	{
+		name: { type: 'string' }
+	},
+	{
+		allowedSortKeys: ['name']
+	}
+)
+
+function syncUrl() {
+	templateUrlSync.syncToRoute({
+		filters: {
+			name: templatesStore.filter.name
+		},
+		page: templatesStore.pagination.currentPage,
+		limit: templatesStore.pagination.rows,
+		order_by: templatesStore.filter.order_by,
+		order_dir: templatesStore.filter.order_dir
+	})
+}
 
 const { templates } = storeToRefs(templatesStore)
 
@@ -50,9 +72,10 @@ const headerTable = [
 ]
 
 function navigateToItems(template: ITemplate) {
-	router.push(
-		`/configuration/template/${template.template_id}/items/?cluster=${template.cluster_name}`
-	)
+	router.push({
+		path: `/configuration/template/${template.template_id}/items`,
+		query: template.cluster_name ? { cluster: template.cluster_name } : undefined
+	})
 }
 
 const showModalDetail = ref<boolean>(false)
@@ -66,8 +89,16 @@ function onChangePage(payload: { offset: number; limit: number; page: number }) 
 	) {
 		templatesStore.filter.limit = payload.limit
 		templatesStore.filter.offset = payload.offset
+		syncUrl()
 		templatesStore.fetchTemplates()
 	}
+}
+
+function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null }) {
+	templatesStore.filter.order_by = (payload.key as 'name' | undefined) ?? undefined
+	templatesStore.filter.order_dir = payload.order ?? undefined
+	syncUrl()
+	templatesStore.fetchTemplates()
 }
 
 function toggleModalDetail(template: ITemplate | null = null) {
@@ -100,17 +131,49 @@ async function onDelete() {
 	templatesStore.fetchTemplates()
 }
 
-onMounted(() => {
+let lastFetchedName = templatesStore.filter.name ?? ''
+
+const hasActiveFilter = computed(() => Boolean(templatesStore.filter.name?.trim()))
+
+function resetFilter() {
+	templatesStore.filter.name = undefined
+	lastFetchedName = ''
 	templatesStore.pagination.currentPage = 1
 	templatesStore.filter.offset = 0
+	syncUrl()
+	templatesStore.fetchTemplates()
+}
+
+function applyRouteState(parsed: ReturnType<typeof templateUrlSync.readFromRoute>) {
+	templatesStore.filter.name = parsed.filters.name
+	lastFetchedName = parsed.filters.name ?? ''
+	templatesStore.pagination.currentPage = parsed.page
+	templatesStore.pagination.rows = parsed.limit
+	templatesStore.filter.limit = parsed.limit
+	templatesStore.filter.offset = (parsed.page - 1) * parsed.limit
+	templatesStore.filter.order_by = parsed.order_by as 'name' | undefined
+	templatesStore.filter.order_dir = parsed.order_dir
+}
+
+templateUrlSync.watchExternalRouteChange((parsed) => {
+	applyRouteState(parsed)
+	templatesStore.fetchTemplates()
+})
+
+onMounted(() => {
+	applyRouteState(templateUrlSync.readFromRoute())
 	templatesStore.fetchTemplates()
 })
 
 watchDebounced(
 	() => templatesStore.filter.name,
-	async () => {
+	async (newName) => {
+		const normalized = (newName ?? '').trim()
+		if (normalized === lastFetchedName) return
+		lastFetchedName = normalized
 		templatesStore.pagination.currentPage = 1
 		templatesStore.filter.offset = 0
+		syncUrl()
 		templatesStore.fetchTemplates()
 	},
 	{
@@ -120,9 +183,11 @@ watchDebounced(
 </script>
 
 <template>
-	<div class="w-full space-y-4">
-		<div class="flex flex-col sm:flex-row items-center justify-between gap-3 w-full">
-			<div class="relative w-full sm:w-80">
+	<div class="w-full flex flex-col gap-4 lg:min-h-0">
+		<div
+			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
+		>
+			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
 				<UiIcon
 					name="magnify"
 					size="18px"
@@ -134,6 +199,17 @@ watchDebounced(
 					class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
 				/>
 			</div>
+
+			<UiButton
+				v-if="hasActiveFilter"
+				variant="ghost"
+				size="sm"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
+				@click="resetFilter"
+			>
+				<UiIcon name="close" size="16px" />
+				<span>Reset</span>
+			</UiButton>
 		</div>
 
 		<AppTable
@@ -141,9 +217,13 @@ watchDebounced(
 				columns: headerTable,
 				data: templates,
 				loading: templatesStore.loading.table,
+				hasError: Boolean(templatesStore.error),
 				pagination: templatesStore.pagination
 			}"
+			:sort-key="templatesStore.filter.order_by ?? null"
+			:sort-order="templatesStore.filter.order_dir ?? null"
 			@update:page="onChangePage"
+			@update:sort="onSort"
 		>
 			<template #col.name="prop">
 				<div class="font-medium text-foreground">{{ prop.data.name }}</div>
@@ -225,6 +305,19 @@ watchDebounced(
 							>
 								<UiIcon name="pencil-outline" size="16px" />
 								<span>Edit Template</span>
+							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="cursor-pointer gap-2"
+								@click="
+									templatesStore.toggleTemplateModalForm(
+										true,
+										FormMode.CLONE,
+										prop.data
+									)
+								"
+							>
+								<UiIcon name="content-copy" size="16px" />
+								<span>Clone Template</span>
 							</UiDropdownMenuItem>
 							<UiDropdownMenuSeparator />
 							<UiDropdownMenuItem

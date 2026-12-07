@@ -6,10 +6,17 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import authApi from '@/app/api/auth.api'
 import clustersApi, { formatClusterOptions } from '@/app/api/clusters.api'
+import {
+	clearAuthSyncMeta,
+	type IAuthSyncMeta,
+	readAuthSyncMeta,
+	writeAuthSyncMeta
+} from '@/app/helpers/auth-sync.helper'
 import cookieHelper from '@/app/helpers/cookie.helper'
 import { useAppStore } from '@/stores/app.store'
 import type { AuthProvider, IAuthUser, ILoginBody } from '@@/shared/types/auth.type'
 import { normalizeAuthProvider } from '@@/shared/utils/auth'
+import { buildLoginRedirectRoute, isAccountPath } from '@@/shared/utils/redirect'
 
 const PREFLIGHT_REFRESH_LEEWAY_MS = 30 * 1000
 export const AUTH_REFRESH_LOCK_NAME = 'patrolli-auth-refresh'
@@ -32,26 +39,16 @@ export const useAuthStore = defineStore(
 			return ref(val)
 		}
 
-		const getInitialAuthProvider = (): AuthProvider | null => {
-			return normalizeAuthProvider(cookieHelper.get('auth_provider'))
-		}
-
-		const getNumericCookie = (name: string): number | null => {
-			const raw = cookieHelper.get(name)
-			if (!raw) return null
-			const parsed = Number(raw)
-			return Number.isFinite(parsed) && parsed > 0 ? parsed : null
-		}
-
+		const initialSyncMeta = readAuthSyncMeta()
 		const authCookie = getAuthCookie()
 		const authenticated = ref(Boolean(authCookie.value))
-		const authProvider = ref<AuthProvider | null>(getInitialAuthProvider())
+		const authProvider = ref<AuthProvider | null>(null)
 		const isClusterReadonly = computed(() => authProvider.value === 'local')
 		const user = ref<IAuthUser | null>(null)
 		const userMenus = ref()
 		const error = ref<string | null>(null)
-		const lastRefreshedAt = ref<number>(getNumericCookie('auth_refreshed_at') ?? Date.now())
-		const tokenExpiresAt = ref<number | null>(getNumericCookie('access_token_exp'))
+		const lastRefreshedAt = ref<number>(initialSyncMeta.lastRefreshedAt ?? Date.now())
+		const tokenExpiresAt = ref<number | null>(initialSyncMeta.tokenExpiresAt)
 
 		function hasActiveSession(): boolean {
 			return (
@@ -62,7 +59,7 @@ export const useAuthStore = defineStore(
 		}
 
 		function isAccessTokenExpiringSoon(leewayMs = PREFLIGHT_REFRESH_LEEWAY_MS): boolean {
-			const expAt = getNumericCookie('access_token_exp') ?? tokenExpiresAt.value
+			const expAt = readAuthSyncMeta().tokenExpiresAt ?? tokenExpiresAt.value
 			if (expAt === null) return false
 			return Date.now() >= expAt - leewayMs
 		}
@@ -84,6 +81,41 @@ export const useAuthStore = defineStore(
 			tokenExpiresAt.value = null
 		}
 
+		function updateTokenTiming(options: {
+			expiresIn?: number
+			updateRefreshedAt?: boolean
+			fallbackToStoredExpiry?: boolean
+		}) {
+			const now = Date.now()
+			let nextExpiresAt: number | undefined
+			if (
+				typeof options.expiresIn === 'number' &&
+				Number.isFinite(options.expiresIn) &&
+				options.expiresIn > 0
+			) {
+				nextExpiresAt = now + options.expiresIn * 1000
+				tokenExpiresAt.value = nextExpiresAt
+			} else if (options.fallbackToStoredExpiry) {
+				const storedExp = readAuthSyncMeta().tokenExpiresAt
+				if (storedExp !== null) {
+					tokenExpiresAt.value = storedExp
+				}
+			}
+
+			let nextRefreshedAt: number | undefined
+			if (options.updateRefreshedAt) {
+				nextRefreshedAt = now
+				lastRefreshedAt.value = nextRefreshedAt
+			}
+
+			if (nextExpiresAt !== undefined || nextRefreshedAt !== undefined) {
+				writeAuthSyncMeta({
+					...(nextExpiresAt !== undefined ? { tokenExpiresAt: nextExpiresAt } : {}),
+					...(nextRefreshedAt !== undefined ? { lastRefreshedAt: nextRefreshedAt } : {})
+				})
+			}
+		}
+
 		function applyAuthenticatedSession(options: {
 			user?: IAuthUser | null
 			provider?: AuthProvider | 'keycloak' | null
@@ -99,20 +131,54 @@ export const useAuthStore = defineStore(
 			if (normalizedProvider) {
 				authProvider.value = normalizedProvider
 			}
-			if (
-				typeof options.expiresIn === 'number' &&
-				Number.isFinite(options.expiresIn) &&
-				options.expiresIn > 0
-			) {
-				tokenExpiresAt.value = Date.now() + options.expiresIn * 1000
-			} else {
-				const cookieExp = getNumericCookie('access_token_exp')
-				if (cookieExp !== null) {
-					tokenExpiresAt.value = cookieExp
+			updateTokenTiming({
+				expiresIn: options.expiresIn,
+				updateRefreshedAt: options.updateRefreshedAt,
+				fallbackToStoredExpiry: true
+			})
+		}
+
+		function syncTokenExpiryFromSeconds(expiresIn: number) {
+			if (!Number.isFinite(expiresIn) || expiresIn <= 0) return
+			updateTokenTiming({ expiresIn, updateRefreshedAt: true })
+		}
+
+		function applyRemoteTokenUpdate(meta: IAuthSyncMeta) {
+			if (meta.tokenExpiresAt !== null) {
+				tokenExpiresAt.value = meta.tokenExpiresAt
+			}
+			if (meta.lastRefreshedAt !== null) {
+				lastRefreshedAt.value = meta.lastRefreshedAt
+			}
+		}
+
+		function clearLocalSessionState() {
+			resetAuthState()
+			user.value = null
+			userMenus.value = null
+
+			if (typeof window !== 'undefined' && window.__APP_CONFIG__) {
+				window.__APP_CONFIG__ = {
+					...window.__APP_CONFIG__,
+					API_URLS: []
 				}
 			}
-			if (options.updateRefreshedAt) {
-				lastRefreshedAt.value = Date.now()
+
+			try {
+				const appStore = useAppStore()
+				appStore.notificationItems = []
+				appStore.activeClusterURL = null
+				appStore.setAvailableClusters([])
+			} catch {
+				// ignore
+			}
+		}
+
+		async function handleRemoteLogout() {
+			if (!hasActiveSession()) return
+			clearLocalSessionState()
+			if (typeof navigateTo === 'function') {
+				await navigateTo('/account/login')
 			}
 		}
 
@@ -133,7 +199,7 @@ export const useAuthStore = defineStore(
 					return null
 				} catch (err: any) {
 					if (isSessionInvalidError(err) && hasActiveSession()) {
-						await logout()
+						await logout({ preserveRedirect: true })
 					}
 					return null
 				} finally {
@@ -157,7 +223,7 @@ export const useAuthStore = defineStore(
 				if (response && response.success) {
 					applyAuthenticatedSession({
 						user: response.data?.user,
-						provider: 'local',
+						provider: response.data?.auth_provider ?? 'local',
 						expiresIn: response.data?.expires_in,
 						updateRefreshedAt: true
 					})
@@ -174,6 +240,8 @@ export const useAuthStore = defineStore(
 							// App store not initialized
 						}
 					}
+
+					await refreshUserClusters()
 
 					return response
 				} else {
@@ -197,28 +265,29 @@ export const useAuthStore = defineStore(
 
 			activeRefreshPromise = (async () => {
 				const runRefresh = async (): Promise<boolean> => {
-					const cookieExp = getNumericCookie('access_token_exp')
-					const cookieRefreshedAt = getNumericCookie('auth_refreshed_at')
+					const syncMeta = readAuthSyncMeta()
+					const storedExp = syncMeta.tokenExpiresAt
+					const storedRefreshedAt = syncMeta.lastRefreshedAt
 
 					if (
 						options?.skipIfRefreshedWithinMs &&
-						cookieRefreshedAt !== null &&
-						Date.now() - cookieRefreshedAt < options.skipIfRefreshedWithinMs
+						storedRefreshedAt !== null &&
+						Date.now() - storedRefreshedAt < options.skipIfRefreshedWithinMs
 					) {
-						if (cookieExp !== null) {
-							tokenExpiresAt.value = cookieExp
+						if (storedExp !== null) {
+							tokenExpiresAt.value = storedExp
 						}
-						lastRefreshedAt.value = cookieRefreshedAt
+						lastRefreshedAt.value = storedRefreshedAt
 						return true
 					}
 
 					if (options?.skipIfFresh) {
 						if (
-							cookieExp !== null &&
-							Date.now() < cookieExp - PREFLIGHT_REFRESH_LEEWAY_MS
+							storedExp !== null &&
+							Date.now() < storedExp - PREFLIGHT_REFRESH_LEEWAY_MS
 						) {
-							tokenExpiresAt.value = cookieExp
-							lastRefreshedAt.value = cookieRefreshedAt ?? Date.now()
+							tokenExpiresAt.value = storedExp
+							lastRefreshedAt.value = storedRefreshedAt ?? Date.now()
 							return true
 						}
 					}
@@ -226,10 +295,9 @@ export const useAuthStore = defineStore(
 					const response = await authApi.refreshToken()
 
 					if (response && response.success) {
-						const provider = normalizeAuthProvider(cookieHelper.get('auth_provider'))
 						applyAuthenticatedSession({
 							user: response.data?.user,
-							provider,
+							provider: response.data?.auth_provider ?? authProvider.value,
 							expiresIn: response.data?.expires_in,
 							updateRefreshedAt: true
 						})
@@ -247,7 +315,7 @@ export const useAuthStore = defineStore(
 				} catch (err: any) {
 					console.error('Failed to refresh token in Nitro:', err)
 					if (isSessionInvalidError(err)) {
-						await logout()
+						await logout({ preserveRedirect: true })
 					}
 					return false
 				} finally {
@@ -264,9 +332,20 @@ export const useAuthStore = defineStore(
 			return refreshAccessToken({ skipIfFresh: true })
 		}
 
-		async function logout() {
+		async function logout(options?: { preserveRedirect?: boolean }) {
 			if (activeLogoutPromise) {
 				return activeLogoutPromise
+			}
+
+			let currentFullPath: string | undefined
+			if (options?.preserveRedirect && typeof window !== 'undefined') {
+				const { pathname, search, hash } = window.location
+				if (isAccountPath(pathname)) {
+					const existingRedirect = new URLSearchParams(search).get('redirect')
+					currentFullPath = existingRedirect || undefined
+				} else {
+					currentFullPath = `${pathname}${search}${hash}`
+				}
 			}
 
 			activeLogoutPromise = (async () => {
@@ -276,21 +355,15 @@ export const useAuthStore = defineStore(
 					console.error(err)
 				} finally {
 					cookieHelper.clearAll()
-					cookieHelper.remove('user_clusters')
-					resetAuthState()
-					user.value = null
-					userMenus.value = null
-
-					try {
-						const appStore = useAppStore()
-						appStore.notificationItems = []
-						appStore.activeClusterURL = null
-					} catch {
-						// ignore
-					}
+					clearAuthSyncMeta()
+					clearLocalSessionState()
 
 					if (typeof navigateTo === 'function') {
-						await navigateTo('/account/login')
+						await navigateTo(
+							currentFullPath
+								? buildLoginRedirectRoute(currentFullPath)
+								: '/account/login'
+						)
 					}
 					activeLogoutPromise = null
 				}
@@ -301,12 +374,16 @@ export const useAuthStore = defineStore(
 
 		async function refreshUserClusters() {
 			try {
-				cookieHelper.remove('user_clusters')
-				const response = await clustersApi.getClusters({ refresh: true })
-				if (response && response.data) {
-					const formatted = formatClusterOptions(response.data)
+				const response = await clustersApi.getClusters()
+				if (response) {
+					const rawItems = Array.isArray(response?.data)
+						? response.data
+						: Array.isArray(response)
+							? response
+							: null
+					if (!rawItems) return
 
-					cookieHelper.set('user_clusters', JSON.stringify(formatted), 7)
+					const formatted = formatClusterOptions(rawItems)
 
 					if (typeof window !== 'undefined') {
 						window.__APP_CONFIG__ = {
@@ -315,18 +392,22 @@ export const useAuthStore = defineStore(
 						}
 					}
 
-					const appStore = useAppStore()
-					appStore.setAvailableClusters(formatted)
+					try {
+						const appStore = useAppStore()
+						appStore.setAvailableClusters(formatted)
 
-					if (formatted.length === 1 && formatted[0]?.value) {
-						appStore.activeClusterURL = formatted[0].value
-					} else if (appStore.activeClusterURL) {
-						const valid = formatted.some(
-							(c: any) => c.value === appStore.activeClusterURL
-						)
-						if (!valid) {
-							appStore.activeClusterURL = null
+						if (formatted.length === 1 && formatted[0]?.value) {
+							appStore.activeClusterURL = formatted[0].value
+						} else if (appStore.activeClusterURL) {
+							const valid = formatted.some(
+								(c: any) => c.value === appStore.activeClusterURL
+							)
+							if (!valid) {
+								appStore.activeClusterURL = null
+							}
 						}
+					} catch {
+						// App store not ready yet
 					}
 				}
 			} catch (err) {
@@ -347,6 +428,9 @@ export const useAuthStore = defineStore(
 			hasActiveSession,
 			isAccessTokenExpiringSoon,
 			ensureValidAccessToken,
+			syncTokenExpiryFromSeconds,
+			applyRemoteTokenUpdate,
+			handleRemoteLogout,
 			login,
 			fetchCurrentUser,
 			ensureCurrentUser,

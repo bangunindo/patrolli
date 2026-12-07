@@ -13,7 +13,7 @@ test.describe('Configuration Management - Sinks', () => {
 
 			await expect(sinkPage.createSinkButton).toBeVisible()
 			await expect(sinkPage.searchInput).toBeVisible()
-			await expect(sinkPage.filterDropdownButton).toBeVisible()
+			await expect(sinkPage.typeFilterInput).toBeVisible()
 			await expect(sinkPage.table).toBeVisible()
 		})
 
@@ -126,16 +126,69 @@ test.describe('Configuration Management - Sinks', () => {
 			}
 		})
 
-		test('filters sinks using type filter dropdown', async ({ sinkPage }) => {
+		test('clones a sink with warning banner and preserves source sink', async ({
+			sinkPage,
+			apiHelper
+		}) => {
+			const sinkName = `e2e-cln-sink-${Date.now()}`
+			const clonedSinkName = `${sinkName} - CLONE`
+			const sourcePath = `/tmp/e2e-src-${Date.now()}.log`
+			const clonedPath = `/tmp/e2e-cln-${Date.now()}.log`
+
+			try {
+				await sinkPage.gotoSinks()
+				await sinkPage.openCreateModal()
+				await sinkPage.fillSinkName(sinkName)
+				await sinkPage.selectConfigType('file')
+				await sinkPage.fillFilePath(sourcePath)
+				await sinkPage.submitForm()
+				await expect(sinkPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await sinkPage.searchSink(sinkName)
+				await expect(await sinkPage.getRowByName(sinkName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				await sinkPage.openClone(sinkName)
+				await expect(sinkPage.modalDialog).toContainText(/clone sink/i)
+				await expect(sinkPage.cloneWarningBanner).toBeVisible()
+				await expect(sinkPage.cloneWarningBanner).toContainText(/secret credentials/i)
+				await expect(sinkPage.formNameInput).toHaveValue(clonedSinkName)
+
+				await sinkPage.fillFilePath(clonedPath)
+				await sinkPage.submitClone()
+				await expect(sinkPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await sinkPage.searchSink(clonedSinkName)
+				await expect(await sinkPage.getRowByName(clonedSinkName)).toBeVisible({
+					timeout: 10_000
+				})
+
+				// Verify source sink still has its original path
+				await sinkPage.searchSink(sinkName)
+				await expect(await sinkPage.getRowByName(sinkName)).toBeVisible({
+					timeout: 10_000
+				})
+				await sinkPage.openDetail(sinkName)
+				await expect(sinkPage.modalDetail).toContainText(sourcePath)
+				await sinkPage.closeDetail()
+			} finally {
+				await apiHelper.deleteSinkByName(clonedSinkName)
+				await apiHelper.deleteSinkByName(sinkName)
+			}
+		})
+
+		test('displays inline type filter beside search', async ({ sinkPage }) => {
 			await sinkPage.gotoSinks()
 
-			await sinkPage.filterDropdownButton.click()
-			const filterMenu = sinkPage.page.locator('[role="menu"]')
-			await expect(filterMenu).toBeVisible({ timeout: 5_000 })
+			await expect(sinkPage.typeFilterInput).toBeVisible({ timeout: 5_000 })
 
-			// Close filter menu by pressing Escape
+			await sinkPage.typeFilterInput.click()
+			const listbox = sinkPage.page.locator('[role="listbox"]')
+			await expect(listbox).toBeVisible({ timeout: 5_000 })
+
 			await sinkPage.page.keyboard.press('Escape')
-			await expect(filterMenu).not.toBeVisible({ timeout: 5_000 })
+			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
 		})
 	})
 

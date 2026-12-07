@@ -288,7 +288,7 @@ pub async fn unapply_template(
                     WHERE ht.template_id = $1::uuid AND ht.host_id IS NULL
                 ),
                 inherited_items AS (
-                    SELECT i.item_id, i.template_item_id, i.name, i.schedule, i.timeout_ms, i.config, i.labels
+                    SELECT i.item_id, i.template_item_id, i.name, i.schedule, i.timeout_ms, i.retry, i.config, i.labels
                     FROM items i
                     WHERE i.host_template_id = $2::uuid
                     AND i.template_item_id IN (SELECT item_id FROM t_items)
@@ -300,6 +300,7 @@ pub async fn unapply_template(
                         COALESCE(ii.name, i.name) AS resolved_name,
                         COALESCE(ii.schedule, i.schedule) AS resolved_schedule,
                         COALESCE(ii.timeout_ms, i.timeout_ms) AS resolved_timeout_ms,
+                        COALESCE(ii.retry, i.retry) AS resolved_retry,
                         COALESCE(ii.config, i.config) AS resolved_config,
                         COALESCE(ii.labels, i.labels) AS resolved_labels,
                         0 AS depth
@@ -314,6 +315,7 @@ pub async fn unapply_template(
                         COALESCE(r.resolved_name, i.name),
                         COALESCE(r.resolved_schedule, i.schedule),
                         COALESCE(r.resolved_timeout_ms, i.timeout_ms),
+                        COALESCE(r.resolved_retry, i.retry),
                         COALESCE(r.resolved_config, i.config),
                         COALESCE(r.resolved_labels, i.labels),
                         r.depth + 1
@@ -323,7 +325,7 @@ pub async fn unapply_template(
                 ),
                 final_resolved AS (
                     SELECT DISTINCT ON (item_id)
-                        item_id, resolved_name, resolved_schedule, resolved_timeout_ms, resolved_config, resolved_labels
+                        item_id, resolved_name, resolved_schedule, resolved_timeout_ms, resolved_retry, resolved_config, resolved_labels
                     FROM resolution
                     ORDER BY item_id, depth DESC
                 )
@@ -333,6 +335,7 @@ pub async fn unapply_template(
                     name = fr.resolved_name,
                     schedule = fr.resolved_schedule,
                     timeout_ms = fr.resolved_timeout_ms,
+                    retry = fr.resolved_retry,
                     config = fr.resolved_config,
                     labels = fr.resolved_labels
                 FROM final_resolved fr

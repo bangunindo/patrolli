@@ -6,30 +6,39 @@ import type { H3Event } from 'h3'
 import { forwardToCluster, getClustersConfig } from '@@/server/services/cluster.service'
 import { formatClusterList } from '@@/server/modules/clusters/clusters.utils'
 import type { IClusterClientItem } from '@@/shared/types/cluster.type'
-import { setUserClustersCookie } from '@@/server/utils/auth-cookies'
 
 export interface IClusterAccessResult {
 	clusters: IClusterClientItem[]
 	sawUnauthorized: boolean
+	allUnauthorized: boolean
+	hadTransientError: boolean
 }
 
 /**
- * Verifies which clusters the authenticated user has access to by querying GET /api/nodes
- * on each configured cluster, returning both accessible clusters and whether any cluster returned 401.
+ * Verifies which clusters the authenticated user has access to by querying GET /api/v1/nodes
+ * on each configured cluster, returning accessible clusters and status flags.
  */
 export async function verifyUserClusterAccessWithStatus(
 	event: H3Event,
 	accessToken: string
 ): Promise<IClusterAccessResult> {
 	if (!accessToken) {
-		setUserClustersCookie(event, [])
-		return { clusters: [], sawUnauthorized: false }
+		return {
+			clusters: [],
+			sawUnauthorized: false,
+			allUnauthorized: false,
+			hadTransientError: false
+		}
 	}
 
 	const allClusters = getClustersConfig(event)
 	if (!allClusters || allClusters.length === 0) {
-		setUserClustersCookie(event, [])
-		return { clusters: [], sawUnauthorized: false }
+		return {
+			clusters: [],
+			sawUnauthorized: false,
+			allUnauthorized: false,
+			hadTransientError: false
+		}
 	}
 
 	const checkResults = await Promise.all(
@@ -44,13 +53,15 @@ export async function verifyUserClusterAccessWithStatus(
 				return {
 					cluster,
 					hasAccess: res.status === 200,
-					isUnauthorized: res.status === 401
+					isUnauthorized: res.status === 401,
+					isTransientError: res.status >= 500
 				}
 			} catch {
 				return {
 					cluster,
 					hasAccess: false,
-					isUnauthorized: false
+					isUnauthorized: false,
+					isTransientError: true
 				}
 			}
 		})
@@ -61,22 +72,11 @@ export async function verifyUserClusterAccessWithStatus(
 		.map((result) => result.cluster)
 
 	const formatted = formatClusterList(accessibleClusters)
-	setUserClustersCookie(event, formatted)
 	return {
 		clusters: formatted,
-		sawUnauthorized: checkResults.some((result) => result.isUnauthorized)
+		sawUnauthorized: checkResults.some((result) => result.isUnauthorized),
+		allUnauthorized:
+			checkResults.length > 0 && checkResults.every((result) => result.isUnauthorized),
+		hadTransientError: checkResults.some((result) => result.isTransientError)
 	}
-}
-
-/**
- * Verifies which clusters the authenticated user has access to by querying GET /api/nodes
- * on each configured cluster. If /api/nodes returns HTTP 200, access is granted.
- * Sets the resulting cluster list in the `user_clusters` cookie.
- */
-export async function verifyUserClusterAccess(
-	event: H3Event,
-	accessToken: string
-): Promise<IClusterClientItem[]> {
-	const { clusters } = await verifyUserClusterAccessWithStatus(event, accessToken)
-	return clusters
 }

@@ -10,12 +10,24 @@ import AppTable from '@/components/app/AppTable.vue'
 import { useUsersStore } from '@/stores/users.store'
 import { useAppStore } from '@/stores/app.store'
 import appHelper from '@/app/helpers/app.helper'
+import { formatUtcDate } from '@/app/helpers/date.helper'
 import type { IUserRecord } from '@@/shared/types/user.type'
 import { storeToRefs } from 'pinia'
+
+const emit = defineEmits<{
+	paginate: [payload: { limit: number; offset: number; page: number }]
+	sort: [payload: { key: string | null; order: 'asc' | 'desc' | null }]
+}>()
 
 const usersStore = useUsersStore()
 const appStore = useAppStore()
 const { filteredUsers, loading, pagination } = storeToRefs(usersStore)
+
+const currentSortColumnKey = computed(() => {
+	if (usersStore.filter.order_by === 'username') return 'user'
+	if (usersStore.filter.order_by === 'last_updated') return 'last_updated'
+	return null
+})
 
 const columns = [
 	{
@@ -87,33 +99,12 @@ const getAvatarBg = (username: string): string => {
 	return colors[index]
 }
 
-const formatDate = (isoString?: string | null): string => {
-	if (!isoString) return '-'
-	try {
-		return new Date(isoString).toLocaleString()
-	} catch {
-		return isoString
-	}
-}
-
 const onPagination = (payload: { limit: number; offset: number; page: number }) => {
-	usersStore.filter.limit = payload.limit
-	usersStore.filter.offset = payload.offset
-	usersStore.pagination.currentPage = payload.page
-	usersStore.pagination.rows = payload.limit
-	usersStore.fetchUsers()
+	emit('paginate', payload)
 }
 
 const onSort = (payload: { key: string | null; order: 'asc' | 'desc' | null }) => {
-	if (payload.key === 'user') {
-		usersStore.filter.order_by = 'username'
-	} else if (payload.key === 'last_updated') {
-		usersStore.filter.order_by = 'last_updated'
-	} else {
-		usersStore.filter.order_by = undefined
-	}
-	usersStore.filter.order_dir = payload.order ?? undefined
-	usersStore.fetchUsers()
+	emit('sort', payload)
 }
 
 const onView = (user: IUserRecord) => {
@@ -135,15 +126,18 @@ const onDelete = (user: IUserRecord) => {
 </script>
 
 <template>
-	<div>
+	<div class="flex flex-col lg:min-h-0">
 		<AppTable
 			:columns="columns"
 			:data="filteredUsers"
 			:loading="loading.table"
+			:has-error="Boolean(usersStore.error)"
 			:use-selection="false"
 			:use-action="true"
 			:pagination="pagination"
 			entity-label="users"
+			:sort-key="currentSortColumnKey"
+			:sort-order="usersStore.filter.order_dir ?? null"
 			@update:page="onPagination"
 			@update:sort="onSort"
 		>
@@ -220,7 +214,7 @@ const onDelete = (user: IUserRecord) => {
 			<!-- LAST UPDATED column -->
 			<template #col.last_updated="{ data }">
 				<span class="text-xs text-gray-600 dark:text-gray-400">
-					{{ formatDate(data.last_updated) }}
+					{{ formatUtcDate(data.last_updated) }}
 				</span>
 			</template>
 

@@ -5,8 +5,10 @@
 pub mod create_host_item;
 pub mod create_template_item;
 pub mod delete_item;
+pub mod execute_now;
 pub mod get_item;
 pub mod list_items;
+pub mod subscribe_stats;
 pub mod update_applied_template_item;
 pub mod update_host_item;
 pub mod update_item;
@@ -16,6 +18,7 @@ use chrono::{DateTime, Utc};
 pub use create_host_item::create_host_item;
 pub use create_template_item::create_template_item;
 pub use delete_item::delete_item;
+pub use execute_now::execute_now;
 pub use get_item::get_item;
 pub use list_items::ItemOrderBy;
 pub use list_items::{ItemExclusivity, list_items};
@@ -43,7 +46,7 @@ use crate::response::ResponseError;
 use crate::state::AppState;
 use patrolli::cache::item::StatsSnapshot;
 use patrolli::config::endpoint::EndpointKind;
-use patrolli::config::item::{Config, ItemKind};
+use patrolli::config::item::{Config, ItemKind, Retry};
 use patrolli::db::schema::HostEndpoints;
 use patrolli::payload::{KvPair, ValueOwned};
 use patrolli_proto::v1::ItemStatsRequest;
@@ -60,6 +63,7 @@ use patrolli_proto::v1::ItemStatsRequest;
         update_applied_template_item::update_applied_template_item,
         update_item::update_item,
         delete_item::delete_item,
+        execute_now::execute_now,
     ),
     components(schemas(
         ItemOrderBy,
@@ -211,6 +215,7 @@ pub(crate) fn validate_item_kind_association(
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub(crate) struct ItemsStatsResponse {
+    /// When this item's counters started on the node that holds it.
     #[serde(serialize_with = "serialize_utc_as_local")]
     pub since: DateTime<Utc>,
     pub snapshot: StatsSnapshot,
@@ -236,7 +241,7 @@ pub(crate) async fn collect_item_stats(
             .collect(),
         ..Default::default()
     };
-    let list_item_stats = match state.inter_comm.item_stats(req, req_timeout).await {
+    let stream = match state.inter_comm.item_stats(req, req_timeout).await {
         Ok(v) => v,
         Err(e) => {
             // A peer that cannot answer costs us stats for this response, not correctness.
@@ -246,7 +251,9 @@ pub(crate) async fn collect_item_stats(
     };
 
     let mut out = HashMap::new();
-    for s in list_item_stats {
+    // Until the stats are pushed as they arrive, wait for every node: the
+    // receiver disconnects once the last one has answered or timed out.
+    while let Ok(s) = stream.receiver.recv_async().await {
         // only trust stats if `since` is set and `error` is None
         let trusted_since = match (s.since, &s.error) {
             (Some(_), Some(error)) => {
@@ -266,10 +273,19 @@ pub(crate) async fn collect_item_stats(
             if out.contains_key(&item_id) {
                 continue;
             }
-            if let Some(since) = trusted_since {
+            if trusted_since.is_some() {
+                // The item's own start, which is later than the node's for an
+                // item added or a host moved there after it started.
+                let since = snapshot.since.with_timezone(&Utc);
                 out.insert(item_id, ItemsStatsResponse { since, snapshot });
             }
         }
     }
     out
+}
+
+/// An item's `retry` as its `items.retry` column: NULL when it sets none, so
+/// it reads as the defaults, or as the template item's on a derived item.
+pub(crate) fn retry_value(retry: Option<Retry>) -> serde_json::Result<Option<serde_json::Value>> {
+    retry.map(serde_json::to_value).transpose()
 }

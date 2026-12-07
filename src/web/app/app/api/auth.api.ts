@@ -50,9 +50,12 @@ const authApi = {
 		})
 	},
 
-	async getOidcLoginUrl(): Promise<{ success: boolean; data?: IOidcLoginResponse } | undefined> {
+	async getOidcLoginUrl(
+		redirect?: string
+	): Promise<{ success: boolean; data?: IOidcLoginResponse } | undefined> {
 		return httpService.get<{ success: boolean; data?: IOidcLoginResponse }>(
-			'/api/auth/oidc/login'
+			'/api/auth/oidc/login',
+			redirect ? { params: { redirect } } : undefined
 		)
 	}
 }

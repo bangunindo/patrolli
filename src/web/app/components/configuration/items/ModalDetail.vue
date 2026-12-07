@@ -5,17 +5,25 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
+import { EXCLUDED_RESOLVED_KEYS, formatItemRetry } from '@/app/helpers/item.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
+import ExecuteNowButton from '@/components/configuration/items/ExecuteNowButton.vue'
 import { useItemsStore } from '@/stores/items.store'
 import type { IItem } from '@@/shared/types/item.type'
 import { computed, ref, watch } from 'vue'
 
-const props = defineProps<{
-	showModal: boolean
-	item: IItem | null
-}>()
+const props = withDefaults(
+	defineProps<{
+		showModal: boolean
+		item: IItem | null
+		preventClose?: boolean
+	}>(),
+	{
+		preventClose: false
+	}
+)
 
-const emit = defineEmits(['dismiss'])
+const emit = defineEmits(['dismiss', 'execute'])
 
 const itemsStore = useItemsStore()
 
@@ -67,7 +75,10 @@ const getSourceLabel = (item: IItem | null) => {
 const resolvedKeys = computed(() => {
 	if (!item.value) return []
 	return Object.keys(item.value).filter(
-		(key) => key.includes('resolved') && (item.value as any)[key] !== null
+		(key) =>
+			key.includes('resolved') &&
+			!EXCLUDED_RESOLVED_KEYS.has(key) &&
+			(item.value as any)[key] !== null
 	)
 })
 
@@ -78,14 +89,29 @@ watch(
 	}
 )
 
-watch(isModalShow, (value) => {
-	if (!value) emit('dismiss')
-})
+function onOpenChange(open: boolean) {
+	if (!open && props.preventClose) return
+	isModalShow.value = open
+	if (!open) {
+		emit('dismiss')
+	}
+}
+
+function preventDismissIfLocked(event: Event) {
+	if (props.preventClose) {
+		event.preventDefault()
+	}
+}
 </script>
 
 <template>
-	<UiDialog v-model:open="isModalShow">
-		<UiDialogContent class="max-w-lg p-6 max-h-[85vh] flex flex-col gap-4">
+	<UiDialog :open="isModalShow" @update:open="onOpenChange">
+		<UiDialogContent
+			class="max-w-lg p-6 max-h-[85vh] flex flex-col gap-4"
+			@escape-key-down="preventDismissIfLocked"
+			@pointer-down-outside="preventDismissIfLocked"
+			@interact-outside="preventDismissIfLocked"
+		>
 			<UiDialogHeader>
 				<div class="flex items-center gap-3">
 					<div
@@ -135,15 +161,9 @@ watch(isModalShow, (value) => {
 							<span v-else-if="key === 'resolved_outputs'">{{
 								(item as any)[key]?.length || 0
 							}}</span>
-							<span v-else-if="key === 'resolved_labels'">{{
-								JSON.stringify(getLabels(item))
+							<span v-else-if="key === 'resolved_retry'">{{
+								formatItemRetry((item as any)[key])
 							}}</span>
-							<span
-								v-else-if="
-									key === 'resolved_config' || key === 'resolved_config_embed'
-								"
-								>{{ JSON.stringify(getConfig(item)) }}</span
-							>
 							<span v-else>{{ (item as any)[key] }}</span>
 
 							<UiBadge variant="secondary" class="text-xs">
@@ -204,9 +224,16 @@ watch(isModalShow, (value) => {
 						class="flex flex-col gap-1.5 w-full mt-1"
 						v-if="Object.keys(getConfig(item)).length > 0"
 					>
-						<div class="text-sm font-medium text-muted-foreground">Type Config:</div>
+						<div class="flex items-center gap-2">
+							<div class="text-sm font-medium text-muted-foreground">
+								Type Config:
+							</div>
+							<UiBadge variant="secondary" class="text-xs">
+								{{ getSourceLabel(item) }}
+							</UiBadge>
+						</div>
 						<div
-							class="text-xs bg-muted p-3 rounded-lg max-h-40 overflow-auto whitespace-pre-wrap font-mono border"
+							class="text-xs bg-muted p-3 rounded-lg max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono border"
 						>
 							{{ JSON.stringify(getConfig(item), null, 2) }}
 						</div>
@@ -240,8 +267,20 @@ watch(isModalShow, (value) => {
 				</div>
 			</div>
 
-			<UiDialogFooter class="flex items-center justify-end pt-3 border-t">
-				<UiButton variant="outline" size="sm" @click="emit('dismiss')"> Close </UiButton>
+			<UiDialogFooter class="flex flex-row items-center justify-end gap-2 pt-3 border-t">
+				<ExecuteNowButton
+					:item="item"
+					:loading="itemsStore.loading.form"
+					@execute="emit('execute', $event)"
+				/>
+				<UiButton
+					variant="outline"
+					size="sm"
+					:disabled="preventClose"
+					@click="onOpenChange(false)"
+				>
+					Close
+				</UiButton>
 			</UiDialogFooter>
 		</UiDialogContent>
 	</UiDialog>

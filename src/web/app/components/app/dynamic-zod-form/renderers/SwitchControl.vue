@@ -20,10 +20,17 @@ const { value, setValue, error, hint, label, required, disabled, customSlot, slo
 	useDynamicField(props)
 
 const isChecked = computed(() => {
-	if (typeof value.value === 'number') {
-		return value.value === 1
+	const effectiveValue =
+		value.value === undefined || value.value === null
+			? hint.value.defaultValue !== undefined
+				? hint.value.defaultValue
+				: props.descriptor.defaultValue
+			: value.value
+
+	if (typeof effectiveValue === 'number') {
+		return effectiveValue === 1
 	}
-	return Boolean(value.value)
+	return Boolean(effectiveValue)
 })
 
 const isBooleanText = computed(

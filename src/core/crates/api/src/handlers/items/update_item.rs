@@ -15,7 +15,7 @@ use axum::{
     http::StatusCode,
 };
 use patrolli::config::endpoint::EndpointKind;
-use patrolli::config::item::{Config, Item, ItemKind, Schedule};
+use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostEndpoints, HostTemplates, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -37,24 +37,35 @@ pub struct UpdateItemRequest {
     pub name: Option<String>,
     pub schedule: Option<String>,
     pub timeout_ms: Option<i32>,
+    /// How a failed check is retried. Null takes the defaults, or, on an item
+    /// derived from a template item, inherits the template item's.
+    #[serde(default)]
+    pub retry: Option<Retry>,
     pub config: Config,
     pub labels: serde_json::Value,
 }
 
 impl UpdateItemRequest {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&mut self) -> anyhow::Result<()> {
         let mut item = Item::new(
             Uuid::now_v7(), // placeholder
             self.name.clone().unwrap_or("dummy".into()).to_smolstr(),
-            self.endpoint_id,
             Uuid::now_v7(), // placeholder
-            Schedule::from_str(&self.schedule.clone().unwrap_or("0".into()))?,
-            self.listener_id,
-            Duration::from_millis(self.timeout_ms.unwrap_or(0) as u64),
-            vec![],
             self.config.clone(),
-        );
+        )
+        .with_endpoint_id(self.endpoint_id)
+        .with_listener_id(self.listener_id)
+        .with_schedule(Schedule::from_str(
+            &self.schedule.clone().unwrap_or("0".into()),
+        )?)
+        .with_timeout(Duration::from_millis(self.timeout_ms.unwrap_or(0) as u64))
+        .with_retry(self.retry.unwrap_or_default());
         item.validate()?;
+        // What is stored and answered is the normalized retry. Null stays
+        // null: it is the defaults, or the template item's.
+        if self.retry.is_some() {
+            self.retry = Some(item.retry);
+        }
 
         if let Some(name) = &self.name
             && name.trim().is_empty()
@@ -122,7 +133,7 @@ impl UpdateItemRequest {
 pub async fn update_item(
     State(state): State<Arc<AppState>>,
     Path(item_id): Path<Uuid>,
-    Json(payload): Json<UpdateItemRequest>,
+    Json(mut payload): Json<UpdateItemRequest>,
 ) -> Result<ResponseData<UpdateItemRequest>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 
@@ -244,6 +255,10 @@ pub async fn update_item(
         .value(Items::Name, payload.name.clone())
         .value(Items::Schedule, payload.schedule.clone())
         .value(Items::TimeoutMs, payload.timeout_ms)
+        .value(
+            Items::Retry,
+            crate::handlers::items::retry_value(payload.retry).ctx("serialize retry")?,
+        )
         .value(Items::LastUpdated, now)
         .value(
             Items::Config,

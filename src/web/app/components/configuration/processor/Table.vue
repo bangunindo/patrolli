@@ -5,13 +5,15 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
+import { formatUtcDate } from '@/app/helpers/date.helper'
 import AppTable from '@/components/app/AppTable.vue'
 import ModalDetail from '@/components/configuration/processor/ModalDetail.vue'
 import ModalProcessorForm from '@/components/configuration/processor/ModalForm.vue'
 
 import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 
 import { useProcessorStore } from '@/stores/processors.store'
 import { FormMode } from '@@/shared/types/app.type'
@@ -19,6 +21,27 @@ import type { IProcessor } from '@@/shared/types/processor.type'
 import { watchDebounced } from '@vueuse/core'
 
 const processorStore = useProcessorStore()
+
+const processorUrlSync = useUrlFilterSync(
+	{
+		name: { type: 'string' }
+	},
+	{
+		allowedSortKeys: ['name', 'adm_status']
+	}
+)
+
+function syncUrl() {
+	processorUrlSync.syncToRoute({
+		filters: {
+			name: processorStore.filter.name
+		},
+		page: processorStore.pagination.currentPage,
+		limit: processorStore.pagination.rows,
+		order_by: processorStore.filter.order_by,
+		order_dir: processorStore.filter.order_dir
+	})
+}
 
 const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
@@ -53,8 +76,16 @@ function onChangePage(payload: { limit: number; offset: number; page: number }) 
 	) {
 		processorStore.filter.limit = payload.limit
 		processorStore.filter.offset = payload.offset
+		syncUrl()
 		processorStore.fetchProcessors()
 	}
+}
+
+function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null }) {
+	processorStore.filter.order_by = payload.key ?? undefined
+	processorStore.filter.order_dir = payload.order ?? undefined
+	syncUrl()
+	processorStore.fetchProcessors()
 }
 
 function toggleModalDelete(processor: IProcessor | null = null) {
@@ -79,18 +110,49 @@ async function onDelete() {
 	processorStore.fetchProcessors()
 }
 
-onMounted(() => {
-	processorStore.pagination.currentPage = 1
-	processorStore.filter.offset = 0
+let lastFetchedName = processorStore.filter.name ?? ''
+
+function applyRouteState(parsed: ReturnType<typeof processorUrlSync.readFromRoute>) {
+	processorStore.filter.name = parsed.filters.name
+	lastFetchedName = parsed.filters.name ?? ''
+	processorStore.pagination.currentPage = parsed.page
+	processorStore.pagination.rows = parsed.limit
+	processorStore.filter.limit = parsed.limit
+	processorStore.filter.offset = (parsed.page - 1) * parsed.limit
+	processorStore.filter.order_by = parsed.order_by
+	processorStore.filter.order_dir = parsed.order_dir
+}
+
+processorUrlSync.watchExternalRouteChange((parsed) => {
+	applyRouteState(parsed)
 	processorStore.fetchProcessors()
 })
 
-// search
+onMounted(() => {
+	applyRouteState(processorUrlSync.readFromRoute())
+	processorStore.fetchProcessors()
+})
+
+const hasActiveFilter = computed(() => Boolean(processorStore.filter.name?.trim()))
+
+function resetFilter() {
+	processorStore.filter.name = undefined
+	lastFetchedName = ''
+	processorStore.pagination.currentPage = 1
+	processorStore.filter.offset = 0
+	syncUrl()
+	processorStore.fetchProcessors()
+}
+
 watchDebounced(
 	() => processorStore.filter.name,
-	async () => {
+	async (newName) => {
+		const normalized = (newName ?? '').trim()
+		if (normalized === lastFetchedName) return
+		lastFetchedName = normalized
 		processorStore.pagination.currentPage = 1
 		processorStore.filter.offset = 0
+		syncUrl()
 		processorStore.fetchProcessors()
 	},
 	{
@@ -100,9 +162,11 @@ watchDebounced(
 </script>
 
 <template>
-	<div class="w-full space-y-4">
-		<div class="flex flex-col sm:flex-row items-center justify-between gap-3 w-full">
-			<div class="relative w-full sm:w-80">
+	<div class="w-full flex flex-col gap-4 lg:min-h-0">
+		<div
+			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
+		>
+			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
 				<UiIcon
 					name="magnify"
 					size="18px"
@@ -114,14 +178,29 @@ watchDebounced(
 					class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
 				/>
 			</div>
+
+			<UiButton
+				v-if="hasActiveFilter"
+				variant="ghost"
+				size="sm"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
+				@click="resetFilter"
+			>
+				<UiIcon name="close" size="16px" />
+				<span>Reset</span>
+			</UiButton>
 		</div>
 
 		<AppTable
 			:columns="headerTable"
 			:data="processorStore.processors"
 			:loading="processorStore.loading.table"
+			:has-error="Boolean(processorStore.error)"
 			:pagination="processorStore.pagination"
+			:sort-key="processorStore.filter.order_by ?? null"
+			:sort-order="processorStore.filter.order_dir ?? null"
 			@update:page="onChangePage"
+			@update:sort="onSort"
 		>
 			<template #col.name="prop">
 				<div class="font-semibold">{{ prop.data.name }}</div>
@@ -149,9 +228,7 @@ watchDebounced(
 			</template>
 
 			<template #col.last_updated="prop">
-				<span class="text-sm">{{
-					prop.data.last_updated ? prop.data.last_updated.formatDate() : '-'
-				}}</span>
+				<span class="text-sm">{{ formatUtcDate(prop.data.last_updated) }}</span>
 			</template>
 
 			<template #col.action="prop">

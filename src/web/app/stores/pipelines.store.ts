@@ -6,6 +6,7 @@ import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import pipelinesApi from '@/app/api/pipelines.api'
 import appHelper from '@/app/helpers/app.helper'
+import { formatUtcDate } from '@/app/helpers/date.helper'
 import {
 	createHostsPaginatedResource,
 	createSinksPaginatedResource
@@ -151,11 +152,27 @@ export const usePipelineStore = defineStore(
 			resetSelectorCaches()
 		}
 
+		let tableRequestId = 0
+
+		const resetFilter = () => {
+			tableRequestId++
+			filter.name = undefined
+			filter.order_by = undefined
+			filter.order_dir = undefined
+			filter.limit = 10
+			filter.offset = 0
+			pagination.rows = 10
+			pagination.currentPage = 1
+			loading.table = false
+		}
+
 		const fetchPipelines = async (clusterURLs?: string[]) => {
+			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
 			try {
 				const response = await pipelinesApi.getPipelines(filter, clusterURLs)
+				if (requestId !== tableRequestId) return
 				if (response?.success && response.data) {
 					const items = response.data.pipelines ?? []
 					pipelines.value = items.map((item: any) => {
@@ -174,9 +191,7 @@ export const usePipelineStore = defineStore(
 							visibility: item.visibility,
 							assignedHostsCount: item.host_count ?? hostIds.length,
 							assignedSinksCount: item.sink_count ?? sinkIds.length,
-							lastUpdate: item.last_updated
-								? new Date(item.last_updated).toLocaleString()
-								: 'Just now',
+							lastUpdate: formatUtcDate(item.last_updated, undefined, 'Just now'),
 							assignedHosts: hostIds,
 							assignedSinks: sinkIds,
 							createdAt: item.created_at,
@@ -190,9 +205,12 @@ export const usePipelineStore = defineStore(
 					pagination.totalRecords = response.data.total ?? 0
 				}
 			} catch (err: any) {
+				if (requestId !== tableRequestId) return
 				error.value = err.message || 'Failed to fetch pipelines'
 			} finally {
-				loading.table = false
+				if (requestId === tableRequestId) {
+					loading.table = false
+				}
 			}
 		}
 
@@ -454,6 +472,7 @@ export const usePipelineStore = defineStore(
 			deleteSelected,
 			togglePipelineStatus,
 			deletePipeline,
+			resetFilter,
 			fetchPipelines,
 			fetchHostsForCluster,
 			loadMoreHosts,

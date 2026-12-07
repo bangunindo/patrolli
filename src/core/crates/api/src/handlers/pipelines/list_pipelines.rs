@@ -4,7 +4,7 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
-use crate::handlers::pipelines::{ManagedPipeline, PIPELINE_COLUMNS, row_to_pipeline, visible_to};
+use crate::handlers::pipelines::{PIPELINE_COLUMNS, row_to_pipeline, visible_to};
 use crate::jwt::AuthUser;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
@@ -15,9 +15,12 @@ use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::generate_count_query;
-use patrolli::db::schema::{AdmStatus, Pipelines, Visibility};
+use patrolli::db::schema::{AdmStatus, PipelineHosts, PipelineSinks, Pipelines, Visibility};
 use sea_query::extension::postgres::PgExpr;
-use sea_query::{ColumnRef, Expr, IntoColumnRef, PostgresQueryBuilder, Query as DbQuery};
+use sea_query::{
+    ColumnRef, Expr, ExprTrait, IntoColumnRef, PostgresQueryBuilder, Query as DbQuery,
+    QueryStatementBuilder,
+};
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -68,6 +71,8 @@ pub struct ListPipelineResponseInner {
     pub name: String,
     #[schema(value_type = i16)]
     pub visibility: Visibility,
+    pub sink_count: i64,
+    pub host_count: i64,
     pub owner_user_id: Option<Uuid>,
     #[schema(value_type = i16)]
     pub adm_status: AdmStatus,
@@ -77,18 +82,20 @@ pub struct ListPipelineResponseInner {
     pub last_updated: DateTime<Utc>,
 }
 
-impl From<ManagedPipeline> for ListPipelineResponseInner {
-    fn from(pipeline: ManagedPipeline) -> Self {
-        Self {
-            pipeline_id: pipeline.pipeline_id,
-            name: pipeline.name,
-            visibility: pipeline.visibility,
-            owner_user_id: pipeline.owner_user_id,
-            adm_status: pipeline.adm_status,
-            created_at: pipeline.created_at,
-            last_updated: pipeline.last_updated,
-        }
-    }
+fn row_to_list_pipeline(row: &tokio_postgres::Row) -> anyhow::Result<ListPipelineResponseInner> {
+    let pipeline = row_to_pipeline(row)?;
+
+    Ok(ListPipelineResponseInner {
+        pipeline_id: pipeline.pipeline_id,
+        name: pipeline.name,
+        visibility: pipeline.visibility,
+        sink_count: row.try_get("sink_count")?,
+        host_count: row.try_get("host_count")?,
+        owner_user_id: pipeline.owner_user_id,
+        adm_status: pipeline.adm_status,
+        created_at: pipeline.created_at,
+        last_updated: pipeline.last_updated,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -133,6 +140,43 @@ pub async fn list_pipelines(
 
     let total_query = generate_count_query(&query);
 
+    // Count the pipeline's allowed host and sink subsets for each list row.
+    query.expr_as(
+        Expr::SubQuery(
+            None,
+            Box::new(
+                DbQuery::select()
+                    .expr(Expr::cust("COUNT(*)"))
+                    .from(PipelineHosts::Table)
+                    .and_where(
+                        Expr::col((PipelineHosts::Table, PipelineHosts::PipelineId))
+                            .eq(Expr::col((Pipelines::Table, Pipelines::PipelineId))),
+                    )
+                    .to_owned()
+                    .into_sub_query_statement(),
+            ),
+        ),
+        "host_count",
+    );
+
+    query.expr_as(
+        Expr::SubQuery(
+            None,
+            Box::new(
+                DbQuery::select()
+                    .expr(Expr::cust("COUNT(*)"))
+                    .from(PipelineSinks::Table)
+                    .and_where(
+                        Expr::col((PipelineSinks::Table, PipelineSinks::PipelineId))
+                            .eq(Expr::col((Pipelines::Table, Pipelines::PipelineId))),
+                    )
+                    .to_owned()
+                    .into_sub_query_statement(),
+            ),
+        ),
+        "sink_count",
+    );
+
     query.order_by(params.order_by, params.order_dir.into());
     query.limit(params.limit).offset(params.offset);
 
@@ -144,12 +188,9 @@ pub async fn list_pipelines(
 
     let pipelines = rows
         .iter()
-        .map(row_to_pipeline)
-        .collect::<anyhow::Result<Vec<ManagedPipeline>>>()
-        .ctx("parse pipeline")?
-        .into_iter()
-        .map(ListPipelineResponseInner::from)
-        .collect();
+        .map(row_to_list_pipeline)
+        .collect::<anyhow::Result<Vec<ListPipelineResponseInner>>>()
+        .ctx("parse pipeline")?;
 
     // count all matches, ignoring limit and offset
     let (sql, values) = total_query.build_postgres(PostgresQueryBuilder);

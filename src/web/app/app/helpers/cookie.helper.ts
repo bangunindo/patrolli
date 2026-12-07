@@ -9,24 +9,6 @@ export const cookieHelper = {
 		return match ? decodeURIComponent(match[3]) : null
 	},
 
-	set(name: string, value: string, days?: number, path = '/'): void {
-		if (typeof document === 'undefined') return
-		let expires = ''
-		if (days) {
-			const date = new Date()
-			date.setTime(date.getTime() + days * 24 * 60 * 60 * 1000)
-			expires = '; expires=' + date.toUTCString()
-		}
-		const isSecure = typeof window !== 'undefined' && window.location?.protocol === 'https:'
-		const secFlag = isSecure ? '; Secure' : ''
-		document.cookie = `${name}=${encodeURIComponent(value || '')}${expires}; path=${path}; SameSite=Lax${secFlag}`
-	},
-
-	remove(name: string, path = '/'): void {
-		if (typeof document === 'undefined') return
-		document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=${path};`
-	},
-
 	clearAll(paths: string[] = ['/', '']): void {
 		if (typeof document === 'undefined') return
 		const cookies = document.cookie.split(';')

@@ -10,12 +10,34 @@ import { useRouter } from 'vue-router'
 import { watchDebounced } from '@vueuse/core'
 import AppTable from '@/components/app/AppTable.vue'
 import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { usePipelineStore } from '@/stores/pipelines.store'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IPipelineItem } from '@@/shared/types/pipeline.type'
 
 const router = useRouter()
 const pipelineStore = usePipelineStore()
+
+const pipelineUrlSync = useUrlFilterSync(
+	{
+		name: { type: 'string' }
+	},
+	{
+		allowedSortKeys: ['name', 'status']
+	}
+)
+
+function syncUrl() {
+	pipelineUrlSync.syncToRoute({
+		filters: {
+			name: pipelineStore.filter.name
+		},
+		page: pipelineStore.pagination.currentPage,
+		limit: pipelineStore.pagination.rows,
+		order_by: pipelineStore.filter.order_by,
+		order_dir: pipelineStore.filter.order_dir
+	})
+}
 
 // Selection state for AppTable
 const selectedPipelines = ref<IPipelineItem[]>([])
@@ -114,6 +136,7 @@ function onChangePage(payload: { limit: number; offset: number; page?: number })
 	) {
 		pipelineStore.filter.limit = payload.limit
 		pipelineStore.filter.offset = payload.offset
+		syncUrl()
 		pipelineStore.fetchPipelines()
 	}
 }
@@ -121,25 +144,54 @@ function onChangePage(payload: { limit: number; offset: number; page?: number })
 function onSort(payload: { key?: string; order?: 'asc' | 'desc' | null }) {
 	pipelineStore.filter.order_by = (payload.key as any) ?? undefined
 	pipelineStore.filter.order_dir = payload.order ?? undefined
-
+	syncUrl()
 	pipelineStore.fetchPipelines()
 }
+
+let lastFetchedName = pipelineStore.filter.name ?? ''
+
+const hasActiveFilter = computed(() => Boolean(pipelineStore.filter.name?.trim()))
 
 async function onFilter() {
 	pipelineStore.pagination.currentPage = 1
 	pipelineStore.filter.offset = 0
+	syncUrl()
 	pipelineStore.fetchPipelines()
 }
 
+function resetFilter() {
+	pipelineStore.filter.name = undefined
+	lastFetchedName = ''
+	onFilter()
+}
+
+function applyRouteState(parsed: ReturnType<typeof pipelineUrlSync.readFromRoute>) {
+	pipelineStore.filter.name = parsed.filters.name
+	lastFetchedName = parsed.filters.name ?? ''
+	pipelineStore.pagination.currentPage = parsed.page
+	pipelineStore.pagination.rows = parsed.limit
+	pipelineStore.filter.limit = parsed.limit
+	pipelineStore.filter.offset = (parsed.page - 1) * parsed.limit
+	pipelineStore.filter.order_by = parsed.order_by as any
+	pipelineStore.filter.order_dir = parsed.order_dir
+}
+
+pipelineUrlSync.watchExternalRouteChange((parsed) => {
+	applyRouteState(parsed)
+	pipelineStore.fetchPipelines()
+})
+
 onMounted(() => {
-	pipelineStore.pagination.currentPage = 1
-	pipelineStore.filter.offset = 0
+	applyRouteState(pipelineUrlSync.readFromRoute())
 	pipelineStore.fetchPipelines()
 })
 
 watchDebounced(
 	() => pipelineStore.filter.name,
-	async () => {
+	async (newName) => {
+		const normalized = (newName ?? '').trim()
+		if (normalized === lastFetchedName) return
+		lastFetchedName = normalized
 		onFilter()
 	},
 	{
@@ -233,12 +285,16 @@ async function onDeleteConfirm() {
 </script>
 
 <template>
-	<div class="flex flex-col gap-4 w-full">
+	<div class="flex flex-col gap-4 w-full lg:min-h-0">
 		<!-- Toolbar: Search & Bulk Actions -->
-		<div class="flex flex-col md:flex-row md:items-center justify-between gap-3 w-full">
-			<div class="flex flex-row items-center gap-2 w-full md:w-auto">
+		<div
+			class="shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-3 w-full"
+		>
+			<div
+				class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full md:flex-1"
+			>
 				<!-- Search -->
-				<div class="relative w-full sm:w-80">
+				<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
 					<UiIcon
 						name="magnify"
 						size="18px"
@@ -250,6 +306,17 @@ async function onDeleteConfirm() {
 						class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
 					/>
 				</div>
+
+				<UiButton
+					v-if="hasActiveFilter"
+					variant="ghost"
+					size="sm"
+					class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
+					@click="resetFilter"
+				>
+					<UiIcon name="close" size="16px" />
+					<span>Reset</span>
+				</UiButton>
 			</div>
 
 			<!-- Bulk Actions Toolbar (Figma Design) -->
@@ -305,12 +372,15 @@ async function onDeleteConfirm() {
 				columns: headerTable,
 				data: pipelineStore.pipelines,
 				loading: pipelineStore.loading.table,
+				hasError: Boolean(pipelineStore.error),
 				pagination: pipelineStore.pagination
 			}"
 			v-model:selected="selectedPipelines"
 			selection-key="id"
 			use-selection
 			use-action
+			:sort-key="pipelineStore.filter.order_by ?? null"
+			:sort-order="pipelineStore.filter.order_dir ?? null"
 			@update:sort="onSort"
 			@update:page="onChangePage"
 		>

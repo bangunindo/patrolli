@@ -5,19 +5,55 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
+import appHelper from '@/app/helpers/app.helper'
+import { useFilterModel } from '@/composables/useFilterModel'
+import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useEndpointsStore } from '@/stores/endpoints.store'
+import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
 import { FormMode } from '@@/shared/types/app.type'
-import type { IEndpoint } from '@@/shared/types/endpoint.type'
+import { EndpointType, type IEndpoint } from '@@/shared/types/endpoint.type'
 import { watchDebounced } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 
+import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import ModalDetail from '@/components/configuration/endpoint/ModalDetail.vue'
 import ModalEndpointForm from '@/components/configuration/endpoint/ModalForm.vue'
 import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
 
+const route = useRoute()
 const endpointsStore = useEndpointsStore()
+
+const endpointUrlSync = useUrlFilterSync(
+	{
+		name: { type: 'string' },
+		adm_status: { type: 'number', allowed: [0, 1] },
+		types: { type: 'string[]', allowed: Object.values(EndpointType) },
+		host_ids: { type: 'string[]' }
+	},
+	{
+		allowedSortKeys: ['name', 'adm_status']
+	}
+)
+
+function syncUrl() {
+	endpointUrlSync.syncToRoute({
+		filters: {
+			name: endpointsStore.filter.name,
+			adm_status: endpointsStore.filter.adm_status,
+			types: endpointsStore.filter.types,
+			host_ids: endpointsStore.filter.host_ids
+		},
+		page: endpointsStore.pagination.currentPage,
+		limit: endpointsStore.pagination.rows,
+		order_by: endpointsStore.filter.order_by,
+		order_dir: endpointsStore.filter.order_dir
+	})
+}
+
+const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
 const { endpoints, endpointModalShow } = storeToRefs(endpointsStore)
 
@@ -54,8 +90,16 @@ function onChangePage(payload: { limit: number; offset: number; page: number }) 
 	) {
 		endpointsStore.filter.limit = payload.limit
 		endpointsStore.filter.offset = payload.offset
-		endpointsStore.fetchEndpoints()
+		syncUrl()
+		endpointsStore.fetchEndpoints(getClusterUrls())
 	}
+}
+
+function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null }) {
+	endpointsStore.filter.order_by = payload.key ?? undefined
+	endpointsStore.filter.order_dir = payload.order ?? undefined
+	syncUrl()
+	endpointsStore.fetchEndpoints(getClusterUrls())
 }
 
 function toggleModalDetail(endpoint: IEndpoint | null = null) {
@@ -75,21 +119,86 @@ async function onDelete() {
 		clusterUrl ? [clusterUrl] : undefined
 	)
 	showModalDelete.value = false
-	endpointsStore.fetchEndpoints()
+	endpointsStore.fetchEndpoints(getClusterUrls())
 }
 
-onMounted(() => {
+let lastFetchedName = endpointsStore.filter.name ?? ''
+
+const hasActiveFilter = computed(
+	() =>
+		Boolean(endpointsStore.filter.name?.trim()) ||
+		endpointsStore.filter.adm_status !== undefined ||
+		(endpointsStore.filter.types?.length ?? 0) > 0 ||
+		(endpointsStore.filter.host_ids?.length ?? 0) > 0
+)
+
+function onFilter() {
+	lastFetchedName = (endpointsStore.filter.name ?? '').trim()
 	endpointsStore.pagination.currentPage = 1
 	endpointsStore.filter.offset = 0
-	endpointsStore.fetchEndpoints()
+	syncUrl()
+	endpointsStore.fetchEndpoints(getClusterUrls())
+}
+
+const { statusModel, arrayModel } = useFilterModel(endpointsStore.filter, onFilter)
+const selectedStatus = statusModel()
+const selectedTypes = arrayModel<EndpointType>('types')
+const selectedHostIds = arrayModel('host_ids')
+
+function onSearchHosts(query: string) {
+	endpointsStore.fetchHosts(getClusterUrls(), query, endpointsStore.filter.host_ids)
+}
+
+function resetFilter() {
+	endpointsStore.filter.name = undefined
+	lastFetchedName = ''
+	endpointsStore.filter.adm_status = undefined
+	endpointsStore.filter.types = undefined
+	endpointsStore.filter.host_ids = undefined
+	onFilter()
+}
+
+function applyRouteState(parsed: ReturnType<typeof endpointUrlSync.readFromRoute>) {
+	endpointsStore.filter.name = parsed.filters.name
+	lastFetchedName = parsed.filters.name ?? ''
+	endpointsStore.filter.adm_status = parsed.filters.adm_status
+	endpointsStore.filter.types = parsed.filters.types as EndpointType[] | undefined
+	endpointsStore.filter.host_ids = parsed.filters.host_ids
+	endpointsStore.pagination.currentPage = parsed.page
+	endpointsStore.pagination.rows = parsed.limit
+	endpointsStore.filter.limit = parsed.limit
+	endpointsStore.filter.offset = (parsed.page - 1) * parsed.limit
+	endpointsStore.filter.order_by = parsed.order_by
+	endpointsStore.filter.order_dir = parsed.order_dir
+}
+
+endpointUrlSync.watchExternalRouteChange((parsed) => {
+	applyRouteState(parsed)
+	const urls = getClusterUrls()
+	endpointsStore.fetchEndpoints(urls)
+	if (parsed.filters.host_ids?.length) {
+		endpointsStore.fetchHosts(urls, undefined, parsed.filters.host_ids)
+	}
+})
+
+onMounted(() => {
+	const parsed = endpointUrlSync.readFromRoute()
+	applyRouteState(parsed)
+	const urls = getClusterUrls()
+	endpointsStore.fetchEndpoints(urls)
+	endpointsStore.fetchHosts(urls, undefined, parsed.filters.host_ids)
 })
 
 watchDebounced(
 	() => endpointsStore.filter.name,
-	async () => {
+	async (newName) => {
+		const normalized = (newName ?? '').trim()
+		if (normalized === lastFetchedName) return
+		lastFetchedName = normalized
 		endpointsStore.pagination.currentPage = 1
 		endpointsStore.filter.offset = 0
-		endpointsStore.fetchEndpoints()
+		syncUrl()
+		endpointsStore.fetchEndpoints(getClusterUrls())
 	},
 	{
 		debounce: 500
@@ -98,9 +207,11 @@ watchDebounced(
 </script>
 
 <template>
-	<div class="w-full space-y-4">
-		<div class="flex flex-col sm:flex-row items-center justify-between gap-3 w-full">
-			<div class="relative w-full sm:w-80">
+	<div class="w-full flex flex-col gap-4 lg:min-h-0">
+		<div
+			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
+		>
+			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
 				<UiIcon
 					name="magnify"
 					size="18px"
@@ -112,6 +223,52 @@ watchDebounced(
 					class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
 				/>
 			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedStatus"
+					placeholder="All Status"
+					:options="ADM_STATUS_OPTIONS"
+					clearable
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedTypes"
+					placeholder="All Types"
+					:options="endpointsStore.selection.types"
+					:max-visible-tags="1"
+					multiple
+					clearable
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedHostIds"
+					placeholder="All Hosts"
+					:options="endpointsStore.selection.hosts"
+					sub-label-key="cluster_name"
+					:max-visible-tags="1"
+					multiple
+					remote
+					:loading="endpointsStore.loading.hosts"
+					clearable
+					@search="onSearchHosts"
+				/>
+			</div>
+
+			<UiButton
+				v-if="hasActiveFilter"
+				variant="ghost"
+				size="sm"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
+				@click="resetFilter"
+			>
+				<UiIcon name="close" size="16px" />
+				<span>Reset</span>
+			</UiButton>
 		</div>
 
 		<AppTable
@@ -119,9 +276,13 @@ watchDebounced(
 				columns: headerTable,
 				data: endpoints,
 				loading: endpointsStore.loading.table,
+				hasError: Boolean(endpointsStore.error),
 				pagination: endpointsStore.pagination
 			}"
+			:sort-key="endpointsStore.filter.order_by ?? null"
+			:sort-order="endpointsStore.filter.order_dir ?? null"
 			@update:page="onChangePage"
+			@update:sort="onSort"
 		>
 			<template #col.name="prop">
 				<div class="font-semibold">{{ prop.data.name }}</div>
@@ -182,6 +343,19 @@ watchDebounced(
 							>
 								<UiIcon name="pencil-outline" size="16px" />
 								<span>Edit Endpoint</span>
+							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="cursor-pointer gap-2"
+								@click="
+									endpointsStore.toggleEndpointModalForm(
+										true,
+										FormMode.CLONE,
+										prop.data
+									)
+								"
+							>
+								<UiIcon name="content-copy" size="16px" />
+								<span>Clone Endpoint</span>
 							</UiDropdownMenuItem>
 							<UiDropdownMenuSeparator />
 							<UiDropdownMenuItem

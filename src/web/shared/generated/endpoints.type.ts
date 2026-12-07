@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.5
+ * OpenAPI spec version: 0.1.0-beta.16
  */
 import * as zod from 'zod'
 
@@ -25,6 +25,12 @@ export const listEndpointsQueryLimitMin = 0
 export const listEndpointsQueryOffsetMin = 0
 
 export const ListEndpointsQueryParams = zod.object({
+	adm_status: zod
+		.int()
+		.optional()
+		.describe(
+			'Filter by stored administrative status, not effective status. 0 = disabled, 1 = enabled. Omitted or empty values impose no restriction.'
+		),
 	host_ids: zod.array(zod.uuid()).optional(),
 	endpoint_ids: zod.array(zod.uuid()).optional(),
 	name: zod.string().optional(),

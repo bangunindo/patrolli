@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.5
+ * OpenAPI spec version: 0.1.0-beta.16
  */
 import * as zod from 'zod'
 
@@ -1260,6 +1260,15 @@ export const Http = zod.object({
 export type Http = zod.input<typeof Http>
 export type HttpOutput = zod.output<typeof Http>
 
+export const IcmpEndpoint = zod
+	.object({
+		address: zod.string()
+	})
+	.describe('A host to ping: an IP address or a hostname, without a port.')
+
+export type IcmpEndpoint = zod.input<typeof IcmpEndpoint>
+export type IcmpEndpointOutput = zod.output<typeof IcmpEndpoint>
+
 export const EndpointConfig = zod.union([
 	zod.object({
 		config: SnmpV1,
@@ -1276,6 +1285,10 @@ export const EndpointConfig = zod.union([
 	zod.object({
 		config: Http,
 		type: zod.enum(['http'])
+	}),
+	zod.object({
+		config: IcmpEndpoint,
+		type: zod.enum(['icmp'])
 	})
 ])
 
@@ -1330,8 +1343,27 @@ export const ListenerItemMatchStrategy = zod.union([
 export type ListenerItemMatchStrategy = zod.input<typeof ListenerItemMatchStrategy>
 export type ListenerItemMatchStrategyOutput = zod.output<typeof ListenerItemMatchStrategy>
 
+export const ListenerItemUnforwarded = zod
+	.enum(['process', 'passthrough', 'drop'])
+	.describe(
+		"What a node does with a row of this item when another node monitors the\nitem's host and the row is not forwarded to that node: the listener has\n`disable_cluster_forwarding`, or the row could not be handed over (the\nowner is unreachable, or this node's forwarder queue took no more)."
+	)
+
+export type ListenerItemUnforwarded = zod.input<typeof ListenerItemUnforwarded>
+export type ListenerItemUnforwardedOutput = zod.output<typeof ListenerItemUnforwarded>
+
+export const listenerExpectEveryMin = 0
+
 export const Listener = zod.object({
-	match_strategy: ListenerItemMatchStrategy.optional()
+	expect_every: zod
+		.int()
+		.min(listenerExpectEveryMin)
+		.nullish()
+		.describe(
+			"The longest this item's source may stay quiet, in seconds, like an\ninterval `schedule`. Past it the item reads as `stale`, and the rows\nthat end the silence log how long it lasted. Unset (the default): the\nitem is never stale, however long it hears nothing."
+		),
+	match_strategy: ListenerItemMatchStrategy.optional(),
+	unforwarded: ListenerItemUnforwarded.optional()
 })
 
 export type Listener = zod.input<typeof Listener>
@@ -1743,6 +1775,48 @@ export const PrometheusScrape = zod.object({
 export type PrometheusScrape = zod.input<typeof PrometheusScrape>
 export type PrometheusScrapeOutput = zod.output<typeof PrometheusScrape>
 
+export const IpVersion = zod.enum(['any', 'v4', 'v6'])
+
+export type IpVersion = zod.input<typeof IpVersion>
+export type IpVersionOutput = zod.output<typeof IpVersion>
+
+export const icmpItemCountDefault = 3
+export const icmpItemCountMin = 0
+
+export const icmpItemIntervalDefault = 200
+export const icmpItemIntervalMin = 0
+
+export const icmpItemPayloadSizeDefault = 56
+export const icmpItemPayloadSizeMin = 0
+
+export const IcmpItem = zod
+	.object({
+		count: zod
+			.int()
+			.min(icmpItemCountMin)
+			.default(icmpItemCountDefault)
+			.describe('Echo requests per check, at most 100.'),
+		interval: zod
+			.int()
+			.min(icmpItemIntervalMin)
+			.default(icmpItemIntervalDefault)
+			.describe('Time between two echo requests, in milliseconds.'),
+		ip_version: IpVersion.optional().describe(
+			'Which address family of a hostname target to ping.'
+		),
+		payload_size: zod
+			.int()
+			.min(icmpItemPayloadSizeMin)
+			.default(icmpItemPayloadSizeDefault)
+			.describe('Bytes of payload after the ICMP header, at most 1400.')
+	})
+	.describe(
+		"Ping the endpoint's host `count` times, `interval` apart, and report\nreachability, loss, round-trip time and jitter.\n\nEvery echo request must be answered within the item's `timeout`, which\ntherefore has to cover `interval × (count − 1)` plus 200 ms."
+	)
+
+export type IcmpItem = zod.input<typeof IcmpItem>
+export type IcmpItemOutput = zod.output<typeof IcmpItem>
+
 export const ItemConfig = zod.union([
 	zod.object({
 		config: Listener,
@@ -1763,11 +1837,77 @@ export const ItemConfig = zod.union([
 	zod.object({
 		config: PrometheusScrape,
 		type: zod.enum(['prometheus_scrape'])
+	}),
+	zod.object({
+		config: IcmpItem,
+		type: zod.enum(['icmp'])
 	})
 ])
 
 export type ItemConfig = zod.input<typeof ItemConfig>
 export type ItemConfigOutput = zod.output<typeof ItemConfig>
+
+export const itemRetryClampToScheduleDefault = true
+export const itemRetryInitialIntervalDefault = 30000
+export const itemRetryInitialIntervalMin = 0
+
+export const itemRetryJitterDefault = 0
+export const itemRetryMaxIntervalDefault = 0
+export const itemRetryMaxIntervalMin = 0
+
+export const itemRetryMaxRetriesDefault = 2
+export const itemRetryMaxRetriesMin = 0
+
+export const itemRetryMultiplierDefault = 1
+
+export const ItemRetry = zod
+	.object({
+		clamp_to_schedule: zod
+			.boolean()
+			.default(itemRetryClampToScheduleDefault)
+			.describe(
+				"Give a retry up when it would run at or after the item's next\nscheduled check: the item reads as failing and that scheduled check is\nits next attempt. With `false` the retry is taken anyway, and the item\nis off its schedule for as long as it retries."
+			),
+		initial_interval: zod
+			.int()
+			.min(itemRetryInitialIntervalMin)
+			.default(itemRetryInitialIntervalDefault)
+			.describe(
+				'Milliseconds between a failed check and its first retry. Omitted or 0\ntakes the default of 30000.'
+			),
+		jitter: zod
+			.number()
+			.default(itemRetryJitterDefault)
+			.describe(
+				'How far each wait is randomized, as a ratio of it either way: 0.2\nspreads it over ±20%. At least 0, below 1.'
+			),
+		max_interval: zod
+			.int()
+			.min(itemRetryMaxIntervalMin)
+			.default(itemRetryMaxIntervalDefault)
+			.describe(
+				'Milliseconds; the longest wait between two attempts. 0 (the default)\nis no cap.'
+			),
+		max_retries: zod
+			.int()
+			.min(itemRetryMaxRetriesMin)
+			.default(itemRetryMaxRetriesDefault)
+			.describe(
+				'Retries after the first failed attempt, at most 255. 0 never retries:\na failed check waits for its next scheduled one.'
+			),
+		multiplier: zod
+			.number()
+			.default(itemRetryMultiplierDefault)
+			.describe(
+				'Growth of the wait from one retry to the next, at least 1. Omitted or 0\ntakes the default of 1, a fixed interval.'
+			)
+	})
+	.describe(
+		'How a monitor item retries a check that failed in a way worth retrying:\nup to `max_retries` more attempts, the first `initial_interval` after the\nfailure, each wait growing by `multiplier` up to `max_interval`.\n\nThe defaults are two retries 30 seconds apart.'
+	)
+
+export type ItemRetry = zod.input<typeof ItemRetry>
+export type ItemRetryOutput = zod.output<typeof ItemRetry>
 
 export const createHostItemRequestAdmStatusDefault = 1
 export const createHostItemRequestFlagsDefault = 0
@@ -1780,6 +1920,12 @@ export const CreateHostItemRequest = zod.object({
 	labels: zod.unknown(),
 	listener_id: zod.uuid().nullish(),
 	name: zod.string(),
+	retry: zod
+		.union([
+			ItemRetry.describe('How a failed check is retried. Null takes the defaults.'),
+			zod.null()
+		])
+		.optional(),
 	schedule: zod.string(),
 	timeout_ms: zod.int()
 })
@@ -1800,6 +1946,12 @@ export const CreateHostItemResponse = zod.object({
 	labels: zod.unknown(),
 	listener_id: zod.uuid().nullish(),
 	name: zod.string(),
+	retry: zod
+		.union([
+			ItemRetry.describe('How a failed check is retried. Null takes the defaults.'),
+			zod.null()
+		])
+		.optional(),
 	schedule: zod.string(),
 	timeout_ms: zod.int().default(createHostItemResponseTimeoutMsDefault)
 })
@@ -2010,6 +2162,7 @@ export type LogModuleOutput = zod.output<typeof LogModule>
 export const internalLogsListenerBufferSizeDefault = 10000
 export const internalLogsListenerBufferSizeMin = 0
 
+export const internalLogsListenerEnableThrottleDefault = false
 export const internalLogsListenerExcludeDefault = []
 export const internalLogsListenerIncludeDefault = []
 export const internalLogsListenerLevelDefault = 'info'
@@ -2022,6 +2175,12 @@ export const InternalLogsListener = zod
 			.default(internalLogsListenerBufferSizeDefault)
 			.describe(
 				'Events held between capture and this listener; beyond it events are\ndropped and counted, never waited for.'
+			),
+		enable_throttle: zod
+			.boolean()
+			.default(internalLogsListenerEnableThrottleDefault)
+			.describe(
+				'Rate-limit repeats of one event (same level, target, message and field\nvalues), as the logger does for its own output. Off by default: every\noccurrence is exported and `buffer_size` is the only bound on a burst.\nIndependent of `global.logger.disable_throttle`.'
 			),
 		exclude: zod
 			.array(zod.string())
@@ -2631,6 +2790,14 @@ export const CreateTemplateItemRequest = zod.object({
 	flags: zod.int().default(createTemplateItemRequestFlagsDefault),
 	labels: zod.unknown(),
 	name: zod.string(),
+	retry: zod
+		.union([
+			ItemRetry.describe(
+				"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+			),
+			zod.null()
+		])
+		.optional(),
 	schedule: zod.string(),
 	timeout_ms: zod.int().default(createTemplateItemRequestTimeoutMsDefault)
 })
@@ -2649,6 +2816,14 @@ export const CreateTemplateItemResponse = zod.object({
 	item_id: zod.uuid(),
 	labels: zod.unknown(),
 	name: zod.string(),
+	retry: zod
+		.union([
+			ItemRetry.describe(
+				"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+			),
+			zod.null()
+		])
+		.optional(),
 	schedule: zod.string(),
 	timeout_ms: zod.int().default(createTemplateItemResponseTimeoutMsDefault)
 })
@@ -2735,7 +2910,7 @@ export type EdgeData = zod.input<typeof EdgeData>
 export type EdgeDataOutput = zod.output<typeof EdgeData>
 
 export const EndpointKind = zod
-	.enum(['snmp_v1', 'snmp_v2c', 'snmp_v3', 'http'])
+	.enum(['snmp_v1', 'snmp_v2c', 'snmp_v3', 'http', 'icmp'])
 	.describe('Auto-generated discriminant enum variants')
 
 export type EndpointKind = zod.input<typeof EndpointKind>
@@ -2763,6 +2938,14 @@ export const ErrorBody = zod.object({
 
 export type ErrorBody = zod.input<typeof ErrorBody>
 export type ErrorBodyOutput = zod.output<typeof ErrorBody>
+
+export const ExecuteNowResponse = zod.object({
+	item_id: zod.uuid(),
+	node_id: zod.uuid()
+})
+
+export type ExecuteNowResponse = zod.input<typeof ExecuteNowResponse>
+export type ExecuteNowResponseOutput = zod.output<typeof ExecuteNowResponse>
 
 export const FailureKind = zod.enum([
 	'timeout',
@@ -2911,7 +3094,7 @@ export type GetPipelineGraphResponse = zod.input<typeof GetPipelineGraphResponse
 export type GetPipelineGraphResponseOutput = zod.output<typeof GetPipelineGraphResponse>
 
 export const ItemKind = zod
-	.enum(['listener', 'snmp', 'snmp_walk', 'dummy', 'prometheus_scrape'])
+	.enum(['listener', 'snmp', 'snmp_walk', 'dummy', 'prometheus_scrape', 'icmp'])
 	.describe('Auto-generated discriminant enum variants')
 
 export type ItemKind = zod.input<typeof ItemKind>
@@ -3381,7 +3564,9 @@ export type StatsSnapshot = zod.input<typeof StatsSnapshot>
 export type StatsSnapshotOutput = zod.output<typeof StatsSnapshot>
 
 export const ItemsStatsResponse = zod.object({
-	since: zod.iso.datetime({ offset: true }),
+	since: zod.iso
+		.datetime({ offset: true })
+		.describe("When this item's counters started on the node that holds it."),
 	snapshot: StatsSnapshot
 })
 
@@ -3413,13 +3598,32 @@ export const ItemSchema = zod.object({
 	resolved_config_embed: zod.unknown().optional(),
 	resolved_name: zod.string().nullish(),
 	resolved_outputs: zod.array(zod.uuid().nullable()).nullish(),
+	resolved_retry: zod
+		.union([
+			ItemRetry.describe('What applies after template inheritance; null is the defaults.'),
+			zod.null()
+		])
+		.optional(),
 	resolved_schedule: zod.string().nullish(),
 	resolved_timeout_ms: zod.int().nullish(),
+	retry: zod
+		.union([
+			ItemRetry.describe('What this item sets itself: null takes the defaults, or inherits.'),
+			zod.null()
+		])
+		.optional(),
 	root_item_id: zod.uuid(),
 	root_template_id: zod.uuid().nullish(),
 	root_template_name: zod.string().nullish(),
 	schedule: zod.string().nullish(),
-	stats: zod.union([ItemsStatsResponse, zod.null()]).optional(),
+	stats: zod
+		.union([
+			ItemsStatsResponse.describe(
+				'Deprecated. Use `\/ws\/v1\/items\/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint.'
+			),
+			zod.null()
+		])
+		.optional(),
 	template_id: zod.uuid().nullish(),
 	template_item_id: zod.uuid().nullish(),
 	template_name: zod.string().nullish(),
@@ -3777,13 +3981,32 @@ export const ListItemResponseInner = zod.object({
 	resolved_adm_status: zod.int().nullish(),
 	resolved_name: zod.string().nullish(),
 	resolved_outputs: zod.array(zod.uuid().nullable()).nullish(),
+	resolved_retry: zod
+		.union([
+			ItemRetry.describe('What applies after template inheritance; null is the defaults.'),
+			zod.null()
+		])
+		.optional(),
 	resolved_schedule: zod.string().nullish(),
 	resolved_timeout_ms: zod.int().nullish(),
+	retry: zod
+		.union([
+			ItemRetry.describe('What this item sets itself: null takes the defaults, or inherits.'),
+			zod.null()
+		])
+		.optional(),
 	root_item_id: zod.uuid(),
 	root_template_id: zod.uuid().nullish(),
 	root_template_name: zod.string().nullish(),
 	schedule: zod.string().nullish(),
-	stats: zod.union([ItemsStatsResponse, zod.null()]).optional(),
+	stats: zod
+		.union([
+			ItemsStatsResponse.describe(
+				'Deprecated. Use `\/ws\/v1\/items\/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint.'
+			),
+			zod.null()
+		])
+		.optional(),
 	template_id: zod.uuid().nullish(),
 	template_item_id: zod.uuid().nullish(),
 	template_item_name: zod.string().nullish(),
@@ -3867,10 +4090,12 @@ export type ListNodesResponseOutput = zod.output<typeof ListNodesResponse>
 export const ListPipelineResponseInner = zod.object({
 	adm_status: zod.int(),
 	created_at: zod.iso.datetime({ offset: true }),
+	host_count: zod.int(),
 	last_updated: zod.iso.datetime({ offset: true }),
 	name: zod.string(),
 	owner_user_id: zod.uuid().nullish(),
 	pipeline_id: zod.uuid(),
+	sink_count: zod.int(),
 	visibility: zod.int()
 })
 
@@ -4157,6 +4382,14 @@ export const ResponseDataCreateHostItemResponse = zod
 				labels: zod.unknown(),
 				listener_id: zod.uuid().nullish(),
 				name: zod.string(),
+				retry: zod
+					.union([
+						ItemRetry.describe(
+							'How a failed check is retried. Null takes the defaults.'
+						),
+						zod.null()
+					])
+					.optional(),
 				schedule: zod.string(),
 				timeout_ms: zod
 					.int()
@@ -4302,6 +4535,14 @@ export const ResponseDataCreateTemplateItemResponse = zod
 				item_id: zod.uuid(),
 				labels: zod.unknown(),
 				name: zod.string(),
+				retry: zod
+					.union([
+						ItemRetry.describe(
+							"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+						),
+						zod.null()
+					])
+					.optional(),
 				schedule: zod.string(),
 				timeout_ms: zod
 					.int()
@@ -4366,6 +4607,24 @@ export const ResponseDataCreateUserResponse = zod
 
 export type ResponseDataCreateUserResponse = zod.input<typeof ResponseDataCreateUserResponse>
 export type ResponseDataCreateUserResponseOutput = zod.output<typeof ResponseDataCreateUserResponse>
+
+export const responseDataExecuteNowResponseStatusCodeMin = 0
+
+export const ResponseDataExecuteNowResponse = zod
+	.object({
+		data: zod
+			.object({
+				item_id: zod.uuid(),
+				node_id: zod.uuid()
+			})
+			.optional(),
+		status_code: zod.int().min(responseDataExecuteNowResponseStatusCodeMin),
+		success: zod.boolean()
+	})
+	.describe('Successful response')
+
+export type ResponseDataExecuteNowResponse = zod.input<typeof ResponseDataExecuteNowResponse>
+export type ResponseDataExecuteNowResponseOutput = zod.output<typeof ResponseDataExecuteNowResponse>
 
 export const responseDataGetPipelineGraphResponseStatusCodeMin = 0
 
@@ -4563,13 +4822,36 @@ export const ResponseDataItemSchema = zod
 				resolved_config_embed: zod.unknown().optional(),
 				resolved_name: zod.string().nullish(),
 				resolved_outputs: zod.array(zod.uuid().nullable()).nullish(),
+				resolved_retry: zod
+					.union([
+						ItemRetry.describe(
+							'What applies after template inheritance; null is the defaults.'
+						),
+						zod.null()
+					])
+					.optional(),
 				resolved_schedule: zod.string().nullish(),
 				resolved_timeout_ms: zod.int().nullish(),
+				retry: zod
+					.union([
+						ItemRetry.describe(
+							'What this item sets itself: null takes the defaults, or inherits.'
+						),
+						zod.null()
+					])
+					.optional(),
 				root_item_id: zod.uuid(),
 				root_template_id: zod.uuid().nullish(),
 				root_template_name: zod.string().nullish(),
 				schedule: zod.string().nullish(),
-				stats: zod.union([ItemsStatsResponse, zod.null()]).optional(),
+				stats: zod
+					.union([
+						ItemsStatsResponse.describe(
+							'Deprecated. Use `\/ws\/v1\/items\/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint.'
+						),
+						zod.null()
+					])
+					.optional(),
 				template_id: zod.uuid().nullish(),
 				template_item_id: zod.uuid().nullish(),
 				template_name: zod.string().nullish(),
@@ -4872,12 +5154,20 @@ export const ResponseDataUpdateAppliedTemplateItemRequest = zod
 				labels: zod.unknown(),
 				listener_id: zod.uuid().nullish(),
 				name: zod.string().nullish(),
+				retry: zod
+					.union([
+						ItemRetry.describe(
+							"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+						),
+						zod.null()
+					])
+					.optional(),
 				schedule: zod.string().nullish(),
 				timeout_ms: zod.int().nullish()
 			})
 			.optional()
 			.describe(
-				'An applied template item inherits name, schedule, timeout_ms and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.'
+				'An applied template item inherits name, schedule, timeout_ms, retry and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.'
 			),
 		status_code: zod.int().min(responseDataUpdateAppliedTemplateItemRequestStatusCodeMin),
 		success: zod.boolean()
@@ -4934,6 +5224,14 @@ export const ResponseDataUpdateHostItemRequest = zod
 				labels: zod.unknown(),
 				listener_id: zod.uuid().nullish(),
 				name: zod.string(),
+				retry: zod
+					.union([
+						ItemRetry.describe(
+							'How a failed check is retried. Null takes the defaults.'
+						),
+						zod.null()
+					])
+					.optional(),
 				schedule: zod.string(),
 				timeout_ms: zod.int()
 			})
@@ -4986,6 +5284,14 @@ export const ResponseDataUpdateItemRequest = zod
 				labels: zod.unknown(),
 				listener_id: zod.uuid().nullish(),
 				name: zod.string().nullish(),
+				retry: zod
+					.union([
+						ItemRetry.describe(
+							"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+						),
+						zod.null()
+					])
+					.optional(),
 				schedule: zod.string().nullish(),
 				timeout_ms: zod.int().nullish()
 			})
@@ -5100,12 +5406,20 @@ export const ResponseDataUpdateTemplateItemRequest = zod
 				flags: zod.int().default(responseDataUpdateTemplateItemRequestDataFlagsDefault),
 				labels: zod.unknown(),
 				name: zod.string().nullish(),
+				retry: zod
+					.union([
+						ItemRetry.describe(
+							"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+						),
+						zod.null()
+					])
+					.optional(),
 				schedule: zod.string().nullish(),
 				timeout_ms: zod.int().nullish()
 			})
 			.optional()
 			.describe(
-				'A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override.'
+				"A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override. retry\nis optional on both: null is the defaults on a root template item, and the\nlinked item's on the other."
 			),
 		status_code: zod.int().min(responseDataUpdateTemplateItemRequestStatusCodeMin),
 		success: zod.boolean()
@@ -5266,11 +5580,19 @@ export const UpdateAppliedTemplateItemRequest = zod
 		labels: zod.unknown(),
 		listener_id: zod.uuid().nullish(),
 		name: zod.string().nullish(),
+		retry: zod
+			.union([
+				ItemRetry.describe(
+					"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+				),
+				zod.null()
+			])
+			.optional(),
 		schedule: zod.string().nullish(),
 		timeout_ms: zod.int().nullish()
 	})
 	.describe(
-		'An applied template item inherits name, schedule, timeout_ms and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.'
+		'An applied template item inherits name, schedule, timeout_ms, retry and config from\nthe template item it is derived from. Any of those fields that is provided\noverrides the inherited value, and any field left null keeps inheriting.'
 	)
 
 export type UpdateAppliedTemplateItemRequest = zod.input<typeof UpdateAppliedTemplateItemRequest>
@@ -5313,6 +5635,12 @@ export const UpdateHostItemRequest = zod.object({
 	labels: zod.unknown(),
 	listener_id: zod.uuid().nullish(),
 	name: zod.string(),
+	retry: zod
+		.union([
+			ItemRetry.describe('How a failed check is retried. Null takes the defaults.'),
+			zod.null()
+		])
+		.optional(),
 	schedule: zod.string(),
 	timeout_ms: zod.int()
 })
@@ -5354,6 +5682,14 @@ export const UpdateItemRequest = zod.object({
 	labels: zod.unknown(),
 	listener_id: zod.uuid().nullish(),
 	name: zod.string().nullish(),
+	retry: zod
+		.union([
+			ItemRetry.describe(
+				"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+			),
+			zod.null()
+		])
+		.optional(),
 	schedule: zod.string().nullish(),
 	timeout_ms: zod.int().nullish()
 })
@@ -5513,11 +5849,19 @@ export const UpdateTemplateItemRequest = zod
 		flags: zod.int().default(updateTemplateItemRequestFlagsDefault),
 		labels: zod.unknown(),
 		name: zod.string().nullish(),
+		retry: zod
+			.union([
+				ItemRetry.describe(
+					"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
+				),
+				zod.null()
+			])
+			.optional(),
 		schedule: zod.string().nullish(),
 		timeout_ms: zod.int().nullish()
 	})
 	.describe(
-		'A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override.'
+		"A root template item owns its values, so name, schedule, timeout_ms and\nconfig are mandatory. A template item linked from another template inherits\nthem, so they are optional there and only need to be set to override. retry\nis optional on both: null is the defaults on a root template item, and the\nlinked item's on the other."
 	)
 
 export type UpdateTemplateItemRequest = zod.input<typeof UpdateTemplateItemRequest>

@@ -4,7 +4,7 @@
 
 use super::snmp;
 use crate::{common, payload};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use async_snmp::Oid;
 use cron::Schedule as CronSchedule;
 use serde::{Deserialize, Serialize};
@@ -73,7 +73,7 @@ impl Config {
 // TODO: CronSchedule is big, measured at 624 Bytes (many BTreeSet), we should either:
 //  - Interned CronSchedule, and use Arc<CronSchedule> instead
 //  - Look for alternative data structures to present CronSchedule
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Schedule {
     Cron(Box<CronSchedule>),
     Interval(Duration),
@@ -111,7 +111,10 @@ pub struct Item {
     pub listener_id: Option<Uuid>,
     #[serde(default = "default_timeout", with = "common::serde::duration_millis")]
     pub timeout: Duration,
-    // TODO: customize retry behavior and delay. retry: fixed and backoff
+    /// How a failed check of a monitor item is retried. A listener item has
+    /// no checks, so nothing reads it there.
+    #[serde(default)]
+    pub retry: Retry,
     #[serde(default)]
     pub processors: SmallVec<[Uuid; 4]>,
     #[serde(flatten)]
@@ -119,29 +122,53 @@ pub struct Item {
 }
 
 impl Item {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        id: Uuid,
-        name: SmolStr,
-        endpoint_id: Option<Uuid>,
-        host_id: Uuid,
-        schedule: Schedule,
-        listener_id: Option<Uuid>,
-        timeout: Duration,
-        processors: Vec<Uuid>,
-        config: Config,
-    ) -> Self {
+    /// An item with what it cannot do without. Everything else starts at its
+    /// default (no endpoint, no listener, no processors, the default
+    /// schedule, timeout and retry) and is set with the `with_*` methods.
+    pub fn new(id: Uuid, name: SmolStr, host_id: Uuid, config: Config) -> Self {
         Self {
             id,
             name,
-            endpoint_id,
+            endpoint_id: None,
             host_id,
-            schedule,
-            listener_id,
-            timeout,
-            processors: processors.into(),
+            schedule: default_schedule(),
+            listener_id: None,
+            timeout: default_timeout(),
+            retry: Retry::default(),
+            processors: SmallVec::new(),
             config,
         }
+    }
+
+    pub fn with_endpoint_id(mut self, endpoint_id: Option<Uuid>) -> Self {
+        self.endpoint_id = endpoint_id;
+        self
+    }
+
+    pub fn with_listener_id(mut self, listener_id: Option<Uuid>) -> Self {
+        self.listener_id = listener_id;
+        self
+    }
+
+    pub fn with_schedule(mut self, schedule: Schedule) -> Self {
+        self.schedule = schedule;
+        self
+    }
+
+    /// Zero takes the default, once validated.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    pub fn with_retry(mut self, retry: Retry) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    pub fn with_processors(mut self, processors: Vec<Uuid>) -> Self {
+        self.processors = processors.into();
+        self
     }
 
     pub fn validate(&mut self) -> Result<()> {
@@ -153,6 +180,7 @@ impl Item {
         if self.timeout.is_zero() {
             self.timeout = default_timeout();
         }
+        self.retry.validate()?;
         self.config.validate()?;
         if let Config::Icmp(icmp) = &self.config {
             let needed = icmp.min_timeout();
@@ -172,6 +200,131 @@ impl Item {
 
 fn default_timeout() -> Duration {
     Duration::from_secs(1)
+}
+
+/// How a monitor item retries a check that failed in a way worth retrying:
+/// up to `max_retries` more attempts, the first `initial_interval` after the
+/// failure, each wait growing by `multiplier` up to `max_interval`.
+///
+/// The defaults are two retries 30 seconds apart.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, ToSchema)]
+#[serde(default, deny_unknown_fields)]
+#[schema(as = ItemRetry)]
+pub struct Retry {
+    /// Milliseconds between a failed check and its first retry. Omitted or 0
+    /// takes the default of 30000.
+    #[serde(with = "common::serde::duration_millis")]
+    #[schema(value_type = u64, default = 30000)]
+    pub initial_interval: Duration,
+    /// Retries after the first failed attempt, at most 255. 0 never retries:
+    /// a failed check waits for its next scheduled one.
+    #[schema(default = 2)]
+    pub max_retries: u32,
+    /// Growth of the wait from one retry to the next, at least 1. Omitted or 0
+    /// takes the default of 1, a fixed interval.
+    #[schema(default = 1.0)]
+    pub multiplier: f64,
+    /// Milliseconds; the longest wait between two attempts. 0 (the default)
+    /// is no cap.
+    #[serde(with = "common::serde::duration_millis")]
+    #[schema(value_type = u64, default = 0)]
+    pub max_interval: Duration,
+    /// How far each wait is randomized, as a ratio of it either way: 0.2
+    /// spreads it over ±20%. At least 0, below 1.
+    #[schema(default = 0.0)]
+    pub jitter: f64,
+    /// Give a retry up when it would run at or after the item's next
+    /// scheduled check: the item reads as failing and that scheduled check is
+    /// its next attempt. With `false` the retry is taken anyway, and the item
+    /// is off its schedule for as long as it retries.
+    #[schema(default = true)]
+    pub clamp_to_schedule: bool,
+}
+
+fn default_retry_initial_interval() -> Duration {
+    Duration::from_secs(30)
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            initial_interval: default_retry_initial_interval(),
+            max_retries: 2,
+            multiplier: 1.0,
+            max_interval: Duration::ZERO,
+            jitter: 0.0,
+            clamp_to_schedule: true,
+        }
+    }
+}
+
+impl Retry {
+    /// What the item stats can count, in a `u8`.
+    pub const MAX_RETRIES: u32 = u8::MAX as u32;
+    /// No wait is longer than this, whatever the settings multiply out to.
+    const LONGEST: Duration = Duration::from_hours(24 * 365);
+
+    pub fn validate(&mut self) -> Result<()> {
+        if self.initial_interval.is_zero() {
+            self.initial_interval = default_retry_initial_interval();
+        }
+        if self.multiplier == 0.0 {
+            self.multiplier = 1.0;
+        }
+        if !(self.multiplier.is_finite() && self.multiplier >= 1.0) {
+            bail!(
+                "retry multiplier must be at least 1, got {}",
+                self.multiplier
+            );
+        }
+        if self.max_retries > Self::MAX_RETRIES {
+            bail!(
+                "retry max_retries must not exceed {}, got {}",
+                Self::MAX_RETRIES,
+                self.max_retries
+            );
+        }
+        if !self.max_interval.is_zero() && self.max_interval < self.initial_interval {
+            bail!(
+                "retry max_interval ({}ms) is shorter than initial_interval ({}ms)",
+                self.max_interval.as_millis(),
+                self.initial_interval.as_millis()
+            );
+        }
+        if !(self.jitter >= 0.0 && self.jitter < 1.0) {
+            bail!(
+                "retry jitter must be at least 0 and below 1, got {}",
+                self.jitter
+            );
+        }
+        Ok(())
+    }
+
+    /// The wait before retry number `retry` (the first is 1). `spread` places
+    /// it within the jitter, from -1 (shortest) to 1 (longest): see
+    /// [`Retry::random_spread`].
+    ///
+    /// Expects a validated `self`.
+    pub fn delay(&self, retry: u32, spread: f64) -> Duration {
+        let longest = if self.max_interval.is_zero() {
+            Self::LONGEST
+        } else {
+            self.max_interval.min(Self::LONGEST)
+        };
+        let exponent = retry.saturating_sub(1).min(i32::MAX as u32) as i32;
+        let secs = self.initial_interval.as_secs_f64()
+            * self.multiplier.powi(exponent)
+            * (1.0 + spread.clamp(-1.0, 1.0) * self.jitter);
+        // Infinite once the multiplier has overflowed, which is the longest too.
+        Duration::try_from_secs_f64(secs).map_or(longest, |delay| delay.min(longest))
+    }
+
+    /// A `spread` for [`Retry::delay`]. One draw serves every item of a
+    /// failed batch check, so items that share their retry settings come back
+    /// in the same scheduler tick and are batched again.
+    pub fn random_spread() -> f64 {
+        rand::random_range(-1.0..=1.0)
+    }
 }
 
 fn default_schedule() -> Schedule {
@@ -437,10 +590,36 @@ pub enum ListenerItemMatchStrategy {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Listener {
-    #[serde(default)]
     pub match_strategy: ListenerItemMatchStrategy,
+    /// The longest this item's source may stay quiet, in seconds, like an
+    /// interval `schedule`. Past it the item reads as `stale`, and the rows
+    /// that end the silence log how long it lasted. Unset (the default): the
+    /// item is never stale, however long it hears nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expect_every: Option<u64>,
+    pub unforwarded: ListenerItemUnforwarded,
+}
+
+/// What a node does with a row of this item when another node monitors the
+/// item's host and the row is not forwarded to that node: the listener has
+/// `disable_cluster_forwarding`, or the row could not be handed over (the
+/// owner is unreachable, or this node's forwarder queue took no more).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Display, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ListenerItemUnforwarded {
+    /// It runs the item's processors on the node that received it. That node
+    /// holds neither the host nor its endpoints, so the row carries their ids
+    /// without the names, and the item's ingest statistics do not count it.
+    #[default]
+    Process,
+    /// It skips the processors and goes to the sinks that have no `inputs`,
+    /// naming only its item (`patrolli.item.id`).
+    Passthrough,
+    /// It is dropped, and counted in the listener's dropped records.
+    Drop,
 }
 
 impl Listener {
@@ -448,16 +627,19 @@ impl Listener {
         if let ListenerItemMatchStrategy::SourceIps(ips) = &mut self.match_strategy {
             ips.sort_unstable();
         }
+        if self.expect_every == Some(0) {
+            return Err(anyhow!(
+                "expect_every must be at least 1 second, leave it out to disable"
+            ));
+        }
         Ok(())
     }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct PrometheusScrape {
-    #[serde(default)]
     pub stream: bool,
-    #[serde(default)]
     pub accept_protobuf: bool,
 }
 
@@ -493,26 +675,20 @@ impl IpVersion {
 /// Every echo request must be answered within the item's `timeout`, which
 /// therefore has to cover `interval × (count − 1)` plus 200 ms.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 #[schema(as = IcmpItem)]
 pub struct Icmp {
     /// Echo requests per check, at most 100.
-    #[serde(default = "default_icmp_count")]
     #[schema(default = 3)]
     pub count: u16,
     /// Time between two echo requests, in milliseconds.
-    #[serde(
-        default = "default_icmp_interval",
-        with = "crate::common::serde::duration_millis"
-    )]
+    #[serde(with = "crate::common::serde::duration_millis")]
     #[schema(value_type = u64, default = 200)]
     pub interval: Duration,
     /// Bytes of payload after the ICMP header, at most 1400.
-    #[serde(default = "default_icmp_payload_size")]
     #[schema(default = 56)]
     pub payload_size: u16,
     /// Which address family of a hostname target to ping.
-    #[serde(default)]
     pub ip_version: IpVersion,
 }
 
@@ -524,8 +700,15 @@ fn default_icmp_interval() -> Duration {
     Duration::from_millis(200)
 }
 
-fn default_icmp_payload_size() -> u16 {
-    56
+impl Default for Icmp {
+    fn default() -> Self {
+        Self {
+            count: default_icmp_count(),
+            interval: default_icmp_interval(),
+            payload_size: 56,
+            ip_version: IpVersion::default(),
+        }
+    }
 }
 
 impl Icmp {
@@ -590,6 +773,48 @@ mod tests {
     }
 
     #[test]
+    fn unforwarded_defaults_to_process() {
+        let parse = |v| serde_json::from_value::<Listener>(v).unwrap();
+        assert_eq!(
+            parse(serde_json::json!({})).unforwarded,
+            ListenerItemUnforwarded::Process
+        );
+        for (text, want) in [
+            ("process", ListenerItemUnforwarded::Process),
+            ("passthrough", ListenerItemUnforwarded::Passthrough),
+            ("drop", ListenerItemUnforwarded::Drop),
+        ] {
+            let item = parse(serde_json::json!({ "unforwarded": text }));
+            assert_eq!(item.unforwarded, want);
+            assert_eq!(
+                serde_json::to_value(&item).unwrap()["unforwarded"],
+                serde_json::json!(text)
+            );
+        }
+        serde_json::from_value::<Listener>(serde_json::json!({ "unforwarded": "keep" }))
+            .unwrap_err();
+    }
+
+    #[test]
+    fn expect_every_is_optional_and_never_zero() {
+        let parse = |value| serde_json::from_value::<Listener>(value).unwrap();
+        let mut unset = parse(serde_json::json!({}));
+        assert_eq!(unset.expect_every, None);
+        unset.validate().unwrap();
+        assert_eq!(
+            serde_json::to_value(&unset).unwrap().get("expect_every"),
+            None
+        );
+
+        let mut set = parse(serde_json::json!({ "expect_every": 300 }));
+        assert_eq!(set.expect_every, Some(300));
+        set.validate().unwrap();
+
+        let mut zero = parse(serde_json::json!({ "expect_every": 0 }));
+        assert!(zero.validate().is_err());
+    }
+
+    #[test]
     fn max_unknown_oids_per_row_defaults_to_off() {
         let conf = walk(json!({"oids": [{"oid": "1.3.6.1.2.1.2.2.1.1"}]}));
         assert_eq!(conf.max_unknown_oids_per_row, None);
@@ -610,6 +835,93 @@ mod tests {
             "max_unknown_oids_per_row": 1,
         }));
         assert!(conf.validate().is_ok());
+    }
+
+    fn retry(value: serde_json::Value) -> Result<Retry> {
+        let mut retry: Retry = serde_json::from_value(value)?;
+        retry.validate()?;
+        Ok(retry)
+    }
+
+    #[test]
+    fn retry_defaults_to_two_retries_thirty_seconds_apart() {
+        let conf = retry(json!({})).unwrap();
+        assert_eq!(conf, Retry::default());
+        assert_eq!(conf.max_retries, 2);
+        assert!(conf.clamp_to_schedule);
+        for n in 1..=2 {
+            assert_eq!(conf.delay(n, 1.0), Duration::from_secs(30));
+        }
+        // zeroes read as "unset" for the interval and the multiplier
+        let zeroed = retry(json!({"initial_interval": 0, "multiplier": 0})).unwrap();
+        assert_eq!(zeroed, Retry::default());
+    }
+
+    #[test]
+    fn retry_rejects_what_it_cannot_pace() {
+        for bad in [
+            json!({"multiplier": 0.5}),
+            json!({"max_retries": 256}),
+            json!({"initial_interval": 2000, "max_interval": 1000}),
+            json!({"jitter": 1.0}),
+            json!({"jitter": -0.1}),
+            json!({"interval": 1000}),
+        ] {
+            assert!(retry(bad.clone()).is_err(), "{bad}");
+        }
+        assert!(retry(json!({"max_retries": 0})).is_ok());
+        assert!(retry(json!({"max_retries": 255, "jitter": 0.99})).is_ok());
+    }
+
+    #[test]
+    fn retry_delay_grows_to_the_cap() {
+        let conf = retry(json!({
+            "initial_interval": 1000,
+            "multiplier": 2.0,
+            "max_interval": 5000,
+            "max_retries": 10,
+        }))
+        .unwrap();
+        let delays: Vec<u64> = (1..=4).map(|n| conf.delay(n, 0.0).as_secs()).collect();
+        assert_eq!(delays, [1, 2, 4, 5]);
+    }
+
+    #[test]
+    fn retry_delay_survives_an_overflowing_multiplier() {
+        let conf = retry(json!({"multiplier": 1e300, "max_retries": 255})).unwrap();
+        assert_eq!(conf.delay(255, 1.0), Retry::LONGEST);
+        let capped = retry(json!({"multiplier": 1e300, "max_interval": 60000})).unwrap();
+        assert_eq!(capped.delay(255, 1.0), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn retry_jitter_spreads_the_delay_either_way() {
+        let conf = retry(json!({"initial_interval": 10000, "jitter": 0.2})).unwrap();
+        assert_eq!(conf.delay(1, -1.0), Duration::from_secs(8));
+        assert_eq!(conf.delay(1, 0.0), Duration::from_secs(10));
+        assert_eq!(conf.delay(1, 1.0), Duration::from_secs(12));
+        for _ in 0..100 {
+            let delay = conf.delay(1, Retry::random_spread());
+            assert!((Duration::from_secs(8)..=Duration::from_secs(12)).contains(&delay));
+        }
+    }
+
+    #[test]
+    fn retry_sits_next_to_the_schedule_on_an_item() {
+        let item: Item = serde_json::from_value(json!({
+            "id": Uuid::now_v7(),
+            "name": "ping",
+            "endpoint_id": Uuid::now_v7(),
+            "host_id": Uuid::now_v7(),
+            "listener_id": null,
+            "retry": {"max_retries": 0, "clamp_to_schedule": false},
+            "type": "icmp",
+            "config": {},
+        }))
+        .unwrap();
+        assert_eq!(item.retry.max_retries, 0);
+        assert!(!item.retry.clamp_to_schedule);
+        assert_eq!(item.retry.initial_interval, Duration::from_secs(30));
     }
 
     fn icmp_item(timeout_ms: u64, config: serde_json::Value) -> Result<Item> {

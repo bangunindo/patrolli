@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script setup lang="ts">
 import { formatUtcDate } from '@/app/helpers/date.helper'
 import AppTable from '@/components/app/AppTable.vue'
+import { buildRouteWithCluster } from '@/composables/useClusterUrlSync'
 import { useClusterStore } from '@/stores/cluster.store'
 import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -47,7 +48,7 @@ const headerTable = [
 const emits = defineEmits(['navtoHost'])
 
 const navigateToHosts = (data) => {
-	router.push(`/configuration/host?monitored_by=${data.node_id}`)
+	router.push(buildRouteWithCluster('/configuration/host', { monitored_by: data.node_id }))
 	emits('navtoHost')
 }
 
@@ -70,7 +71,7 @@ const getStatusColor = (status: string) => {
 </script>
 
 <template>
-	<div class="w-full mt-4">
+	<div class="w-full flex flex-col lg:min-h-0">
 		<AppTable
 			v-bind="{
 				columns: headerTable,
