@@ -8,6 +8,10 @@ import { defineConfig } from "vitepress";
 
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
+    // Served at https://patrolli.io/docs/. Baked into every page and bundle at build time.
+    base: "/docs/",
+    // Links carry no ".html"; nginx.conf maps them back to the files.
+    cleanUrls: true,
     title: "Patrolli",
     description: "Modernizing your legacy monitoring system",
     locales: {
