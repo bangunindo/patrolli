@@ -10,6 +10,7 @@ import AppTable from '@/components/app/AppTable.vue'
 import { useUsersStore } from '@/stores/users.store'
 import { useAppStore } from '@/stores/app.store'
 import appHelper from '@/app/helpers/app.helper'
+import { formatUtcDate } from '@/app/helpers/date.helper'
 import type { IUserRecord } from '@@/shared/types/user.type'
 import { storeToRefs } from 'pinia'
 
@@ -96,15 +97,6 @@ const getAvatarBg = (username: string): string => {
 	}
 	const index = Math.abs(hash) % colors.length
 	return colors[index]
-}
-
-const formatDate = (isoString?: string | null): string => {
-	if (!isoString) return '-'
-	try {
-		return new Date(isoString).toLocaleString()
-	} catch {
-		return isoString
-	}
 }
 
 const onPagination = (payload: { limit: number; offset: number; page: number }) => {
@@ -222,7 +214,7 @@ const onDelete = (user: IUserRecord) => {
 			<!-- LAST UPDATED column -->
 			<template #col.last_updated="{ data }">
 				<span class="text-xs text-gray-600 dark:text-gray-400">
-					{{ formatDate(data.last_updated) }}
+					{{ formatUtcDate(data.last_updated) }}
 				</span>
 			</template>
 

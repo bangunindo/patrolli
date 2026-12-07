@@ -38,7 +38,7 @@ const totalDroppedFormatted = computed(() => props.totalDropped.toLocaleString()
 
 const sinceFormatted = computed(() => {
 	if (!props.since) return null
-	return formatUtcDateTimeWithRelative(props.since, 'dd MMM yyyy, HH:mm:ss', null as any)
+	return formatUtcDateTimeWithRelative(props.since, undefined, '') || null
 })
 </script>
 

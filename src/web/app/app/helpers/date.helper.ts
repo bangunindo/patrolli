@@ -4,6 +4,8 @@
 
 import { format, formatDistanceToNow, differenceInMinutes, addMinutes, isValid } from 'date-fns'
 
+export const DEFAULT_DATE_TIME_FORMAT = 'yyyy-MM-dd HH:mm:ss'
+
 /**
  * Parses any incoming date string / timestamp / Date object and ensures
  * it is treated as UTC if no timezone is specified.
@@ -53,12 +55,12 @@ export function parseUtcDate(input: string | number | Date | null | undefined): 
  * Formats a UTC date string/timestamp into local browser time.
  *
  * @param date UTC date input
- * @param formatPattern date-fns format string (default: 'dd MMM yyyy HH:mm:ss')
+ * @param formatPattern date-fns format string (default: 'yyyy-MM-dd HH:mm:ss')
  * @param fallback Fallback string if date is null or invalid (default: '-')
  */
 export function formatUtcDate(
 	date: string | number | Date | null | undefined,
-	formatPattern = 'dd MMM yyyy HH:mm:ss',
+	formatPattern = DEFAULT_DATE_TIME_FORMAT,
 	fallback = '-'
 ): string {
 	const parsed = parseUtcDate(date)
@@ -83,15 +85,15 @@ export function formatUtcRelative(
 
 /**
  * Formats a UTC date with both local date-time and relative time in parentheses.
- * Example: "21 Aug 2026, 12:11:00 (5 minutes ago)"
+ * Example: "2026-08-21 12:11:00 (5 minutes ago)"
  *
  * @param date UTC date input
- * @param formatPattern date-fns format string (default: 'dd MMM yyyy, HH:mm:ss')
+ * @param formatPattern date-fns format string (default: 'yyyy-MM-dd HH:mm:ss')
  * @param fallback Fallback string if date is null or invalid (default: '—')
  */
 export function formatUtcDateTimeWithRelative(
 	date: string | number | Date | null | undefined,
-	formatPattern = 'dd MMM yyyy, HH:mm:ss',
+	formatPattern = DEFAULT_DATE_TIME_FORMAT,
 	fallback = '—'
 ): string {
 	const parsed = parseUtcDate(date)

@@ -16,6 +16,7 @@ import type { IGroupProcessorItem } from '@/stores/pipeline.builder.store'
 import { useAppStore } from '@/stores/app.store'
 import { AppWebSocket } from '@/app/services/websocket.service'
 import appHelper from '@/app/helpers/app.helper'
+import { formatUtcTime } from '@/app/helpers/date.helper'
 
 interface ICapturedRecord {
 	id: number
@@ -201,8 +202,7 @@ function appendCapturedRecord(data: any) {
 		statusType = 'warning'
 	}
 
-	const now = new Date()
-	const timeStr = now.toTimeString().split(' ')[0] || '00:00:00'
+	const timeStr = formatUtcTime(new Date(), undefined, '00:00:00')
 
 	capturedRecords.value.push({
 		id: ++recordSeq,

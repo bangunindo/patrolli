@@ -6,6 +6,7 @@ import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import pipelinesApi from '@/app/api/pipelines.api'
 import appHelper from '@/app/helpers/app.helper'
+import { formatUtcDate } from '@/app/helpers/date.helper'
 import {
 	createHostsPaginatedResource,
 	createSinksPaginatedResource
@@ -190,9 +191,7 @@ export const usePipelineStore = defineStore(
 							visibility: item.visibility,
 							assignedHostsCount: item.host_count ?? hostIds.length,
 							assignedSinksCount: item.sink_count ?? sinkIds.length,
-							lastUpdate: item.last_updated
-								? new Date(item.last_updated).toLocaleString()
-								: 'Just now',
+							lastUpdate: formatUtcDate(item.last_updated, undefined, 'Just now'),
 							assignedHosts: hostIds,
 							assignedSinks: sinkIds,
 							createdAt: item.created_at,
