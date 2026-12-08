@@ -354,6 +354,27 @@ hostsStore.$onAction((context) => {
 					<span v-else class="text-muted-foreground">-</span>
 				</template>
 
+				<template #col.monitored_by_node_name="prop">
+					<div
+						v-if="prop.data.monitored_by_node_name || prop.data.monitored_by"
+						class="flex items-center gap-1.5"
+					>
+						<span>{{
+							prop.data.monitored_by_node_name || prop.data.monitored_by
+						}}</span>
+						<UiBadge
+							v-if="prop.data.sticky_monitored_by"
+							variant="secondary"
+							class="text-[11px] px-1.5 py-0 gap-1 font-normal"
+							title="Sticky node assignment"
+						>
+							<UiIcon name="pin" size="12px" class="text-sky-600 dark:text-sky-400" />
+							<span>Sticky</span>
+						</UiBadge>
+					</div>
+					<span v-else class="text-muted-foreground">-</span>
+				</template>
+
 				<template #col.action="prop">
 					<div class="flex flex-row justify-end">
 						<UiDropdownMenu>

@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.16
+ * OpenAPI spec version: 0.1.0-beta.17
  */
 import * as zod from 'zod'
 
@@ -12,10 +12,12 @@ import {
 	CreateTemplateItemRequest,
 	ItemExclusivity,
 	ItemKind,
+	ItemState,
 	ResponseDataCreateHostItemResponse,
 	ResponseDataCreateTemplateItemResponse,
 	ResponseDataExecuteNowResponse,
 	ResponseDataItemSchema,
+	ResponseDataListItemByStateResponse,
 	ResponseDataListItemResponse,
 	ResponseDataTupleUnit,
 	ResponseDataUpdateAppliedTemplateItemRequest,
@@ -113,6 +115,74 @@ export const ListItemsQueryParams = zod.object({
 })
 
 export const ListItemsResponse = ResponseDataListItemResponse
+
+/**
+ * Only the node that monitors an item knows its state, so this list is answered by the
+ * nodes, not the database: they filter and order the items, and the database only supplies
+ * the rows of the page. Items no node monitors (disabled items, template items, items of a
+ * host no node is assigned to) are in no state and never match. `stats` is never filled.
+ * @summary List items by their current state
+ */
+export const listItemsByStateQueryLimitMax = 10000
+
+export const listItemsByStateQueryOffsetMin = 0
+export const listItemsByStateQueryOffsetMax = 99999
+
+export const ListItemsByStateQueryParams = zod.object({
+	states: zod
+		.array(ItemState)
+		.describe(
+			'Return the items that are in one of these states right now: the state their statistics\nshow, `stale` included.'
+		),
+	monitored_by: zod.uuid().optional().describe('If specified, only ask the node with this ID.'),
+	item_ids: zod.array(zod.uuid()).optional(),
+	name: zod
+		.string()
+		.optional()
+		.describe('Matches a part of the resolved name, whatever the case.'),
+	host_ids: zod
+		.array(zod.uuid())
+		.optional()
+		.describe('If specified, only return items of the specified host IDs.'),
+	endpoint_ids: zod
+		.array(zod.uuid())
+		.optional()
+		.describe(
+			'If specified, only return items that are associated with the specified endpoint IDs'
+		),
+	listener_ids: zod
+		.array(zod.uuid())
+		.optional()
+		.describe(
+			'If specified, only return items that are associated with the specified listener IDs'
+		),
+	processor_id: zod
+		.uuid()
+		.optional()
+		.describe('If specified, only return items that outputs to the specified processor ID'),
+	types: zod
+		.array(ItemKind)
+		.optional()
+		.describe('If specified, only return items that are of the specified types'),
+	limit: zod.int().min(1).max(listItemsByStateQueryLimitMax).optional(),
+	offset: zod
+		.int()
+		.min(listItemsByStateQueryOffsetMin)
+		.max(listItemsByStateQueryOffsetMax)
+		.optional()
+		.describe(
+			'`offset + limit` cannot exceed 100000. Page with `after_item_id` to go further.'
+		),
+	order_dir: zod.enum(['asc', 'desc']).optional().describe('The direction of the item IDs.'),
+	after_item_id: zod
+		.uuid()
+		.optional()
+		.describe(
+			'Return the items that follow this item ID in the requested direction, instead of\nskipping `offset` items. Take it from `next_after_item_id` of the page before. Cannot\nbe combined with a non-zero `offset`.'
+		)
+})
+
+export const ListItemsByStateResponse = ResponseDataListItemByStateResponse
 
 /**
  * @summary Create an item for a host

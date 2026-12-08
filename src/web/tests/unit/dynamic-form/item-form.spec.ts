@@ -548,7 +548,12 @@ describe('Item DynamicZodForm Integration', () => {
 		vm.form.config.type = 'icmp'
 		await flushPromises()
 
-		expect(vm.form.config.config).toEqual({ count: 3, interval: 200, payload_size: 56 })
+		expect(vm.form.config.config).toEqual({
+			count: 3,
+			interval: 200,
+			ip_version: 'any',
+			payload_size: 56
+		})
 		expect(vm.form.config.config.oid).toBeUndefined()
 	})
 
@@ -610,6 +615,7 @@ describe('Item DynamicZodForm Integration', () => {
 		expect(submitted.payload.config.config).toEqual({
 			count: 4,
 			interval: 250,
+			ip_version: 'any',
 			payload_size: 64
 		})
 	})
