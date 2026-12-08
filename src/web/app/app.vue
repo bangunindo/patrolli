@@ -8,7 +8,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 import 'vue-sonner/style.css'
 import { toast } from 'vue-sonner'
 import ModalConfirmation from '@/components/modal/ModalConfirmation.vue'
-import ModalForm from '@/components/modal/ModalForm.vue'
 import AppSplashLoader from '@/components/app/loading/AppSplashLoader.vue'
 import { useAppStore } from '@/stores/app.store'
 import { storeToRefs } from 'pinia'
@@ -64,7 +63,6 @@ watch(
 			</NuxtLayout>
 
 			<div id="app-modal">
-				<ModalForm class="transition-all" />
 				<ModalConfirmation class="transition-all" />
 			</div>
 

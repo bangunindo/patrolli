@@ -6,6 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import appHelper from '@/app/helpers/app.helper'
+import { useConfirm } from '@/composables/useConfirm'
 import { useFilterModel } from '@/composables/useFilterModel'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useEndpointsStore } from '@/stores/endpoints.store'
@@ -21,10 +22,10 @@ import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vu
 import AppTable from '@/components/app/AppTable.vue'
 import ModalDetail from '@/components/configuration/endpoint/ModalDetail.vue'
 import ModalEndpointForm from '@/components/configuration/endpoint/ModalForm.vue'
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
 
 const route = useRoute()
 const endpointsStore = useEndpointsStore()
+const { confirm } = useConfirm()
 
 const endpointUrlSync = useUrlFilterSync(
 	{
@@ -57,7 +58,6 @@ const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as str
 
 const { endpoints, endpointModalShow } = storeToRefs(endpointsStore)
 
-const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
 
 const headerTable = [
@@ -107,19 +107,26 @@ function toggleModalDetail(endpoint: IEndpoint | null = null) {
 	showModalDetail.value = !showModalDetail.value
 }
 
-function toggleModalDelete(host: IEndpoint | null = null) {
-	endpointsStore.currentEndpoint = host
-	showModalDelete.value = !showModalDelete.value
-}
+function toggleModalDelete(endpoint: IEndpoint | null = null) {
+	if (!endpoint) return
 
-async function onDelete() {
-	const clusterUrl = endpointsStore.currentEndpoint?.cluster_url
-	await endpointsStore.deleteEndpoint(
-		endpointsStore.currentEndpoint?.endpoint_id ?? '',
-		clusterUrl ? [clusterUrl] : undefined
-	)
-	showModalDelete.value = false
-	endpointsStore.fetchEndpoints(getClusterUrls())
+	void confirm({
+		title: 'Delete Endpoint',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: `Are you sure you want to delete this endpoint?\nEndpoint: ${endpoint.name}\nThis action cannot be undone.`,
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			const clusterUrl = endpoint.cluster_url
+			await endpointsStore.deleteEndpoint(
+				endpoint.endpoint_id ?? '',
+				clusterUrl ? [clusterUrl] : undefined
+			)
+			endpointsStore.fetchEndpoints(getClusterUrls())
+		}
+	})
 }
 
 let lastFetchedName = endpointsStore.filter.name ?? ''
@@ -379,14 +386,6 @@ watchDebounced(
 		:show-modal="showModalDetail"
 		:endpoint="endpointsStore.currentEndpoint ?? null"
 		@dismiss="toggleModalDetail(null)"
-	/>
-
-	<ModalConfirmationDelete
-		title="Delete Endpoint"
-		:show-modal="showModalDelete"
-		:message="`Are you sure you want to delete this endpoint?\n\nEndpoint: ${endpointsStore.currentEndpoint?.name}\n\nThis action cannot be undone.`"
-		@dismiss="showModalDelete = false"
-		@confirm="onDelete"
 	/>
 </template>
 

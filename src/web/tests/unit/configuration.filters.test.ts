@@ -129,7 +129,6 @@ const globalStubs = {
 	ModalSinkForm: { template: '<div class="modal-sink-form-stub" />' },
 	ModalTemplateForm: { template: '<div class="modal-template-form-stub" />' },
 	ModalForm: { template: '<div class="modal-form-stub" />' },
-	ModalConfirmationDelete: { template: '<div class="modal-delete-stub" />' },
 	ToggleTemplate: { template: '<div class="toggle-template-stub" />' },
 	'endpoint-table': { template: '<div class="endpoint-table-stub" />' },
 	'host-table': { template: '<div class="host-table-stub" />' },

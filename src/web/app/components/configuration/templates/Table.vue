@@ -16,7 +16,7 @@ import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalDetail from '@/components/configuration/templates/ModalDetail.vue'
 import ModalTemplateForm from '@/components/configuration/templates/ModalForm.vue'
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { FormMode } from '@@/shared/types/app.type'
 import type { ITemplate } from '@@/shared/types/template.type'
@@ -25,6 +25,7 @@ import { watchDebounced } from '@vueuse/core'
 const router = useRouter()
 
 const templatesStore = useTemplatesStore()
+const { confirm } = useConfirm()
 
 const templateUrlSync = useUrlFilterSync(
 	{
@@ -48,8 +49,6 @@ function syncUrl() {
 }
 
 const { templates } = storeToRefs(templatesStore)
-
-const showModalDelete = ref<boolean>(false)
 
 const headerTable = [
 	{
@@ -117,18 +116,25 @@ async function openTemplateDetail(templateId: string, clusterUrl?: string) {
 }
 
 function toggleModalDelete(template: ITemplate | null = null) {
-	templatesStore.currentTemplate = template
-	showModalDelete.value = !showModalDelete.value
-}
+	if (!template) return
 
-async function onDelete() {
-	const clusterUrl = templatesStore.currentTemplate?.cluster_url
-	await templatesStore.deleteTemplate(
-		templatesStore.currentTemplate?.template_id ?? '',
-		clusterUrl ? [clusterUrl] : undefined
-	)
-	showModalDelete.value = false
-	templatesStore.fetchTemplates()
+	void confirm({
+		title: 'Delete',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: `Are you sure you want to delete this template?\nTemplate: ${template.name}\nThis action cannot be undone.`,
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			const clusterUrl = template.cluster_url
+			await templatesStore.deleteTemplate(
+				template.template_id ?? '',
+				clusterUrl ? [clusterUrl] : undefined
+			)
+			templatesStore.fetchTemplates()
+		}
+	})
 }
 
 let lastFetchedName = templatesStore.filter.name ?? ''
@@ -342,14 +348,6 @@ watchDebounced(
 		:template="templatesStore.currentTemplate ?? null"
 		@dismiss="toggleModalDetail(null)"
 		@open-template="openTemplateDetail"
-	/>
-
-	<ModalConfirmationDelete
-		:show-modal="showModalDelete"
-		:message="`Are you sure you want to delete this template?\n\nTemplate: ${templatesStore.currentTemplate?.name}\n\nThis action cannot be undone.`"
-		@dismiss="showModalDelete = false"
-		@confirm="onDelete"
-		confirm-text="Delete"
 	/>
 </template>
 

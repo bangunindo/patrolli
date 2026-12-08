@@ -13,7 +13,7 @@ import BuilderCanvas from '@/components/pipeline/builder/BuilderCanvas.vue'
 import NodeConfigDrawer from '@/components/pipeline/builder/NodeConfigDrawer.vue'
 import ProcessorGroupDrawer from '@/components/pipeline/builder/ProcessorGroupDrawer.vue'
 import PreviewDataModal from '@/components/pipeline/builder/modals/PreviewDataModal.vue'
-import UnsavedChangesModal from '@/components/pipeline/builder/modals/UnsavedChangesModal.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import { useAppStore } from '@/stores/app.store'
 import { useAuthStore } from '@/stores/auth.store'
 import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
@@ -28,12 +28,43 @@ const router = useRouter()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const store = usePipelineBuildStore()
+const { confirm, confirmState, closeConfirm } = useConfirm()
 
-const showUnsavedModal = ref(false)
-const isSavingAndLeaving = ref(false)
-const pendingTargetRoute = ref<string | null>(null)
-const isPendingReload = ref(false)
 const isNavigatingAway = ref(false)
+
+async function promptUnsavedLeave(options: { targetRoute?: string; reload?: boolean }) {
+	if (confirmState.open) return
+
+	const result = await confirm({
+		title: 'Unsaved Changes',
+		badge: 'Unsaved',
+		badgeTone: 'warning',
+		description:
+			'You have unsaved changes in this pipeline builder. Would you like to save your changes before leaving?',
+		cancelText: 'Cancel',
+		secondaryText: 'Discard & Leave',
+		secondaryVariant: 'destructive-outline',
+		confirmText: 'Save & Leave',
+		confirmLoadingText: 'Saving...',
+		onConfirm: async () => await store.saveGraph()
+	})
+
+	if (result === 'confirm' || result === 'secondary') {
+		isNavigatingAway.value = true
+		if (result === 'secondary') {
+			store.isDirty = false
+		}
+		if (options.reload) {
+			if (import.meta.client) {
+				window.location.reload()
+			}
+			return
+		}
+		if (options.targetRoute) {
+			router.push(options.targetRoute)
+		}
+	}
+}
 
 function handleBeforeUnload(e: BeforeUnloadEvent) {
 	if (store.isDirty) {
@@ -49,65 +80,18 @@ function handleKeyDown(e: KeyboardEvent) {
 
 	if (isReloadShortcut && store.isDirty) {
 		e.preventDefault()
-		isPendingReload.value = true
-		showUnsavedModal.value = true
+		void promptUnsavedLeave({ reload: true })
 	}
 }
 
 onBeforeRouteLeave((to, _from, next) => {
 	if (store.isDirty && !isNavigatingAway.value) {
-		pendingTargetRoute.value = to.fullPath
-		showUnsavedModal.value = true
+		void promptUnsavedLeave({ targetRoute: to.fullPath })
 		next(false)
 		return
 	}
 	next()
 })
-
-function handleCancelLeave() {
-	showUnsavedModal.value = false
-	pendingTargetRoute.value = null
-	isPendingReload.value = false
-}
-
-function handleDiscardLeave() {
-	isNavigatingAway.value = true
-	store.isDirty = false
-	showUnsavedModal.value = false
-	if (isPendingReload.value) {
-		isPendingReload.value = false
-		if (import.meta.client) {
-			window.location.reload()
-		}
-		return
-	}
-	if (pendingTargetRoute.value) {
-		router.push(pendingTargetRoute.value)
-	}
-}
-
-async function handleSaveAndLeave() {
-	isSavingAndLeaving.value = true
-	try {
-		const success = await store.saveGraph()
-		if (success) {
-			isNavigatingAway.value = true
-			showUnsavedModal.value = false
-			if (isPendingReload.value) {
-				isPendingReload.value = false
-				if (import.meta.client) {
-					window.location.reload()
-				}
-				return
-			}
-			if (pendingTargetRoute.value) {
-				router.push(pendingTargetRoute.value)
-			}
-		}
-	} finally {
-		isSavingAndLeaving.value = false
-	}
-}
 
 onMounted(async () => {
 	if (import.meta.client) {
@@ -129,6 +113,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+	closeConfirm()
 	if (import.meta.client) {
 		window.removeEventListener('beforeunload', handleBeforeUnload)
 		window.removeEventListener('keydown', handleKeyDown)
@@ -161,14 +146,6 @@ onUnmounted(() => {
 				<NodeConfigDrawer />
 				<ProcessorGroupDrawer />
 				<PreviewDataModal />
-				<UnsavedChangesModal
-					:open="showUnsavedModal"
-					:is-saving="isSavingAndLeaving"
-					@cancel="handleCancelLeave"
-					@discard="handleDiscardLeave"
-					@save="handleSaveAndLeave"
-					@update:open="(val) => (showUnsavedModal = val)"
-				/>
 			</main>
 		</div>
 	</div>

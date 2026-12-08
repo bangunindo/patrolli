@@ -19,7 +19,7 @@ import appHelper from '@/app/helpers/app.helper'
 import { getItemExecuteDisabledReason } from '@/app/helpers/item.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
 import ModalDetail from '@/components/configuration/items/ModalDetail.vue'
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import {
 	Tooltip as UiTooltip,
 	TooltipContent as UiTooltipContent,
@@ -50,6 +50,7 @@ const emits = defineEmits(['toggleDrawer'])
 const route = useRoute()
 const router = useRouter()
 const itemsStore = useItemsStore()
+const { confirm } = useConfirm()
 
 interface RowStatsView {
 	snapshot: StatsSnapshot | null
@@ -131,7 +132,6 @@ function syncUrl() {
 	})
 }
 
-const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
 
 const getClusterUrls = (): string[] | undefined =>
@@ -223,16 +223,22 @@ async function toggleDrawer(item: IItem) {
 }
 
 function toggleModalDelete(item: IItem | null = null) {
-	itemsStore.currentItem = item
-	showModalDelete.value = !showModalDelete.value
-}
+	if (!item) return
 
-async function onDelete() {
-	const current = itemsStore.currentItem
-	const urls = current?.cluster_url ? [current.cluster_url] : getClusterUrls()
-	await itemsStore.deleteItem(current?.item_id ?? '', urls)
-	showModalDelete.value = false
-	itemsStore.fetchItems(getClusterUrls())
+	void confirm({
+		title: 'Delete',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: `Are you sure you want to delete this item?\nItem: ${item.name || item.resolved_name}\nThis action cannot be undone.`,
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			const urls = item.cluster_url ? [item.cluster_url] : getClusterUrls()
+			await itemsStore.deleteItem(item.item_id ?? '', urls)
+			itemsStore.fetchItems(getClusterUrls())
+		}
+	})
 }
 
 function navigateToItems(template: ITemplate) {
@@ -810,13 +816,6 @@ watchDebounced(
 		:prevent-close="itemsStore.executeModalShow"
 		@dismiss="toggleModalDetail(null)"
 		@execute="itemsStore.openExecuteModal($event)"
-	/>
-
-	<ModalConfirmationDelete
-		:show-modal="showModalDelete"
-		:message="`Are you sure you want to delete this item?\nItem: ${itemsStore.currentItem?.name || itemsStore.currentItem?.resolved_name}\nThis action cannot be undone.`"
-		@dismiss="showModalDelete = false"
-		@confirm="onDelete"
 	/>
 </template>
 

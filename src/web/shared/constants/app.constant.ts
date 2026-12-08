@@ -91,5 +91,18 @@ export default {
 			label: 'Templates',
 			to: '/configuration/template'
 		}
+	],
+	menuNavUserManagement: [
+		{
+			key: 'user-management',
+			label: 'User Management',
+			to: '/user-management',
+			exact: true
+		},
+		{
+			key: 'roles',
+			label: 'Role Management',
+			to: '/user-management/roles'
+		}
 	]
 }

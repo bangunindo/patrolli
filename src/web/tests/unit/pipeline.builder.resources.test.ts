@@ -68,8 +68,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 					UiButton: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
 					UiIcon: { template: '<i />' },
 					HostSelectorPopover: { template: '<div class="host-selector-stub" />' },
-					SinkSelectorPopover: { template: '<div class="sink-selector-stub" />' },
-					ModalConfirmationDelete: { template: '<div class="confirm-stub" />' }
+					SinkSelectorPopover: { template: '<div class="sink-selector-stub" />' }
 				}
 			}
 		})
@@ -389,8 +388,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 						},
 						UiIcon: { template: '<i />' },
 						HostSelectorPopover: { template: '<div />' },
-						SinkSelectorPopover: { template: '<div />' },
-						ModalConfirmationDelete: { template: '<div />' }
+						SinkSelectorPopover: { template: '<div />' }
 					}
 				}
 			})
