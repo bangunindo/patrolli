@@ -26,12 +26,9 @@ withDefaults(
 			<div
 				class="w-10 h-10 border-4 border-slate-200 dark:border-slate-800 border-t-sky-500 dark:border-t-sky-400 rounded-full animate-spin"
 			/>
-			<div class="flex flex-col items-center gap-1 text-center">
-				<span
-					class="text-sm font-bold tracking-widest text-slate-800 dark:text-slate-200 uppercase"
-				>
-					{{ title }}
-				</span>
+			<div class="flex flex-col items-center gap-2 text-center">
+				<img src="/logo-light.svg" :alt="title" class="h-5 w-auto block dark:hidden" />
+				<img src="/logo-dark.svg" :alt="title" class="h-5 w-auto hidden dark:block" />
 				<span class="text-xs text-slate-400 font-medium">
 					{{ subtitle }}
 				</span>

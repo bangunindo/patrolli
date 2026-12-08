@@ -136,11 +136,7 @@ const loginWithOidc = async () => {
 		class="w-full max-w-[480px] bg-white border border-[#E2E8F0] rounded-2xl sm:rounded-3xl lg:rounded-[24px] p-6 sm:p-8 lg:p-10 shadow-[0px_18px_42px_-12px_rgba(0,0,0,0.35)] backdrop-blur-md transition-all duration-200"
 	>
 		<div class="flex flex-col items-center mb-4">
-			<div
-				class="text-[32px] sm:text-[37.6px] font-bold leading-none tracking-[0.089em] select-none mb-3"
-			>
-				<span class="text-primary">PATR</span><span class="text-foreground">OLLI</span>
-			</div>
+			<img src="/logo-light.svg" alt="PATROLLI" class="h-6 sm:h-7 w-auto select-none mb-3" />
 			<h1
 				class="text-2xl sm:text-[18px] font-bold leading-tight text-[#0F172A] tracking-tight"
 			>
