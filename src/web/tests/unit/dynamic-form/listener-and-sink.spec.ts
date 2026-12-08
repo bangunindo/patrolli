@@ -98,10 +98,12 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 				expect(res.data.config).toEqual({
 					type: 'listener',
 					config: {
+						expect_every: null,
 						match_strategy: {
 							method: 'source_ips',
 							config: ['192.168.1.1', '10.0.0.1']
-						}
+						},
+						unforwarded: 'process'
 					}
 				})
 			}
@@ -131,9 +133,11 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 				expect(res.data.config).toEqual({
 					type: 'listener',
 					config: {
+						expect_every: null,
 						match_strategy: {
 							method: 'none'
-						}
+						},
+						unforwarded: 'process'
 					}
 				})
 			}
@@ -199,9 +203,11 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 			expect((submitted![0][0] as any).config).toEqual({
 				type: 'listener',
 				config: {
+					expect_every: null,
 					match_strategy: {
 						method: 'none'
-					}
+					},
+					unforwarded: 'process'
 				}
 			})
 		})

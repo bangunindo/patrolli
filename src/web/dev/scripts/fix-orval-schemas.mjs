@@ -27,12 +27,21 @@ const patches = [
 		replacement: '$1 as const'
 	},
 	{
+		name: 'listenerMatchStrategyDefault',
+		// Keep narrow literal type for ListenerItemMatchStrategy.default(listenerMatchStrategyDefault)
+		unpatched:
+			/(export const listenerMatchStrategyDefault = \{\s*method:\s*['"]none['"])(?!\s*as const)/,
+		patched:
+			/export const listenerMatchStrategyDefault = \{\s*method:\s*['"]none['"]\s*as const/,
+		replacement: '$1 as const'
+	},
+	{
 		name: 'ValueOwned',
 		// Zod v4 recursive union requires explicit cast to satisfy ZodType<ValueOwned>
 		unpatched:
-			/(export const ValueOwned: zod\.ZodType<ValueOwned> = zod\.union\(\[[\s\S]*?\]\))(?!\s*as unknown as zod\.ZodType<ValueOwned>)(?=\s*\n+export type ValueOwnedOutput)/,
+			/(export const ValueOwned: zod\.ZodType<ValueOwned> = zod\.union\(\[[\s\S]*?\]\))(?!\s*as unknown as zod\.ZodType<ValueOwned>);?(?=\s*\n+export type ValueOwnedOutput)/,
 		patched:
-			/export const ValueOwned: zod\.ZodType<ValueOwned> = zod\.union\(\[[\s\S]*?\]\)\s*as unknown as zod\.ZodType<ValueOwned>(?=\s*\n+export type ValueOwnedOutput)/,
+			/export const ValueOwned: zod\.ZodType<ValueOwned> = zod\.union\(\[[\s\S]*?\]\)\s*as unknown as zod\.ZodType<ValueOwned>;?(?=\s*\n+export type ValueOwnedOutput)/,
 		replacement: '$1 as unknown as zod.ZodType<ValueOwned>'
 	}
 ]

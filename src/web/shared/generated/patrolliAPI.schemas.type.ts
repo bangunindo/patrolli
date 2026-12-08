@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.16
+ * OpenAPI spec version: 0.1.0-beta.17
  */
 import * as zod from 'zod'
 
@@ -68,6 +68,12 @@ export const AttributeTable = zod.enum(['record', 'scope', 'resource'])
 export type AttributeTable = zod.input<typeof AttributeTable>
 export type AttributeTableOutput = zod.output<typeof AttributeTable>
 
+export const attributeCollectInputCastDefault = null
+export const attributeCollectInputKeyDefault = null
+export const attributeCollectInputNameDefault = null
+export const attributeCollectInputTableDefault = null
+export const attributeCollectInputValueDefault = null
+
 export const AttributeCollectInput = zod
 	.object({
 		cast: zod
@@ -77,16 +83,18 @@ export const AttributeCollectInput = zod
 				),
 				zod.null()
 			])
-			.optional(),
+			.default(attributeCollectInputCastDefault),
 		key: zod
 			.string()
 			.nullish()
+			.default(attributeCollectInputKeyDefault)
 			.describe(
 				'Dotted attribute key, matched byte for byte. A flattened array element\nis addressed by its literal index, such as `interfaces.0.ifIndex`; no\nsegment carries a special meaning. Column inputs align by parent ID,\nnever by Arrow row position; the stored key comes from the configured\nkey-column values.\n\nOmitted, the binding is pivoted and the rule must set `pivot`.'
 			),
 		name: zod
 			.string()
 			.nullish()
+			.default(attributeCollectInputNameDefault)
 			.describe(
 				'Pivoted bindings only: the normalized element name to bind when it\ndiffers from the lookup-table column name, so a column `description`\ncan be fed by the object `ifDescr`.'
 			),
@@ -97,10 +105,11 @@ export const AttributeCollectInput = zod
 				),
 				zod.null()
 			])
-			.optional(),
+			.default(attributeCollectInputTableDefault),
 		value: zod
 			.string()
 			.nullish()
+			.default(attributeCollectInputValueDefault)
 			.describe(
 				'Pivoted bindings only: the element field supplying the cell instead of\n`pivot.value`, for instance `value` to store the raw SNMP value where\nthe default is the MIB-formatted one.'
 			)
@@ -438,17 +447,21 @@ export const AttributeLookupLiteral = zod
 export type AttributeLookupLiteral = zod.input<typeof AttributeLookupLiteral>
 export type AttributeLookupLiteralOutput = zod.output<typeof AttributeLookupLiteral>
 
+export const attributeLookupMatchKeysDefault = {}
+export const attributeLookupMatchLiteralsDefault = {}
+export const attributeLookupMatchPointDefault = null
+
 export const AttributeLookupMatch = zod
 	.object({
 		keys: zod
 			.record(zod.string(), AttributeLookupInput)
-			.optional()
+			.default(attributeLookupMatchKeysDefault)
 			.describe(
 				'Lookup-table key\/partition column -> input attribute. Empty only for an\nunpartitioned prefix lookup. The prefix column is not a probe binding.'
 			),
 		literals: zod
 			.record(zod.string(), AttributeLookupLiteral)
-			.optional()
+			.default(attributeLookupMatchLiteralsDefault)
 			.describe(
 				"Lookup-table key\/partition column -> a constant every record probes\nwith, such as `vrf: global` on a route table. Parsed as the column's type\nwhen the table resolves, so `router: 192.0.2.1` binds an ip column with\nno cast. A column is bound here or in `keys`, never both, and a hash\nkey needs at least one column from `keys`."
 			),
@@ -459,7 +472,7 @@ export const AttributeLookupMatch = zod
 				),
 				zod.null()
 			])
-			.optional()
+			.default(attributeLookupMatchPointDefault)
 	})
 	.describe(
 		'Bind attributes to the index already defined by the lookup table.\n\nA hash table requires exactly its configured key columns and no `point`; a\nprefix table its partition columns (possibly none) plus `point`, which\nfinds the longest stored prefix containing that address. Bindings are\nnamed, so YAML map order does not determine tuple order.'
@@ -847,11 +860,17 @@ export const ChangePasswordRequest = zod.object({
 export type ChangePasswordRequest = zod.input<typeof ChangePasswordRequest>
 export type ChangePasswordRequestOutput = zod.output<typeof ChangePasswordRequest>
 
+export const memoryChannelChannelBufferSizeDefault = 0
 export const memoryChannelChannelBufferSizeMin = 0
 
+export const memoryChannelNonBlockingDefault = false
+
 export const MemoryChannel = zod.object({
-	channel_buffer_size: zod.int().min(memoryChannelChannelBufferSizeMin).optional(),
-	non_blocking: zod.boolean().optional()
+	channel_buffer_size: zod
+		.int()
+		.min(memoryChannelChannelBufferSizeMin)
+		.default(memoryChannelChannelBufferSizeDefault),
+	non_blocking: zod.boolean().default(memoryChannelNonBlockingDefault)
 })
 
 export type MemoryChannel = zod.input<typeof MemoryChannel>
@@ -862,42 +881,58 @@ export const OtapCompression = zod.enum(['none', 'lz4', 'zstd'])
 export type OtapCompression = zod.input<typeof OtapCompression>
 export type OtapCompressionOutput = zod.output<typeof OtapCompression>
 
+export const diskChannelChannelBufferSizeDefault = 10
 export const diskChannelChannelBufferSizeMin = 0
 
+export const diskChannelCompressionDefault = 'zstd'
+export const diskChannelMaxDiskSizeDefault = 1073741824
 export const diskChannelMaxDiskSizeMin = 0
 
+export const diskChannelMaxMemtableSizeDefault = 67108864
 export const diskChannelMaxMemtableSizeMin = 0
 
+export const diskChannelNonBlockingDefault = false
+export const diskChannelTransportOptimizedDefault = false
+export const diskChannelWorkerCountDefault = 0
 export const diskChannelWorkerCountMin = 0
+
+export const diskChannelWriteThroughDefault = false
 
 export const DiskChannel = zod.object({
 	channel_buffer_size: zod
 		.int()
 		.min(diskChannelChannelBufferSizeMin)
-		.optional()
+		.default(diskChannelChannelBufferSizeDefault)
 		.describe(
 			'Slots between the disk bridge and the consumer. A payload that finds a\nfree slot skips the disk; 0 spills whenever the consumer is busy.'
 		),
-	compression: OtapCompression.optional(),
+	compression: OtapCompression.default(diskChannelCompressionDefault),
 	max_disk_size: zod
 		.int()
 		.min(diskChannelMaxDiskSizeMin)
-		.optional()
+		.default(diskChannelMaxDiskSizeDefault)
 		.describe(
 			'Bytes of payloads (as stored, after compression) the topic holds\nbefore a send waits or, with `non_blocking`, fails; 0 is unbounded.\nNot the size of its files, which keep delivered payloads until a\ncompaction drops them.'
 		),
-	max_memtable_size: zod.int().min(diskChannelMaxMemtableSizeMin).optional(),
-	non_blocking: zod.boolean().optional(),
+	max_memtable_size: zod
+		.int()
+		.min(diskChannelMaxMemtableSizeMin)
+		.default(diskChannelMaxMemtableSizeDefault),
+	non_blocking: zod.boolean().default(diskChannelNonBlockingDefault),
 	transport_optimized: zod
 		.boolean()
-		.optional()
+		.default(diskChannelTransportOptimizedDefault)
 		.describe(
 			'Stores payloads in the OTAP transport encoding (batches sorted, ids\ndelta-encoded) before `compression`: smaller on disk, mostly for\nmetrics, for a costlier encode and decode. Payloads come back with\ntheir attributes reordered. A topic still reads what it stored with\nthe other setting.'
 		),
-	worker_count: zod.int().min(diskChannelWorkerCountMin).optional(),
+	worker_count: zod
+		.int()
+		.min(diskChannelWorkerCountMin)
+		.default(diskChannelWorkerCountDefault)
+		.describe('Omitted or 0 takes one per core.'),
 	write_through: zod
 		.boolean()
-		.optional()
+		.default(diskChannelWriteThroughDefault)
 		.describe(
 			"Every payload is written to disk before it is handed on, and its key is\ndeleted only once the sink acks it, so a crash or kill loses nothing\nthat was accepted (at-least-once: expect duplicates after one). Only\nfor a sink's channel; `channel_buffer_size` then bounds what is read\nahead of the workers, not what skips the disk."
 		)
@@ -1085,12 +1120,18 @@ export const ClickhouseTables = zod
 export type ClickhouseTables = zod.input<typeof ClickhouseTables>
 export type ClickhouseTablesOutput = zod.output<typeof ClickhouseTables>
 
+export const tlsCaCertPathDefault = null
+export const tlsCertPathDefault = null
+export const tlsInsecureSkipVerifyDefault = false
+export const tlsKeyPasswordDefault = null
+export const tlsKeyPathDefault = null
+
 export const Tls = zod.object({
-	ca_cert_path: zod.string().nullish(),
-	cert_path: zod.string().nullish(),
-	insecure_skip_verify: zod.boolean().optional(),
-	key_password: zod.union([Sensitive, zod.null()]).optional(),
-	key_path: zod.string().nullish()
+	ca_cert_path: zod.string().nullish().default(tlsCaCertPathDefault),
+	cert_path: zod.string().nullish().default(tlsCertPathDefault),
+	insecure_skip_verify: zod.boolean().default(tlsInsecureSkipVerifyDefault),
+	key_password: zod.union([Sensitive, zod.null()]).default(tlsKeyPasswordDefault),
+	key_path: zod.string().nullish().default(tlsKeyPathDefault)
 })
 
 export type Tls = zod.input<typeof Tls>
@@ -1352,18 +1393,23 @@ export const ListenerItemUnforwarded = zod
 export type ListenerItemUnforwarded = zod.input<typeof ListenerItemUnforwarded>
 export type ListenerItemUnforwardedOutput = zod.output<typeof ListenerItemUnforwarded>
 
+export const listenerExpectEveryDefault = null
 export const listenerExpectEveryMin = 0
+
+export const listenerMatchStrategyDefault = { method: 'none' as const }
+export const listenerUnforwardedDefault = 'process'
 
 export const Listener = zod.object({
 	expect_every: zod
 		.int()
 		.min(listenerExpectEveryMin)
 		.nullish()
+		.default(listenerExpectEveryDefault)
 		.describe(
 			"The longest this item's source may stay quiet, in seconds, like an\ninterval `schedule`. Past it the item reads as `stale`, and the rows\nthat end the silence log how long it lasted. Unset (the default): the\nitem is never stale, however long it hears nothing."
 		),
-	match_strategy: ListenerItemMatchStrategy.optional(),
-	unforwarded: ListenerItemUnforwarded.optional()
+	match_strategy: ListenerItemMatchStrategy.default(listenerMatchStrategyDefault),
+	unforwarded: ListenerItemUnforwarded.default(listenerUnforwardedDefault)
 })
 
 export type Listener = zod.input<typeof Listener>
@@ -1767,9 +1813,12 @@ export const Dummy = zod.object({
 export type Dummy = zod.input<typeof Dummy>
 export type DummyOutput = zod.output<typeof Dummy>
 
+export const prometheusScrapeAcceptProtobufDefault = false
+export const prometheusScrapeStreamDefault = false
+
 export const PrometheusScrape = zod.object({
-	accept_protobuf: zod.boolean().optional(),
-	stream: zod.boolean().optional()
+	accept_protobuf: zod.boolean().default(prometheusScrapeAcceptProtobufDefault),
+	stream: zod.boolean().default(prometheusScrapeStreamDefault)
 })
 
 export type PrometheusScrape = zod.input<typeof PrometheusScrape>
@@ -1786,6 +1835,7 @@ export const icmpItemCountMin = 0
 export const icmpItemIntervalDefault = 200
 export const icmpItemIntervalMin = 0
 
+export const icmpItemIpVersionDefault = 'any'
 export const icmpItemPayloadSizeDefault = 56
 export const icmpItemPayloadSizeMin = 0
 
@@ -1801,7 +1851,7 @@ export const IcmpItem = zod
 			.min(icmpItemIntervalMin)
 			.default(icmpItemIntervalDefault)
 			.describe('Time between two echo requests, in milliseconds.'),
-		ip_version: IpVersion.optional().describe(
+		ip_version: IpVersion.default(icmpItemIpVersionDefault).describe(
 			'Which address family of a hostname target to ping.'
 		),
 		payload_size: zod
@@ -1959,11 +2009,31 @@ export const CreateHostItemResponse = zod.object({
 export type CreateHostItemResponse = zod.input<typeof CreateHostItemResponse>
 export type CreateHostItemResponseOutput = zod.output<typeof CreateHostItemResponse>
 
+export const Monitoring = zod.union([
+	zod.enum(['auto']),
+	zod.object({
+		sticky: zod.object({
+			node_uuid: zod.uuid()
+		})
+	})
+])
+
+export type Monitoring = zod.input<typeof Monitoring>
+export type MonitoringOutput = zod.output<typeof Monitoring>
+
 export const createHostRequestAdmStatusDefault = 1
 
 export const CreateHostRequest = zod.object({
 	adm_status: zod.int().default(createHostRequestAdmStatusDefault),
 	labels: zod.unknown(),
+	monitoring: zod
+		.union([
+			Monitoring.describe(
+				'Omit or use `\"auto\"` for automatic assignment. Use `{\"sticky\":{\"node_uuid\":\"...\"}}`\nto assign the host to an active node and keep it there.'
+			),
+			zod.null()
+		])
+		.optional(),
 	name: zod.string()
 })
 
@@ -1978,7 +2048,8 @@ export const CreateHostResponse = zod.object({
 	labels: zod.unknown(),
 	last_updated: zod.iso.datetime({ offset: true }),
 	monitored_by: zod.uuid().nullish(),
-	name: zod.string()
+	name: zod.string(),
+	sticky_monitored_by: zod.boolean()
 })
 
 export type CreateHostResponse = zod.input<typeof CreateHostResponse>
@@ -2037,30 +2108,43 @@ export const UdpListener = zod.object({
 export type UdpListener = zod.input<typeof UdpListener>
 export type UdpListenerOutput = zod.output<typeof UdpListener>
 
+export const netflowListenerDefault = {
+	address: '0.0.0.0:2055',
+	buffer_cap: 100,
+	ip_blacklist: [],
+	ip_whitelist: [],
+	max_packet_size: 4096,
+	recv_buffer_size: 33554432,
+	spin_before_block_us: 0,
+	worker_count: 1
+}
+export const netflowMaxSourcesDefault = 10000
 export const netflowMaxSourcesMin = 0
 
+export const netflowPruneIdleAfterDefault = 3600
 export const netflowPruneIdleAfterMin = 0
 
+export const netflowPruneIntervalDefault = 300
 export const netflowPruneIntervalMin = 0
 
 export const Netflow = zod.object({
-	listener: UdpListener.optional(),
+	listener: UdpListener.default(netflowListenerDefault),
 	max_sources: zod
 		.int()
 		.min(netflowMaxSourcesMin)
-		.optional()
+		.default(netflowMaxSourcesDefault)
 		.describe(
 			'Exporter sources tracked for template state, per parser shard. The\nparser is sharded by source IP, so the process-wide ceiling is this\ntimes the shard count.'
 		),
 	prune_idle_after: zod
 		.int()
 		.min(netflowPruneIdleAfterMin)
-		.optional()
+		.default(netflowPruneIdleAfterDefault)
 		.describe('A source unseen for this long is dropped by the sweep.'),
 	prune_interval: zod
 		.int()
 		.min(netflowPruneIntervalMin)
-		.optional()
+		.default(netflowPruneIntervalDefault)
 		.describe('How often idle sources are swept out of the parser caches.')
 })
 
@@ -2081,12 +2165,27 @@ export const V3 = zod.object({
 export type V3 = zod.input<typeof V3>
 export type V3Output = zod.output<typeof V3>
 
+export const snmpTrapListenerDefault = {
+	address: '0.0.0.0:162',
+	buffer_cap: 100,
+	ip_blacklist: [],
+	ip_whitelist: [],
+	max_packet_size: 4096,
+	recv_buffer_size: 33554432,
+	spin_before_block_us: 0,
+	worker_count: 1
+}
+export const snmpTrapUseMibDefault = false
+export const snmpTrapV1Default = null
+export const snmpTrapV2cDefault = null
+export const snmpTrapV3Default = null
+
 export const SnmpTrap = zod.object({
-	listener: UdpListener.optional(),
-	use_mib: zod.boolean().optional(),
-	v1: zod.union([V1v2c, zod.null()]).optional(),
-	v2c: zod.union([V1v2c, zod.null()]).optional(),
-	v3: zod.union([V3, zod.null()]).optional()
+	listener: UdpListener.default(snmpTrapListenerDefault),
+	use_mib: zod.boolean().default(snmpTrapUseMibDefault),
+	v1: zod.union([V1v2c, zod.null()]).default(snmpTrapV1Default),
+	v2c: zod.union([V1v2c, zod.null()]).default(snmpTrapV2cDefault),
+	v3: zod.union([V3, zod.null()]).default(snmpTrapV3Default)
 })
 
 export type SnmpTrap = zod.input<typeof SnmpTrap>
@@ -2114,11 +2213,36 @@ export const SyslogListener = zod.object({
 export type SyslogListener = zod.input<typeof SyslogListener>
 export type SyslogListenerOutput = zod.output<typeof SyslogListener>
 
+export const syslogCefDefault = { enabled: true }
+export const syslogCiscoDefault = { enabled: true }
+export const syslogCiseDefault = {
+	enabled: true,
+	max_pending: 16384,
+	max_pending_bytes: 67108864,
+	max_segments: 256,
+	reassembly_timeout: 10000
+}
+export const syslogListenerDefault = {
+	idle_timeout: 600,
+	tcp: null,
+	tls: null,
+	udp: {
+		address: '0.0.0.0:514',
+		buffer_cap: 100,
+		ip_blacklist: [],
+		ip_whitelist: [],
+		max_packet_size: 65536,
+		recv_buffer_size: 33554432,
+		spin_before_block_us: 0,
+		worker_count: 1
+	}
+}
+
 export const Syslog = zod.object({
-	cef: Cef.optional(),
-	cisco: Cisco.optional(),
-	cise: Cise.optional(),
-	listener: SyslogListener.optional()
+	cef: Cef.default(syslogCefDefault),
+	cisco: Cisco.default(syslogCiscoDefault),
+	cise: Cise.default(syslogCiseDefault),
+	listener: SyslogListener.default(syslogListenerDefault)
 })
 
 export type Syslog = zod.input<typeof Syslog>
@@ -3944,6 +4068,7 @@ export const ResponseHost = zod.object({
 	monitored_by: zod.uuid().nullish(),
 	monitored_by_node_name: zod.string().nullish(),
 	name: zod.string(),
+	sticky_monitored_by: zod.boolean(),
 	templates: zod.array(ResponseHostTemplate)
 })
 
@@ -4017,6 +4142,30 @@ export const ListItemResponseInner = zod.object({
 
 export type ListItemResponseInner = zod.input<typeof ListItemResponseInner>
 export type ListItemResponseInnerOutput = zod.output<typeof ListItemResponseInner>
+
+export const listItemByStateResponseTotalMin = 0
+
+export const ListItemByStateResponse = zod.object({
+	items: zod
+		.array(ListItemResponseInner)
+		.describe(
+			'Short of `limit` before the last page when a node still holds an item the database\nno longer has.'
+		),
+	next_after_item_id: zod
+		.uuid()
+		.nullish()
+		.describe('Pass as `after_item_id` to get the next page; null when this is the last one.'),
+	total: zod
+		.int()
+		.min(listItemByStateResponseTotalMin)
+		.describe('Every match on the nodes that answered, paging left aside.'),
+	unreachable_nodes: zod
+		.array(zod.uuid())
+		.describe('Nodes that did not answer. Their items are missing from `items` and `total`.')
+})
+
+export type ListItemByStateResponse = zod.input<typeof ListItemByStateResponse>
+export type ListItemByStateResponseOutput = zod.output<typeof ListItemByStateResponse>
 
 export const listItemResponseTotalMin = 0
 
@@ -4420,7 +4569,8 @@ export const ResponseDataCreateHostResponse = zod
 				labels: zod.unknown(),
 				last_updated: zod.iso.datetime({ offset: true }),
 				monitored_by: zod.uuid().nullish(),
-				name: zod.string()
+				name: zod.string(),
+				sticky_monitored_by: zod.boolean()
 			})
 			.optional(),
 		status_code: zod.int().min(responseDataCreateHostResponseStatusCodeMin),
@@ -4889,6 +5039,48 @@ export type ResponseDataListEndpointResponseOutput = zod.output<
 	typeof ResponseDataListEndpointResponse
 >
 
+export const responseDataListItemByStateResponseDataTotalMin = 0
+
+export const responseDataListItemByStateResponseStatusCodeMin = 0
+
+export const ResponseDataListItemByStateResponse = zod
+	.object({
+		data: zod
+			.object({
+				items: zod
+					.array(ListItemResponseInner)
+					.describe(
+						'Short of `limit` before the last page when a node still holds an item the database\nno longer has.'
+					),
+				next_after_item_id: zod
+					.uuid()
+					.nullish()
+					.describe(
+						'Pass as `after_item_id` to get the next page; null when this is the last one.'
+					),
+				total: zod
+					.int()
+					.min(responseDataListItemByStateResponseDataTotalMin)
+					.describe('Every match on the nodes that answered, paging left aside.'),
+				unreachable_nodes: zod
+					.array(zod.uuid())
+					.describe(
+						'Nodes that did not answer. Their items are missing from `items` and `total`.'
+					)
+			})
+			.optional(),
+		status_code: zod.int().min(responseDataListItemByStateResponseStatusCodeMin),
+		success: zod.boolean()
+	})
+	.describe('Successful response')
+
+export type ResponseDataListItemByStateResponse = zod.input<
+	typeof ResponseDataListItemByStateResponse
+>
+export type ResponseDataListItemByStateResponseOutput = zod.output<
+	typeof ResponseDataListItemByStateResponse
+>
+
 export const responseDataListItemResponseDataTotalMin = 0
 
 export const responseDataListItemResponseStatusCodeMin = 0
@@ -5258,7 +5450,8 @@ export const ResponseDataUpdateHostResponse = zod
 				labels: zod.unknown(),
 				last_updated: zod.iso.datetime({ offset: true }),
 				monitored_by: zod.uuid().nullish(),
-				name: zod.string()
+				name: zod.string(),
+				sticky_monitored_by: zod.boolean()
 			})
 			.optional(),
 		status_code: zod.int().min(responseDataUpdateHostResponseStatusCodeMin),
@@ -5651,6 +5844,14 @@ export type UpdateHostItemRequestOutput = zod.output<typeof UpdateHostItemReques
 export const UpdateHostRequest = zod.object({
 	adm_status: zod.int(),
 	labels: zod.unknown(),
+	monitoring: zod
+		.union([
+			Monitoring.describe(
+				'Omit or send `null` to keep the current assignment. Send `\"auto\"` to remove it.\nSend `{\"sticky\":{\"node_uuid\":\"...\"}}` to assign an active node and keep it there.'
+			),
+			zod.null()
+		])
+		.optional(),
 	name: zod.string()
 })
 
@@ -5665,7 +5866,8 @@ export const UpdateHostResponse = zod.object({
 	labels: zod.unknown(),
 	last_updated: zod.iso.datetime({ offset: true }),
 	monitored_by: zod.uuid().nullish(),
-	name: zod.string()
+	name: zod.string(),
+	sticky_monitored_by: zod.boolean()
 })
 
 export type UpdateHostResponse = zod.input<typeof UpdateHostResponse>
