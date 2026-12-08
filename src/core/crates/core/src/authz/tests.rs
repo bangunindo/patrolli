@@ -1,0 +1,376 @@
+// SPDX-FileCopyrightText: 2026 PT Bangunindo Teknusa Jaya
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use super::*;
+
+const STANDARD: Uuid = Uuid::from_u128(1);
+const ADMIN: Uuid = Uuid::from_u128(2);
+const HIGHER: Uuid = Uuid::from_u128(3);
+const CALLER: Uuid = Uuid::from_u128(10);
+const OTHER: Uuid = Uuid::from_u128(11);
+
+fn levels() -> AdministrationLevels {
+    AdministrationLevels::new([(STANDARD, 0), (ADMIN, 100), (HIGHER, 200)].map(
+        |(level_id, sort_order)| LevelDefinition {
+            level_id,
+            sort_order,
+        },
+    ))
+    .unwrap()
+}
+
+fn definition(level: Uuid, grants: impl IntoIterator<Item = (Action, Scope)>) -> RoleDefinition {
+    RoleDefinition {
+        role_id: Uuid::now_v7(),
+        builtin_key: None,
+        administration_level_id: level,
+        permissions: grants
+            .into_iter()
+            .map(|(action, scope)| Grant { action, scope })
+            .collect(),
+    }
+}
+
+fn role(level: Uuid, grants: impl IntoIterator<Item = (Action, Scope)>) -> Role {
+    Role::validate(definition(level, grants), &levels()).unwrap()
+}
+
+fn actor(role: Role) -> Actor {
+    Actor::new(CALLER, true, role).unwrap()
+}
+
+fn admin() -> Actor {
+    actor(role(
+        ADMIN,
+        [
+            (Action::RolesDelegate, Scope::All),
+            (Action::RolesCreate, Scope::AtOrBelowActor),
+            (Action::UsersCreate, Scope::All),
+            (Action::UsersEdit, Scope::BelowActor),
+            (
+                Action::UsersAssignRole,
+                Scope::RoleAssignment {
+                    target: LevelScope::BelowActor,
+                    destination: LevelScope::AtOrBelowActor,
+                },
+            ),
+        ],
+    ))
+}
+
+#[test]
+fn definitions_reject_unknown_fixed_and_incompatible_scopes() {
+    assert!(serde_json::from_str::<Action>(r#""users:typo""#).is_err());
+    for json in [
+        r#"{"kind":"unknown"}"#,
+        r#"{"kind":"all","extra":true}"#,
+        r#"{"kind":"below_actor","level_id":"00000000-0000-0000-0000-000000000001"}"#,
+        r#"{"kind":"below_level","level_id":"00000000-0000-0000-0000-000000000001"}"#,
+        r#"{"kind":"role_assignment","target":{"kind":"self"},"destination":{"kind":"all"}}"#,
+    ] {
+        assert!(serde_json::from_str::<Scope>(json).is_err(), "{json}");
+    }
+    for (action, scope) in [
+        (Action::ConfigEdit, Scope::SelfOnly),
+        (Action::UsersViewEmail, Scope::BelowActor),
+    ] {
+        assert!(matches!(
+            Role::validate(definition(STANDARD, [(action, scope)]), &levels()),
+            Err(Error::InvalidScope(_))
+        ));
+    }
+    assert!(matches!(
+        Role::validate(definition(Uuid::nil(), []), &levels()),
+        Err(Error::MissingLevel(_))
+    ));
+    assert!(matches!(
+        Role::validate(
+            definition(STANDARD, vec![(Action::ConfigView, Scope::All); 2]),
+            &levels()
+        ),
+        Err(Error::DuplicateGrant(_))
+    ));
+    assert!(matches!(
+        Actor::new(CALLER, false, role(STANDARD, [])),
+        Err(Error::DisabledAccount)
+    ));
+    assert!(AdministrationLevels::new([]).is_err());
+    let repeated = LevelDefinition {
+        level_id: STANDARD,
+        sort_order: 0,
+    };
+    assert!(AdministrationLevels::new([repeated, repeated]).is_err());
+}
+
+#[test]
+fn level_zero_can_hold_administrative_permissions_without_implicit_authority() {
+    let target = role(STANDARD, []);
+    let low = actor(role(STANDARD, [(Action::UsersEdit, Scope::BelowActor)]));
+    let user = Resource::User(UserTarget {
+        user_id: OTHER,
+        role: &target,
+    });
+    assert!(!low.allows(Action::UsersEdit, user));
+    assert!(!actor(role(HIGHER, [])).allows(Action::UsersEdit, user));
+    assert!(
+        actor(role(STANDARD, [(Action::UsersEdit, Scope::All)])).allows(Action::UsersEdit, user)
+    );
+    assert!(
+        actor(role(STANDARD, [(Action::UsersEdit, Scope::AtOrBelowActor)]))
+            .allows(Action::UsersEdit, user)
+    );
+}
+
+#[test]
+fn the_same_relative_permission_follows_each_holders_level() {
+    let level_definitions = [
+        (STANDARD, 0),
+        (ADMIN, 100),
+        (HIGHER, 200),
+        (Uuid::from_u128(4), 300),
+        (Uuid::from_u128(5), 400),
+    ];
+    let levels = AdministrationLevels::new(level_definitions.map(|(level_id, sort_order)| {
+        LevelDefinition {
+            level_id,
+            sort_order,
+        }
+    }))
+    .unwrap();
+    for (holder_id, holder_position) in level_definitions {
+        let holder = actor(
+            Role::validate(
+                definition(holder_id, [(Action::UsersEdit, Scope::BelowActor)]),
+                &levels,
+            )
+            .unwrap(),
+        );
+        for (target_id, target_position) in level_definitions {
+            let target = Role::validate(definition(target_id, []), &levels).unwrap();
+            assert_eq!(
+                holder.allows(
+                    Action::UsersEdit,
+                    Resource::User(UserTarget {
+                        user_id: OTHER,
+                        role: &target
+                    })
+                ),
+                target_position < holder_position
+            );
+        }
+    }
+}
+
+#[test]
+fn delegation_compares_resolved_authority_not_just_relative_scope_names() {
+    let admin = admin();
+    assert!(admin.can_create_role(admin.role()));
+    for level in [STANDARD, ADMIN] {
+        let mut proposed = admin.role().definition().clone();
+        proposed.administration_level_id = level;
+        assert!(admin.can_create_role(&Role::validate(proposed, &levels()).unwrap()));
+    }
+    assert!(!admin.can_delegate(&role(HIGHER, [(Action::UsersEdit, Scope::BelowActor)])));
+    assert!(!admin.can_delegate(&role(ADMIN, [(Action::UsersEdit, Scope::AtOrBelowActor)])));
+    assert!(!admin.can_delegate(&role(ADMIN, [(Action::UsersEdit, Scope::All)])));
+    assert!(!admin.can_delegate(&role(ADMIN, [(Action::RolesDelete, Scope::All)])));
+    let expanded_assignment = role(
+        HIGHER,
+        [(
+            Action::UsersAssignRole,
+            Scope::RoleAssignment {
+                target: LevelScope::BelowActor,
+                destination: LevelScope::AtOrBelowActor,
+            },
+        )],
+    );
+    assert!(!admin.can_delegate(&expanded_assignment));
+    let unrestricted = actor(role(
+        STANDARD,
+        [
+            (Action::RolesDelegate, Scope::All),
+            (
+                Action::UsersAssignRole,
+                Scope::RoleAssignment {
+                    target: LevelScope::All,
+                    destination: LevelScope::All,
+                },
+            ),
+        ],
+    ));
+    assert!(unrestricted.can_delegate(&role(HIGHER, [(Action::UsersAssignRole, Scope::All)])));
+}
+
+#[test]
+fn assignment_checks_current_target_destination_and_delegation_independently() {
+    let admin = admin();
+    let member = role(STANDARD, []);
+    let equivalent = admin.role();
+    let target = UserTarget {
+        user_id: OTHER,
+        role: &member,
+    };
+    assert!(admin.can_assign_role(target, equivalent));
+    assert!(admin.can_create_user(equivalent));
+    assert!(!admin.can_assign_role(
+        UserTarget {
+            user_id: OTHER,
+            role: equivalent
+        },
+        &member
+    ));
+    assert!(!admin.can_assign_role(target, &role(HIGHER, [])));
+    assert!(!admin.can_assign_role(target, &role(ADMIN, [(Action::UsersEdit, Scope::All)])));
+    assert!(!actor(role(ADMIN, [(Action::UsersCreate, Scope::All)])).can_create_user(&member));
+    assert!(!admin.allows(Action::UsersAssignRole, Resource::User(target)));
+}
+
+#[test]
+fn role_edits_check_current_and_proposed_levels_and_permission_expansion() {
+    let manager = actor(role(
+        ADMIN,
+        [
+            (Action::RolesEdit, Scope::BelowActor),
+            (Action::RolesDelegate, Scope::All),
+            (Action::UsersEdit, Scope::BelowActor),
+        ],
+    ));
+    let low = role(STANDARD, [(Action::UsersEdit, Scope::BelowActor)]);
+    let mut raised = low.definition().clone();
+    raised.administration_level_id = ADMIN;
+    let raised = Role::validate(raised, &levels()).unwrap();
+    assert!(manager.can_edit_role(&low, &low));
+    assert!(!manager.can_edit_role(&low, &raised));
+    assert!(!manager.can_edit_role(&raised, &low));
+    let mut beyond = low.definition().clone();
+    beyond.administration_level_id = HIGHER;
+    assert!(!manager.can_delegate(&Role::validate(beyond, &levels()).unwrap()));
+    let unrestricted = actor(role(
+        ADMIN,
+        [
+            (Action::RolesEdit, Scope::All),
+            (Action::RolesDelete, Scope::All),
+            (Action::RolesDelegate, Scope::All),
+        ],
+    ));
+    let mut builtin = definition(ADMIN, []);
+    builtin.builtin_key = Some(BuiltinRole::Superadmin);
+    let builtin = Role::validate(builtin, &levels()).unwrap();
+    assert!(!unrestricted.can_edit_role(&builtin, &builtin));
+    assert!(!unrestricted.allows(Action::RolesDelete, Resource::Role(&builtin)));
+    let different_levels = AdministrationLevels::new([
+        LevelDefinition {
+            level_id: STANDARD,
+            sort_order: 0,
+        },
+        LevelDefinition {
+            level_id: ADMIN,
+            sort_order: 101,
+        },
+        LevelDefinition {
+            level_id: HIGHER,
+            sort_order: 200,
+        },
+    ])
+    .unwrap();
+    let changed_view = Role::validate(low.definition().clone(), &different_levels).unwrap();
+    assert!(!manager.can_delegate(&changed_view));
+}
+
+#[test]
+fn pipeline_access_is_independent_of_cluster_role_and_has_no_public_fallback() {
+    let member = actor(role(STANDARD, []));
+    let actions = [
+        Action::PipelinesView,
+        Action::PipelinesCapture,
+        Action::PipelinesEdit,
+        Action::PipelinesOperate,
+        Action::PipelinesInvite,
+        Action::PipelinesDelete,
+        Action::PipelinesManageHostsSinks,
+        Action::PipelinesManageInvitations,
+        Action::PipelinesTransferOwnership,
+    ];
+    for (owner, invitation, expected) in [
+        (Some(CALLER), None, [true; 9]),
+        (
+            Some(OTHER),
+            Some(PipelineRole::Editor),
+            [true, true, true, true, true, false, false, false, false],
+        ),
+        (
+            Some(OTHER),
+            Some(PipelineRole::Viewer),
+            [true, true, false, false, false, false, false, false, false],
+        ),
+        (None, None, [false; 9]),
+    ] {
+        let access = PipelineAccess {
+            owner_user_id: owner,
+            invitation,
+        };
+        for (action, expected) in actions.into_iter().zip(expected) {
+            assert_eq!(
+                member.allows(action, Resource::Pipeline(access)),
+                expected,
+                "{action:?}"
+            );
+        }
+        assert_eq!(
+            member.can_preview_draft(access),
+            owner == Some(CALLER) || invitation == Some(PipelineRole::Editor)
+        );
+        assert!(!member.allows(Action::ConfigEdit, Resource::Pipeline(access)));
+        assert!(!member.allows(Action::PipelinesCreate, Resource::Global));
+    }
+    let orphan = PipelineAccess {
+        owner_user_id: None,
+        invitation: None,
+    };
+    let without_capture = actor(role(
+        ADMIN,
+        [
+            (Action::PipelinesEdit, Scope::All),
+            (Action::PipelinesPreviewDraft, Scope::All),
+        ],
+    ));
+    assert!(!without_capture.can_preview_draft(orphan));
+    let complete = actor(role(
+        ADMIN,
+        [
+            (Action::PipelinesCapture, Scope::All),
+            (Action::PipelinesEdit, Scope::All),
+            (Action::PipelinesPreviewDraft, Scope::All),
+        ],
+    ));
+    assert!(complete.can_preview_draft(orphan));
+    assert!(!complete.allows(Action::PipelinesEdit, Resource::Global));
+}
+
+#[test]
+fn email_self_service_and_management_are_separate_scopes() {
+    let member_role = role(
+        STANDARD,
+        [
+            (Action::UsersViewEmail, Scope::SelfOnly),
+            (Action::UsersEditSelf, Scope::SelfOnly),
+        ],
+    );
+    let member = actor(member_role.clone());
+    let own = Resource::User(UserTarget {
+        user_id: CALLER,
+        role: &member_role,
+    });
+    let other = Resource::User(UserTarget {
+        user_id: OTHER,
+        role: &member_role,
+    });
+    assert!(member.allows(Action::UsersViewEmail, own));
+    assert!(!member.allows(Action::UsersViewEmail, other));
+    assert!(member.allows(Action::UsersEditSelf, own));
+    assert!(!member.allows(Action::UsersEdit, own));
+    let reader = actor(role(ADMIN, [(Action::UsersViewEmail, Scope::All)]));
+    assert!(reader.allows(Action::UsersViewEmail, other));
+    assert!(!reader.allows(Action::UsersEdit, other));
+}

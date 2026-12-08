@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+pub mod authz;
 pub mod models;
 pub mod pool;
 pub mod query;

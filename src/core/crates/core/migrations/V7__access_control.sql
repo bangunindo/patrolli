@@ -1,5 +1,5 @@
 -- Orders administrative protection for users and roles; higher values mean greater protection.
--- Permission scopes use these levels to constrain management and role assignment.
+-- Relative scopes compare targets with the grant holder's level; all scopes remain explicit.
 -- Levels grant no actions and do not make roles inherit permissions.
 CREATE TABLE administration_levels
 (
@@ -47,15 +47,11 @@ JOIN administration_levels levels ON levels.name = defaults.level_name;
 INSERT INTO role_permissions (role_id, action, scope)
 SELECT r.role_id, defaults.action,
        CASE defaults.scope
-           WHEN 'below_level' THEN
-               jsonb_build_object('kind', 'below_level', 'level_id', levels.level_id)
-           WHEN 'at_or_below_level' THEN
-               jsonb_build_object('kind', 'at_or_below_level', 'level_id', levels.level_id)
            WHEN 'role_assignment' THEN
                jsonb_build_object(
                    'kind', 'role_assignment',
-                   'target', jsonb_build_object('kind', 'below_level', 'level_id', levels.level_id),
-                   'destination', jsonb_build_object('kind', 'at_or_below_level', 'level_id', levels.level_id)
+                   'target', jsonb_build_object('kind', 'below_actor'),
+                   'destination', jsonb_build_object('kind', 'at_or_below_actor')
                )
            ELSE jsonb_build_object('kind', defaults.scope)
        END
@@ -83,27 +79,25 @@ JOIN (VALUES
     ('users:edit_self', 'self', ARRAY['member', 'operator', 'admin', 'superadmin']),
     ('users:change_own_password', 'self', ARRAY['member', 'operator', 'admin', 'superadmin']),
     ('users:create', 'all', ARRAY['admin', 'superadmin']),
-    ('users:edit', 'below_level', ARRAY['admin']),
+    ('users:edit', 'below_actor', ARRAY['admin']),
     ('users:edit', 'all', ARRAY['superadmin']),
-    ('users:reset_password', 'below_level', ARRAY['admin']),
+    ('users:reset_password', 'below_actor', ARRAY['admin']),
     ('users:reset_password', 'all', ARRAY['superadmin']),
-    ('users:set_status', 'below_level', ARRAY['admin']),
+    ('users:set_status', 'below_actor', ARRAY['admin']),
     ('users:set_status', 'all', ARRAY['superadmin']),
-    ('users:manage_sso', 'below_level', ARRAY['admin']),
+    ('users:manage_sso', 'below_actor', ARRAY['admin']),
     ('users:manage_sso', 'all', ARRAY['superadmin']),
-    ('users:delete', 'below_level', ARRAY['admin']),
+    ('users:delete', 'below_actor', ARRAY['admin']),
     ('users:delete', 'all', ARRAY['superadmin']),
     ('users:assign_role', 'role_assignment', ARRAY['admin']),
     ('users:assign_role', 'all', ARRAY['superadmin']),
     ('roles:view', 'all', ARRAY['admin', 'superadmin']),
-    ('roles:create', 'at_or_below_level', ARRAY['admin']),
+    ('roles:create', 'at_or_below_actor', ARRAY['admin']),
     ('roles:create', 'all', ARRAY['superadmin']),
     ('roles:delegate', 'all', ARRAY['admin', 'superadmin']),
     ('roles:edit', 'all', ARRAY['superadmin']),
     ('roles:delete', 'all', ARRAY['superadmin'])
-) AS defaults(action, scope, role_keys) ON r.builtin_key = ANY(defaults.role_keys)
-CROSS JOIN administration_levels levels
-WHERE levels.name = 'Protected';
+) AS defaults(action, scope, role_keys) ON r.builtin_key = ANY(defaults.role_keys);
 
 ALTER TABLE users ADD COLUMN role_id UUID;
 UPDATE users SET role_id = (SELECT role_id FROM roles WHERE builtin_key = 'superadmin');
