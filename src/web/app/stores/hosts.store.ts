@@ -51,26 +51,32 @@ export const useHostsStore = defineStore(
 			table: false,
 			form: false,
 			nodes: false,
+			formNodes: false,
 			filterTemplates: false
 		})
 		const error = ref<string | null>(null)
+		const formNodesError = ref<string | null>(null)
 		const selection = reactive<{
 			templates: ITemplateSelect[]
 			filterTemplates: ITemplateSelect[]
 			nodes: IClusterNodeSelect[]
+			formNodes: IClusterNodeSelect[]
 		}>({
 			templates: [],
 			filterTemplates: [],
-			nodes: []
+			nodes: [],
+			formNodes: []
 		})
 
 		let tableRequestId = 0
 		let nodesRequestId = 0
+		let formNodesRequestId = 0
 		let filterTemplatesRequestId = 0
 
 		const resetFilter = () => {
 			tableRequestId++
 			nodesRequestId++
+			formNodesRequestId++
 			filterTemplatesRequestId++
 			filter.name = undefined
 			filter.monitored_by = undefined
@@ -84,9 +90,12 @@ export const useHostsStore = defineStore(
 			pagination.rows = 10
 			pagination.currentPage = 1
 			selection.nodes = []
+			selection.formNodes = []
 			selection.filterTemplates = []
+			formNodesError.value = null
 			loading.table = false
 			loading.nodes = false
+			loading.formNodes = false
 			loading.filterTemplates = false
 		}
 
@@ -192,6 +201,39 @@ export const useHostsStore = defineStore(
 			} finally {
 				if (requestId === nodesRequestId) {
 					loading.nodes = false
+				}
+			}
+		}
+
+		const fetchFormNodes = async (clusterURLs?: string[]) => {
+			const requestId = ++formNodesRequestId
+			loading.formNodes = true
+			selection.formNodes = []
+			formNodesError.value = null
+			try {
+				const response = await nodesApi.getNodes(clusterURLs)
+				if (requestId !== formNodesRequestId) return
+				if (response?.success) {
+					selection.formNodes = response.data.nodes.map((node) => ({
+						...node,
+						value: node.node_id,
+						label: node.name
+					}))
+				} else {
+					selection.formNodes = []
+					formNodesError.value =
+						response?.error?.detail ||
+						response?.error?.title ||
+						'Failed to load cluster nodes'
+				}
+			} catch (err: any) {
+				if (requestId !== formNodesRequestId) return
+				selection.formNodes = []
+				formNodesError.value = err?.message || 'Failed to load cluster nodes'
+				console.error('Failed to fetch form nodes:', err)
+			} finally {
+				if (requestId === formNodesRequestId) {
+					loading.formNodes = false
 				}
 			}
 		}
@@ -376,6 +418,7 @@ export const useHostsStore = defineStore(
 			currentHost,
 			loading,
 			error,
+			formNodesError,
 			resetFilter,
 			fetchHosts,
 			createHost,
@@ -390,6 +433,7 @@ export const useHostsStore = defineStore(
 			fetchTemplates,
 			fetchFilterTemplates,
 			fetchNodes,
+			fetchFormNodes,
 			setDetailCanvas
 		}
 	},
