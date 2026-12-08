@@ -17,16 +17,6 @@ export const useAppStore = defineStore(
 
 		const notificationItems = ref<any>([])
 
-		const showFormModal = ref(false)
-		const updateFormModal = (value: boolean) => {
-			showFormModal.value = value
-		}
-
-		const showConfirmModal = ref(false)
-		const updateConfirmModal = (value: boolean) => {
-			showConfirmModal.value = value
-		}
-
 		const showError = (title = 'Error', message = '') => {
 			notificationItems.value.push({
 				title: title,
@@ -79,10 +69,6 @@ export const useAppStore = defineStore(
 			isDarkMode,
 			setDarkModeStatus,
 			notificationItems,
-			showFormModal,
-			updateFormModal,
-			showConfirmModal,
-			updateConfirmModal,
 			showError,
 			showSuccess,
 			activeClusterURL,

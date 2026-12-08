@@ -18,7 +18,7 @@ import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalDetail from '@/components/configuration/sinks/ModalDetail.vue'
 import ModalSinkForm from '@/components/configuration/sinks/ModalForm.vue'
 
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import { useFilterModel } from '@/composables/useFilterModel'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
@@ -28,6 +28,7 @@ import { watchDebounced } from '@vueuse/core'
 
 const route = useRoute()
 const sinksStore = useSinksStore()
+const { confirm } = useConfirm()
 
 const sinkUrlSync = useUrlFilterSync(
 	{
@@ -58,7 +59,6 @@ function syncUrl() {
 
 const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
-const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
 
 const headerTable = [
@@ -117,23 +117,27 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 }
 
 function toggleModalDelete(sink: ISink | null = null) {
-	sinksStore.currentSink = sink
-	showModalDelete.value = !showModalDelete.value
+	if (!sink) return
+
+	void confirm({
+		title: 'Delete',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: 'Are you sure want to delete this item?',
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			const clusterUrl = sink.cluster_url
+			await sinksStore.deleteSink(sink.sink_id ?? '', clusterUrl ? [clusterUrl] : undefined)
+			sinksStore.fetchSinks(getClusterUrls())
+		}
+	})
 }
 
 function toggleModalDetail(sink: ISink | null = null) {
 	sinksStore.currentSink = sink
 	showModalDetail.value = !showModalDetail.value
-}
-
-async function onDelete() {
-	const clusterUrl = sinksStore.currentSink?.cluster_url
-	await sinksStore.deleteSink(
-		sinksStore.currentSink?.sink_id ?? '',
-		clusterUrl ? [clusterUrl] : undefined
-	)
-	showModalDelete.value = false
-	sinksStore.fetchSinks(getClusterUrls())
 }
 
 let lastFetchedName = sinksStore.filter.name ?? ''
@@ -386,12 +390,6 @@ watchDebounced(
 		:show-modal="showModalDetail"
 		:sink="sinksStore.currentSink ?? null"
 		@dismiss="toggleModalDetail(null)"
-	/>
-
-	<ModalConfirmationDelete
-		:show-modal="showModalDelete"
-		@dismiss="showModalDelete = false"
-		@confirm="onDelete"
 	/>
 </template>
 

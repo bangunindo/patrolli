@@ -18,7 +18,7 @@ import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalListenerForm from '@/components/configuration/listener/ModalForm.vue'
 
 import ModalDetail from '@/components/configuration/listener/ModalDetail.vue'
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import { useFilterModel } from '@/composables/useFilterModel'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useListenerStore } from '@/stores/listeners.store'
@@ -29,6 +29,7 @@ import { watchDebounced } from '@vueuse/core'
 
 const route = useRoute()
 const listenersStore = useListenerStore()
+const { confirm } = useConfirm()
 
 const listenerUrlSync = useUrlFilterSync(
 	{
@@ -61,7 +62,6 @@ const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as str
 
 const { listenerModalShow } = storeToRefs(listenersStore)
 
-const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
 
 const headerTable = [
@@ -116,18 +116,25 @@ function toggleModalDetail(listener: IListener | null = null) {
 }
 
 function toggleModalDelete(listener: IListener | null = null) {
-	listenersStore.currentListener = listener
-	showModalDelete.value = !showModalDelete.value
-}
+	if (!listener) return
 
-async function onDelete() {
-	const clusterUrl = listenersStore.currentListener?.cluster_url
-	await listenersStore.deleteListener(
-		listenersStore.currentListener?.listener_id ?? '',
-		clusterUrl ? [clusterUrl] : undefined
-	)
-	showModalDelete.value = false
-	listenersStore.fetchListeners(getClusterUrls())
+	void confirm({
+		title: 'Delete Listener',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: `Are you sure you want to delete this listener?\nListener: ${listener.name}\nThis action cannot be undone.`,
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			const clusterUrl = listener.cluster_url
+			await listenersStore.deleteListener(
+				listener.listener_id ?? '',
+				clusterUrl ? [clusterUrl] : undefined
+			)
+			listenersStore.fetchListeners(getClusterUrls())
+		}
+	})
 }
 
 let lastFetchedName = listenersStore.filter.name ?? ''
@@ -371,14 +378,6 @@ watchDebounced(
 		:show-modal="showModalDetail"
 		:listener="listenersStore.currentListener ?? null"
 		@dismiss="toggleModalDetail(null)"
-	/>
-
-	<ModalConfirmationDelete
-		title="Delete Listener"
-		:show-modal="showModalDelete"
-		:message="`Are you sure you want to delete this listener?\n\nListener: ${listenersStore.currentListener?.name}\n\nThis action cannot be undone.`"
-		@dismiss="showModalDelete = false"
-		@confirm="onDelete"
 	/>
 </template>
 

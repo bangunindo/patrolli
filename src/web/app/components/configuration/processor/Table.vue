@@ -12,7 +12,7 @@ import AppTable from '@/components/app/AppTable.vue'
 import ModalDetail from '@/components/configuration/processor/ModalDetail.vue'
 import ModalProcessorForm from '@/components/configuration/processor/ModalForm.vue'
 
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 
 import { useProcessorStore } from '@/stores/processors.store'
@@ -21,6 +21,7 @@ import type { IProcessor } from '@@/shared/types/processor.type'
 import { watchDebounced } from '@vueuse/core'
 
 const processorStore = useProcessorStore()
+const { confirm } = useConfirm()
 
 const processorUrlSync = useUrlFilterSync(
 	{
@@ -43,7 +44,6 @@ function syncUrl() {
 	})
 }
 
-const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
 
 const headerTable = [
@@ -89,25 +89,30 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 }
 
 function toggleModalDelete(processor: IProcessor | null = null) {
-	processorStore.currentProcessor = processor
-	showModalDelete.value = !showModalDelete.value
+	if (!processor) return
+
+	void confirm({
+		title: 'Delete',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: 'Are you sure want to delete this item?',
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			const clusterUrl = processor.cluster_url
+			await processorStore.deleteProcessor(
+				processor.processor_id ?? (processor as any)?.pipeline_id ?? '',
+				clusterUrl ? [clusterUrl] : undefined
+			)
+			processorStore.fetchProcessors()
+		}
+	})
 }
 
 function toggleModalDetail(processor: IProcessor | null = null) {
 	processorStore.currentProcessor = processor
 	showModalDetail.value = !showModalDetail.value
-}
-
-async function onDelete() {
-	const clusterUrl = processorStore.currentProcessor?.cluster_url
-	await processorStore.deleteProcessor(
-		processorStore.currentProcessor?.processor_id ??
-			(processorStore.currentProcessor as any)?.pipeline_id ??
-			'',
-		clusterUrl ? [clusterUrl] : undefined
-	)
-	showModalDelete.value = false
-	processorStore.fetchProcessors()
 }
 
 let lastFetchedName = processorStore.filter.name ?? ''
@@ -290,12 +295,6 @@ watchDebounced(
 		:show-modal="showModalDetail"
 		:processor="processorStore.currentProcessor ?? null"
 		@dismiss="toggleModalDetail(null)"
-	/>
-
-	<ModalConfirmationDelete
-		:show-modal="showModalDelete"
-		@dismiss="showModalDelete = false"
-		@confirm="onDelete"
 	/>
 </template>
 

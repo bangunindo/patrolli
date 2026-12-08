@@ -2,509 +2,239 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import UnsavedChangesModal from '@/components/pipeline/builder/modals/UnsavedChangesModal.vue'
+import { defineComponent } from 'vue'
+import ModalConfirmation from '@/components/modal/ModalConfirmation.vue'
+import { resetConfirmState } from '@/composables/useConfirm'
+import PipelineBuilderPage from '@/pages/pipeline/[pipeline_id]/builder/[canvas_id].vue'
 import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
+
+vi.stubGlobal('definePageMeta', vi.fn())
+
+const routerPush = vi.fn()
+let capturedLeaveGuard: ((to: any, from: any, next: (arg?: boolean) => void) => void) | null = null
+
+vi.mock('vue-router', () => ({
+	useRoute: () => ({
+		params: { pipeline_id: 'pipe-1', canvas_id: 'canvas-1' },
+		query: {}
+	}),
+	useRouter: () => ({
+		push: routerPush
+	}),
+	onBeforeRouteLeave: (guard: typeof capturedLeaveGuard) => {
+		capturedLeaveGuard = guard
+	}
+}))
+
+vi.mock('@/app/helpers/app.helper', () => ({
+	default: {
+		getBaseURLs: () => [],
+		getDefaultClusterValue: () => '',
+		getClusterValue: (val: string) => val,
+		parseClustersFromSource: () => []
+	}
+}))
+
+const PageWithConfirmHost = defineComponent({
+	components: { PipelineBuilderPage, ModalConfirmation },
+	template: '<div><PipelineBuilderPage /><ModalConfirmation /></div>'
+})
+
+const stubs = {
+	CanvasTopNav: { template: '<div />' },
+	BuilderCanvas: { template: '<div />' },
+	NodeConfigDrawer: { template: '<div />' },
+	ProcessorGroupDrawer: { template: '<div />' },
+	PreviewDataModal: { template: '<div />' },
+	UiDialog: {
+		props: ['open'],
+		emits: ['update:open'],
+		template: '<div v-if="open" data-test="dialog"><slot /></div>'
+	},
+	UiDialogContent: { template: '<div><slot /></div>' },
+	UiDialogHeader: { template: '<div><slot /></div>' },
+	UiDialogTitle: { template: '<h2><slot /></h2>' },
+	UiDialogDescription: { template: '<p><slot /></p>' },
+	UiDialogFooter: { template: '<div><slot /></div>' },
+	UiButton: {
+		props: ['disabled', 'variant'],
+		emits: ['click'],
+		template:
+			'<button type="button" :disabled="disabled" @click="$emit(\'click\', $event)"><slot /></button>'
+	},
+	UiIcon: true
+}
 
 describe('Pipeline Builder Unsaved Changes Protection', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())
+		resetConfirmState()
+		capturedLeaveGuard = null
+		routerPush.mockReset()
 		vi.clearAllMocks()
 	})
 
-	describe('UnsavedChangesModal Component', () => {
-		it('should render dialog header, title, and description when open is true', () => {
-			const wrapper = mount(UnsavedChangesModal, {
-				props: {
-					open: true,
-					isSaving: false
-				},
-				global: {
-					stubs: {
-						UiDialog: { template: '<div><slot /></div>' },
-						UiDialogContent: { template: '<div><slot /></div>' },
-						UiDialogHeader: { template: '<div><slot /></div>' },
-						UiDialogTitle: { template: '<h2><slot /></h2>' },
-						UiDialogDescription: { template: '<p><slot /></p>' },
-						UiDialogFooter: { template: '<div><slot /></div>' },
-						UiButton: {
-							template: '<button :disabled="disabled"><slot /></button>',
-							props: ['disabled']
-						},
-						UiIcon: true
-					}
-				}
-			})
-
-			expect(wrapper.text()).toContain('Unsaved Changes')
-			expect(wrapper.text()).toContain('You have unsaved changes in this pipeline builder')
-			expect(wrapper.text()).toContain('Cancel')
-			expect(wrapper.text()).toContain('Discard & Leave')
-			expect(wrapper.text()).toContain('Save & Leave')
-		})
-
-		it('should emit cancel event when Cancel button is clicked', async () => {
-			const wrapper = mount(UnsavedChangesModal, {
-				props: {
-					open: true,
-					isSaving: false
-				},
-				global: {
-					stubs: {
-						UiDialog: { template: '<div><slot /></div>' },
-						UiDialogContent: { template: '<div><slot /></div>' },
-						UiDialogHeader: { template: '<div><slot /></div>' },
-						UiDialogTitle: { template: '<h2><slot /></h2>' },
-						UiDialogDescription: { template: '<p><slot /></p>' },
-						UiDialogFooter: { template: '<div><slot /></div>' },
-						UiButton: {
-							template: '<button :disabled="disabled"><slot /></button>',
-							props: ['disabled']
-						},
-						UiIcon: true
-					}
-				}
-			})
-
-			const buttons = wrapper.findAll('button')
-			const cancelButton = buttons.find((b) => b.text().includes('Cancel'))
-			expect(cancelButton).toBeDefined()
-			await cancelButton?.trigger('click')
-
-			expect(wrapper.emitted('cancel')).toBeTruthy()
-			expect(wrapper.emitted('cancel')?.length).toBe(1)
-		})
-
-		it('should emit discard event when Discard & Leave button is clicked', async () => {
-			const wrapper = mount(UnsavedChangesModal, {
-				props: {
-					open: true,
-					isSaving: false
-				},
-				global: {
-					stubs: {
-						UiDialog: { template: '<div><slot /></div>' },
-						UiDialogContent: { template: '<div><slot /></div>' },
-						UiDialogHeader: { template: '<div><slot /></div>' },
-						UiDialogTitle: { template: '<h2><slot /></h2>' },
-						UiDialogDescription: { template: '<p><slot /></p>' },
-						UiDialogFooter: { template: '<div><slot /></div>' },
-						UiButton: {
-							template: '<button :disabled="disabled"><slot /></button>',
-							props: ['disabled']
-						},
-						UiIcon: true
-					}
-				}
-			})
-
-			const buttons = wrapper.findAll('button')
-			const discardButton = buttons.find((b) => b.text().includes('Discard & Leave'))
-			expect(discardButton).toBeDefined()
-			await discardButton?.trigger('click')
-
-			expect(wrapper.emitted('discard')).toBeTruthy()
-			expect(wrapper.emitted('discard')?.length).toBe(1)
-		})
-
-		it('should emit save event when Save & Leave button is clicked', async () => {
-			const wrapper = mount(UnsavedChangesModal, {
-				props: {
-					open: true,
-					isSaving: false
-				},
-				global: {
-					stubs: {
-						UiDialog: { template: '<div><slot /></div>' },
-						UiDialogContent: { template: '<div><slot /></div>' },
-						UiDialogHeader: { template: '<div><slot /></div>' },
-						UiDialogTitle: { template: '<h2><slot /></h2>' },
-						UiDialogDescription: { template: '<p><slot /></p>' },
-						UiDialogFooter: { template: '<div><slot /></div>' },
-						UiButton: {
-							template: '<button :disabled="disabled"><slot /></button>',
-							props: ['disabled']
-						},
-						UiIcon: true
-					}
-				}
-			})
-
-			const buttons = wrapper.findAll('button')
-			const saveButton = buttons.find((b) => b.text().includes('Save & Leave'))
-			expect(saveButton).toBeDefined()
-			await saveButton?.trigger('click')
-
-			expect(wrapper.emitted('save')).toBeTruthy()
-			expect(wrapper.emitted('save')?.length).toBe(1)
-		})
-
-		it('should disable all buttons and show Saving state when isSaving is true', async () => {
-			const wrapper = mount(UnsavedChangesModal, {
-				props: {
-					open: true,
-					isSaving: true
-				},
-				global: {
-					stubs: {
-						UiDialog: { template: '<div><slot /></div>' },
-						UiDialogContent: { template: '<div><slot /></div>' },
-						UiDialogHeader: { template: '<div><slot /></div>' },
-						UiDialogTitle: { template: '<h2><slot /></h2>' },
-						UiDialogDescription: { template: '<p><slot /></p>' },
-						UiDialogFooter: { template: '<div><slot /></div>' },
-						UiButton: {
-							template: '<button :disabled="disabled"><slot /></button>',
-							props: ['disabled']
-						},
-						UiIcon: true
-					}
-				}
-			})
-
-			expect(wrapper.text()).toContain('Saving...')
-			const buttons = wrapper.findAll('button')
-			buttons.forEach((b) => {
-				expect(b.attributes('disabled')).toBeDefined()
-			})
-
-			// Clicks should not emit events while saving
-			await buttons[0].trigger('click')
-			expect(wrapper.emitted('cancel')).toBeFalsy()
-		})
+	afterEach(() => {
+		resetConfirmState()
 	})
 
-	describe('Page Lifecycle and Navigation Guards Logic', () => {
-		it('should prompt beforeunload event only when store.isDirty is true', () => {
-			const store = usePipelineBuildStore()
-			store.isDirty = false
+	const mountBuilderPage = async (options?: { isDirty?: boolean }) => {
+		const store = usePipelineBuildStore()
+		vi.spyOn(store, 'loadBuilder').mockResolvedValue(undefined)
+		store.isDirty = options?.isDirty ?? false
 
-			const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-				if (store.isDirty) {
-					e.preventDefault()
-					e.returnValue = ''
-					return ''
-				}
-			}
-
-			// Case 1: store.isDirty is false -> no prompt
-			const eventNotDirty = {
-				preventDefault: vi.fn(),
-				returnValue: undefined
-			} as unknown as BeforeUnloadEvent
-
-			const resNotDirty = handleBeforeUnload(eventNotDirty)
-			expect(eventNotDirty.preventDefault).not.toHaveBeenCalled()
-			expect(eventNotDirty.returnValue).toBeUndefined()
-			expect(resNotDirty).toBeUndefined()
-
-			// Case 2: store.isDirty is true -> trigger browser unsaved prompt
-			store.isDirty = true
-			const eventDirty = {
-				preventDefault: vi.fn(),
-				returnValue: undefined
-			} as unknown as BeforeUnloadEvent
-
-			const resDirty = handleBeforeUnload(eventDirty)
-			expect(eventDirty.preventDefault).toHaveBeenCalled()
-			expect(eventDirty.returnValue).toBe('')
-			expect(resDirty).toBe('')
+		const wrapper = mount(PageWithConfirmHost, {
+			global: { stubs }
 		})
+		await flushPromises()
+		return { wrapper, store }
+	}
 
-		it('should cancel route navigation and trigger modal when store.isDirty is true', () => {
-			const store = usePipelineBuildStore()
-			store.isDirty = true
+	it('allows route navigation without opening confirmation modal when store.isDirty is false', async () => {
+		const { wrapper } = await mountBuilderPage({ isDirty: false })
+		const nextFn = vi.fn()
 
-			let showModal = false
-			let pendingRoute: any = null
-			const isNavigatingAway = false
+		expect(capturedLeaveGuard).toBeTypeOf('function')
+		capturedLeaveGuard!(
+			{ fullPath: '/pipeline' },
+			{ fullPath: '/pipeline/1/builder/c1' },
+			nextFn
+		)
+		await flushPromises()
 
-			const onRouteLeaveGuard = (to: any, _from: any, next: (arg?: boolean) => void) => {
-				if (store.isDirty && !isNavigatingAway) {
-					pendingRoute = to
-					showModal = true
-					next(false)
-					return
-				}
-				next()
-			}
+		expect(nextFn).toHaveBeenCalledWith()
+		expect(wrapper.find('[data-test="dialog"]').exists()).toBe(false)
+	})
 
-			const nextFn = vi.fn()
-			onRouteLeaveGuard(
-				{ path: '/pipeline' },
-				{ path: '/pipeline/1/builder/canvas-1' },
-				nextFn
-			)
+	it('blocks navigation and opens Unsaved Changes modal when dirty, staying on canvas on Cancel', async () => {
+		const { wrapper } = await mountBuilderPage({ isDirty: true })
+		const nextFn = vi.fn()
 
-			expect(nextFn).toHaveBeenCalledWith(false)
-			expect(showModal).toBe(true)
-			expect(pendingRoute).toEqual({ path: '/pipeline' })
-		})
+		capturedLeaveGuard!(
+			{ fullPath: '/pipeline' },
+			{ fullPath: '/pipeline/1/builder/c1' },
+			nextFn
+		)
+		await flushPromises()
 
-		it('should allow route navigation without modal when store.isDirty is false', () => {
-			const store = usePipelineBuildStore()
-			store.isDirty = false
+		expect(nextFn).toHaveBeenCalledWith(false)
+		const dialog = wrapper.find('[data-test="dialog"]')
+		expect(dialog.exists()).toBe(true)
+		expect(dialog.text()).toContain('Unsaved Changes')
+		expect(dialog.text()).toContain('Discard & Leave')
+		expect(dialog.text()).toContain('Save & Leave')
 
-			let showModal = false
-			const nextFn = vi.fn()
+		const cancelBtn = dialog.findAll('button').find((b) => b.text().trim() === 'Cancel')!
+		await cancelBtn.trigger('click')
+		await flushPromises()
 
-			const onRouteLeaveGuard = (_to: any, _from: any, next: (arg?: boolean) => void) => {
-				if (store.isDirty) {
-					showModal = true
-					next(false)
-					return
-				}
-				next()
-			}
+		expect(wrapper.find('[data-test="dialog"]').exists()).toBe(false)
+		expect(routerPush).not.toHaveBeenCalled()
+	})
 
-			onRouteLeaveGuard(
-				{ path: '/pipeline' },
-				{ path: '/pipeline/1/builder/canvas-1' },
-				nextFn
-			)
-			expect(nextFn).toHaveBeenCalledWith()
-			expect(showModal).toBe(false)
-		})
+	it('discards changes and navigates to target route when Discard & Leave is clicked', async () => {
+		const { wrapper, store } = await mountBuilderPage({ isDirty: true })
+		const nextFn = vi.fn()
 
-		it('should discard changes and proceed navigation when discard is triggered', () => {
-			const store = usePipelineBuildStore()
-			store.isDirty = true
+		capturedLeaveGuard!(
+			{ fullPath: '/pipeline?cluster=c1' },
+			{ fullPath: '/pipeline/1/builder/c1' },
+			nextFn
+		)
+		await flushPromises()
 
-			const routerMock = { push: vi.fn() }
-			let showModal = true
-			let isNavigatingAway = false
-			const pendingRoute = { path: '/pipeline' }
+		const discardBtn = wrapper
+			.find('[data-test="dialog"]')
+			.findAll('button')
+			.find((b) => b.text().trim() === 'Discard & Leave')!
+		await discardBtn.trigger('click')
+		await flushPromises()
 
-			function handleDiscardLeave() {
-				isNavigatingAway = true
-				store.isDirty = false
-				showModal = false
-				if (pendingRoute) {
-					routerMock.push(pendingRoute)
-				}
-			}
+		expect(store.isDirty).toBe(false)
+		expect(routerPush).toHaveBeenCalledWith('/pipeline?cluster=c1')
+		expect(wrapper.find('[data-test="dialog"]').exists()).toBe(false)
+	})
 
-			handleDiscardLeave()
+	it('shows Saving... loading state during saveGraph and navigates on Save & Leave success', async () => {
+		const { wrapper, store } = await mountBuilderPage({ isDirty: true })
+		let resolveSave!: (ok: boolean) => void
+		const saveSpy = vi.spyOn(store, 'saveGraph').mockImplementation(
+			() =>
+				new Promise<boolean>((resolve) => {
+					resolveSave = resolve
+				})
+		)
 
-			expect(store.isDirty).toBe(false)
-			expect(isNavigatingAway).toBe(true)
-			expect(showModal).toBe(false)
-			expect(routerMock.push).toHaveBeenCalledWith({ path: '/pipeline' })
-		})
+		capturedLeaveGuard!(
+			{ fullPath: '/pipeline' },
+			{ fullPath: '/pipeline/1/builder/c1' },
+			vi.fn()
+		)
+		await flushPromises()
 
-		it('should save graph and proceed navigation on successful save-and-leave', async () => {
-			const store = usePipelineBuildStore()
-			store.isDirty = true
-			vi.spyOn(store, 'saveGraph').mockResolvedValue(true)
+		const dialog = () => wrapper.find('[data-test="dialog"]')
+		const saveBtn = dialog()
+			.findAll('button')
+			.find((b) => b.text().trim() === 'Save & Leave')!
+		await saveBtn.trigger('click')
+		await flushPromises()
 
-			const routerMock = { push: vi.fn() }
-			let showModal = true
-			let isNavigatingAway = false
-			let isSavingAndLeaving = false
-			const pendingRoute = { path: '/pipeline' }
+		expect(saveSpy).toHaveBeenCalledTimes(1)
+		expect(dialog().text()).toContain('Saving...')
+		dialog()
+			.findAll('button')
+			.forEach((btn) => {
+				expect(btn.attributes('disabled')).toBeDefined()
+			})
 
-			async function handleSaveAndLeave() {
-				isSavingAndLeaving = true
-				try {
-					const success = await store.saveGraph()
-					if (success) {
-						isNavigatingAway = true
-						showModal = false
-						if (pendingRoute) {
-							routerMock.push(pendingRoute)
-						}
-					}
-				} finally {
-					isSavingAndLeaving = false
-				}
-			}
+		resolveSave(true)
+		await flushPromises()
 
-			await handleSaveAndLeave()
+		expect(routerPush).toHaveBeenCalledWith('/pipeline')
+		expect(dialog().exists()).toBe(false)
+	})
 
-			expect(store.saveGraph).toHaveBeenCalled()
-			expect(isNavigatingAway).toBe(true)
-			expect(showModal).toBe(false)
-			expect(isSavingAndLeaving).toBe(false)
-			expect(routerMock.push).toHaveBeenCalledWith({ path: '/pipeline' })
-		})
+	it('keeps modal open and aborts navigation when saveGraph returns false', async () => {
+		const { wrapper, store } = await mountBuilderPage({ isDirty: true })
+		vi.spyOn(store, 'saveGraph').mockResolvedValue(false)
 
-		it('should abort navigation and remain on canvas if saveGraph fails during save-and-leave', async () => {
-			const store = usePipelineBuildStore()
-			store.isDirty = true
-			vi.spyOn(store, 'saveGraph').mockResolvedValue(false)
+		capturedLeaveGuard!(
+			{ fullPath: '/pipeline' },
+			{ fullPath: '/pipeline/1/builder/c1' },
+			vi.fn()
+		)
+		await flushPromises()
 
-			const routerMock = { push: vi.fn() }
-			let showModal = true
-			let isNavigatingAway = false
-			let isSavingAndLeaving = false
-			const pendingRoute = { path: '/pipeline' }
+		const saveBtn = wrapper
+			.find('[data-test="dialog"]')
+			.findAll('button')
+			.find((b) => b.text().trim() === 'Save & Leave')!
+		await saveBtn.trigger('click')
+		await flushPromises()
 
-			async function handleSaveAndLeave() {
-				isSavingAndLeaving = true
-				try {
-					const success = await store.saveGraph()
-					if (success) {
-						isNavigatingAway = true
-						showModal = false
-						if (pendingRoute) {
-							routerMock.push(pendingRoute)
-						}
-					}
-				} finally {
-					isSavingAndLeaving = false
-				}
-			}
+		expect(routerPush).not.toHaveBeenCalled()
+		expect(wrapper.find('[data-test="dialog"]').exists()).toBe(true)
+		expect(wrapper.find('[data-test="dialog"]').text()).toContain('Save & Leave')
+	})
 
-			await handleSaveAndLeave()
+	it('closes open confirmation modal when builder page unmounts', async () => {
+		const { wrapper } = await mountBuilderPage({ isDirty: true })
 
-			expect(store.saveGraph).toHaveBeenCalled()
-			expect(isNavigatingAway).toBe(false)
-			expect(showModal).toBe(true) // modal stays open so user can retry or discard
-			expect(isSavingAndLeaving).toBe(false)
-			expect(routerMock.push).not.toHaveBeenCalled()
-		})
+		capturedLeaveGuard!(
+			{ fullPath: '/pipeline' },
+			{ fullPath: '/pipeline/1/builder/c1' },
+			vi.fn()
+		)
+		await flushPromises()
+		expect(wrapper.find('[data-test="dialog"]').exists()).toBe(true)
 
-		it('should intercept F5 and Ctrl+R keyboard reload shortcuts when store.isDirty is true', () => {
-			const store = usePipelineBuildStore()
-			store.isDirty = true
+		wrapper.unmount()
+		await flushPromises()
 
-			let showModal = false
-			let isPendingReload = false
-
-			function handleKeyDown(e: any) {
-				const isReloadShortcut =
-					e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R'))
-
-				if (isReloadShortcut && store.isDirty) {
-					e.preventDefault()
-					isPendingReload = true
-					showModal = true
-				}
-			}
-
-			// Case 1: F5 key pressed
-			const f5Event = { key: 'F5', preventDefault: vi.fn() }
-			handleKeyDown(f5Event)
-			expect(f5Event.preventDefault).toHaveBeenCalled()
-			expect(isPendingReload).toBe(true)
-			expect(showModal).toBe(true)
-
-			// Reset
-			showModal = false
-			isPendingReload = false
-
-			// Case 2: Ctrl+R key pressed
-			const ctrlREvent = { key: 'r', ctrlKey: true, preventDefault: vi.fn() }
-			handleKeyDown(ctrlREvent)
-			expect(ctrlREvent.preventDefault).toHaveBeenCalled()
-			expect(isPendingReload).toBe(true)
-			expect(showModal).toBe(true)
-
-			// Reset
-			showModal = false
-			isPendingReload = false
-
-			// Case 3: Cmd+R (macOS metaKey) pressed
-			const cmdREvent = { key: 'R', metaKey: true, preventDefault: vi.fn() }
-			handleKeyDown(cmdREvent)
-			expect(cmdREvent.preventDefault).toHaveBeenCalled()
-			expect(isPendingReload).toBe(true)
-			expect(showModal).toBe(true)
-		})
-
-		it('should not intercept reload shortcuts when store.isDirty is false or for unrelated keys', () => {
-			const store = usePipelineBuildStore()
-			store.isDirty = false
-
-			let showModal = false
-			let isPendingReload = false
-
-			function handleKeyDown(e: any) {
-				const isReloadShortcut =
-					e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R'))
-
-				if (isReloadShortcut && store.isDirty) {
-					e.preventDefault()
-					isPendingReload = true
-					showModal = true
-				}
-			}
-
-			// Case 1: store.isDirty is false
-			const f5Event = { key: 'F5', preventDefault: vi.fn() }
-			handleKeyDown(f5Event)
-			expect(f5Event.preventDefault).not.toHaveBeenCalled()
-			expect(showModal).toBe(false)
-			expect(isPendingReload).toBe(false)
-
-			// Case 2: store.isDirty is true, but pressing unrelated keys (Ctrl+S, Escape)
-			store.isDirty = true
-			const ctrlSEvent = { key: 's', ctrlKey: true, preventDefault: vi.fn() }
-			handleKeyDown(ctrlSEvent)
-			expect(ctrlSEvent.preventDefault).not.toHaveBeenCalled()
-			expect(showModal).toBe(false)
-			expect(isPendingReload).toBe(false)
-		})
-
-		it('should trigger page reload instead of router.push when isPendingReload is true on discard or save', async () => {
-			const store = usePipelineBuildStore()
-			store.isDirty = true
-			vi.spyOn(store, 'saveGraph').mockResolvedValue(true)
-
-			const reloadMock = vi.fn()
-			const routerMock = { push: vi.fn() }
-
-			// Test discard with isPendingReload
-			let isPendingReload = true
-			let showModal = true
-			let isNavigatingAway = false
-
-			function handleDiscardLeave() {
-				isNavigatingAway = true
-				store.isDirty = false
-				showModal = false
-				if (isPendingReload) {
-					isPendingReload = false
-					reloadMock()
-					return
-				}
-				routerMock.push('/pipeline')
-			}
-
-			handleDiscardLeave()
-			expect(isNavigatingAway).toBe(true)
-			expect(reloadMock).toHaveBeenCalledTimes(1)
-			expect(routerMock.push).not.toHaveBeenCalled()
-			expect(store.isDirty).toBe(false)
-			expect(showModal).toBe(false)
-
-			// Test save & leave with isPendingReload
-			store.isDirty = true
-			isPendingReload = true
-			showModal = true
-			isNavigatingAway = false
-
-			async function handleSaveAndLeave() {
-				const success = await store.saveGraph()
-				if (success) {
-					isNavigatingAway = true
-					showModal = false
-					if (isPendingReload) {
-						isPendingReload = false
-						reloadMock()
-						return
-					}
-					routerMock.push('/pipeline')
-				}
-			}
-
-			await handleSaveAndLeave()
-			expect(isNavigatingAway).toBe(true)
-			expect(reloadMock).toHaveBeenCalledTimes(2)
-			expect(routerMock.push).not.toHaveBeenCalled()
-			expect(showModal).toBe(false)
-		})
+		const freshHost = mount(ModalConfirmation, { global: { stubs } })
+		expect(freshHost.find('[data-test="dialog"]').exists()).toBe(false)
 	})
 })

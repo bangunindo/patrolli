@@ -6,6 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import appHelper from '@/app/helpers/app.helper'
+import { useConfirm } from '@/composables/useConfirm'
 import { useFilterModel } from '@/composables/useFilterModel'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useHostsStore } from '@/stores/hosts.store'
@@ -22,11 +23,11 @@ import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
 import ModalDetail from '@/components/configuration/host/ModalDetail.vue'
 import ModalHostForm from '@/components/configuration/host/ModalForm.vue'
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
 import ToggleTemplate from '@/components/configuration/host/ToggleTemplate.vue'
 
 const route = useRoute()
 const hostsStore = useHostsStore()
+const { confirm } = useConfirm()
 const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
 const hostUrlSync = useUrlFilterSync(
@@ -58,7 +59,6 @@ function syncUrl() {
 	})
 }
 
-const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
 const selectedHosts = ref<IHost[]>([])
 
@@ -114,18 +114,22 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 }
 
 function toggleModalDelete(host: IHost | null = null) {
-	hostsStore.currentHost = host
-	showModalDelete.value = !showModalDelete.value
-}
+	if (!host) return
 
-async function onDelete() {
-	const clusterUrl = hostsStore.currentHost?.cluster_url
-	await hostsStore.deleteHost(
-		hostsStore.currentHost?.host_id ?? '',
-		clusterUrl ? [clusterUrl] : undefined
-	)
-	showModalDelete.value = false
-	hostsStore.fetchHosts(getClusterUrls())
+	void confirm({
+		title: 'Delete Host',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: `Are you sure you want to delete this host?\nHost: ${host.name}\nThis action cannot be undone.`,
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			const clusterUrl = host.cluster_url
+			await hostsStore.deleteHost(host.host_id ?? '', clusterUrl ? [clusterUrl] : undefined)
+			hostsStore.fetchHosts(getClusterUrls())
+		}
+	})
 }
 
 const { statusModel, stringModel, optionalStringModel, arrayModel } = useFilterModel(
@@ -423,14 +427,6 @@ hostsStore.$onAction((context) => {
 		:show-modal="showModalDetail"
 		:host="hostsStore.currentHost"
 		@dismiss="showModalDetail = false"
-	/>
-
-	<ModalConfirmationDelete
-		title="Delete Host"
-		:show-modal="showModalDelete"
-		:message="`Are you sure you want to delete this host?\n\nHost: ${hostsStore.currentHost?.name}\n\nThis action cannot be undone.`"
-		@dismiss="showModalDelete = false"
-		@confirm="onDelete"
 	/>
 </template>
 
