@@ -77,9 +77,9 @@ onUnmounted(() => {
 
 const drawerClasses = computed(() => {
 	if (!isDesktop.value) {
-		return 'fixed inset-y-0 right-0 z-50 flex flex-col w-full sm:w-[440px] max-w-full h-full bg-card shadow-2xl border-l border-border transition-transform duration-300 ease-out'
+		return 'fixed inset-y-0 right-0 z-50 flex flex-col w-full sm:w-[440px] max-w-full h-full bg-card text-card-foreground shadow-2xl border-l border-border transition-transform duration-300 ease-out'
 	}
-	return 'w-[380px] 2xl:w-[420px] shrink-0 rounded-2xl border border-border bg-card shadow-sm flex flex-col h-[calc(100vh-170px)]'
+	return 'w-[380px] 2xl:w-[420px] shrink-0 rounded-xl border border-border bg-card text-card-foreground shadow-xs flex flex-col overflow-hidden h-[calc(100vh-160px)]'
 })
 </script>
 
@@ -87,7 +87,7 @@ const drawerClasses = computed(() => {
 	<Teleport to="body" :disabled="!isMounted || isDesktop">
 		<div
 			v-if="props.modelValue"
-			:class="isDesktop ? 'shrink-0 sticky top-[72px] z-20' : 'contents'"
+			:class="isDesktop ? 'shrink-0 sticky top-[68px] z-20 viewport-lock-drawer' : 'contents'"
 		>
 			<!-- Backdrop for mobile/tablet screens (< xl) -->
 			<div
@@ -106,7 +106,7 @@ const drawerClasses = computed(() => {
 			>
 				<!-- Drawer Header -->
 				<div
-					class="flex items-center justify-between px-4 sm:px-5 py-3.5 sm:py-4 border-b border-border shrink-0 bg-card rounded-t-2xl"
+					class="flex items-center justify-between px-4 sm:px-5 py-3.5 sm:py-4 border-b border-border shrink-0 bg-card"
 				>
 					<slot name="header">
 						<h3 class="mb-0 text-base font-bold text-foreground truncate">
@@ -132,7 +132,7 @@ const drawerClasses = computed(() => {
 
 				<!-- Drawer Footer -->
 				<div
-					class="px-4 sm:px-5 py-3 border-t border-border flex items-center justify-between shrink-0 rounded-b-2xl bg-muted/40"
+					class="px-4 sm:px-5 py-3 border-t border-border flex items-center justify-between shrink-0 bg-muted/40"
 				>
 					<slot name="footer">
 						<div class="flex items-center gap-1.5 text-xs text-muted-foreground">

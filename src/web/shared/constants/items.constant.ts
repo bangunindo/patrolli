@@ -5,6 +5,17 @@
 import type { FailureKind, ItemState } from '@@/shared/generated/patrolliAPI.schemas.type'
 import type { FailureKindMeta, StateMeta } from '@@/shared/types/item.type'
 
+export const ITEM_HEALTH_FILTER_STATES = [
+	'ok',
+	'ok_empty',
+	'retrying',
+	'failing',
+	'stale',
+	'never_ran'
+] as const satisfies readonly ItemState[]
+
+export type ItemHealthFilterState = (typeof ITEM_HEALTH_FILTER_STATES)[number]
+
 export const STATE_META_MAP: Record<ItemState, StateMeta> = {
 	ok: {
 		label: 'OK',
@@ -56,6 +67,11 @@ export const STATE_META_MAP: Record<ItemState, StateMeta> = {
 		icon: 'help-circle-outline'
 	}
 }
+
+export const ITEM_HEALTH_FILTER_OPTIONS = ITEM_HEALTH_FILTER_STATES.map((state) => ({
+	label: STATE_META_MAP[state].label,
+	value: state
+}))
 
 export const FAILURE_KIND_META_MAP: Record<FailureKind, FailureKindMeta> = {
 	timeout: {
