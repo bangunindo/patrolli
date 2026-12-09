@@ -22,7 +22,7 @@ use crate::error::ApiResultExt;
 use crate::response::ResponseError;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use patrolli::db::schema::{AdmStatus, Users};
+use patrolli::db::schema::{AdmStatus, Roles, Users};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query};
 use sea_query_postgres::PostgresBinder;
 use utoipa::OpenApi;
@@ -83,7 +83,8 @@ fn row_to_user(row: &tokio_postgres::Row) -> anyhow::Result<User> {
     })
 }
 
-async fn protect_last_enabled_user(
+// Call before any other transaction SQL and keep the lock through deletion, disabling, or demotion.
+async fn protect_last_enabled_superadmin(
     tx: &tokio_postgres::Transaction<'_>,
     user_id: uuid::Uuid,
 ) -> Result<(), ResponseError> {
@@ -91,18 +92,26 @@ async fn protect_last_enabled_user(
         .await
         .ctx("lock users")?;
     let (sql, values) = Query::select()
-        .column(Users::UserId)
+        .column((Users::Table, Users::UserId))
         .from(Users::Table)
-        .and_where(Expr::col(Users::AdmStatus).eq(AdmStatus::Enabled as i16))
+        .inner_join(
+            Roles::Table,
+            Expr::col((Roles::Table, Roles::RoleId)).equals((Users::Table, Users::RoleId)),
+        )
+        .and_where(Expr::col((Users::Table, Users::AdmStatus)).eq(AdmStatus::Enabled as i16))
+        .and_where(Expr::col((Roles::Table, Roles::BuiltinKey)).eq("superadmin"))
+        .limit(2)
         .build_postgres(PostgresQueryBuilder);
     let enabled = tx
         .query(&sql, &values.as_params())
         .await
-        .ctx("list enabled users")?;
+        .ctx("list enabled superadmins")?;
     if enabled.len() == 1 && enabled[0].get::<_, uuid::Uuid>(0) == user_id {
         return Err(ResponseError::from_status(StatusCode::CONFLICT)
-            .with_title("Last enabled user")
-            .with_detail("At least one enabled user must remain."));
+            .with_title("Last enabled Superadmin")
+            .with_detail(
+                "At least one enabled user with the builtin Superadmin role must remain.",
+            ));
     }
     Ok(())
 }

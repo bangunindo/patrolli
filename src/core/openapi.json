@@ -4624,7 +4624,7 @@
             }
           },
           "409": {
-            "description": "Cannot delete the last enabled user",
+            "description": "Cannot delete the last enabled Superadmin",
             "content": {
               "application/json": {
                 "schema": {
@@ -4712,7 +4712,7 @@
             }
           },
           "409": {
-            "description": "Username already exists or user is the last enabled user",
+            "description": "Username already exists or user is the last enabled Superadmin",
             "content": {
               "application/json": {
                 "schema": {

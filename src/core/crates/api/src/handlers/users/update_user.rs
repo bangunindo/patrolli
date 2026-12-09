@@ -4,7 +4,7 @@
 
 use crate::error::ApiResultExt;
 use crate::handlers::users::{
-    USER_COLUMNS, User, hash_password, not_found, protect_last_enabled_user, row_to_user,
+    USER_COLUMNS, User, hash_password, not_found, protect_last_enabled_superadmin, row_to_user,
 };
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
@@ -84,7 +84,7 @@ impl From<User> for UpdateUserResponse {
         (status = 200, description = "User updated", body = ResponseData<UpdateUserResponse>),
         (status = 400, description = "Validation error", body = ResponseError),
         (status = 404, description = "User not found", body = ResponseError),
-        (status = 409, description = "Username already exists or user is the last enabled user", body = ResponseError),
+        (status = 409, description = "Username already exists or user is the last enabled Superadmin", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "users",
@@ -130,7 +130,7 @@ pub async fn update_user(
     let tx = client.transaction().await.ctx("start transaction")?;
 
     if matches!(payload.adm_status, Some(AdmStatus::Disabled)) {
-        protect_last_enabled_user(&tx, user_id).await?;
+        protect_last_enabled_superadmin(&tx, user_id).await?;
     }
 
     // check new username is not taken
