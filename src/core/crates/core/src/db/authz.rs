@@ -3,20 +3,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Read adapters only. A statement gives a coherent permission snapshot, not a
-//! check/write lock. Mutation callers must acquire their operation's locks before
-//! loading authority and keep them through commit. Never cache this across requests.
+//! check/write lock. Security-sensitive mutations need their own transactional
+//! safeguards; ordinary operations may use a check-once snapshot. Never cache this
+//! across requests.
 
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, anyhow};
-use deadpool_postgres::GenericClient;
+use deadpool_postgres::tokio_postgres::{GenericClient, types::Type};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::authz::{Actor, AdministrationLevels, LevelDefinition, Role, RoleDefinition};
+use crate::db::schema::AdmStatus;
+
+#[derive(Debug)]
+pub enum AccountAuthorization {
+    NotFound,
+    Disabled,
+    Enabled(Box<AuthorizationSnapshot>),
+}
 
 #[derive(Debug)]
 pub struct AuthorizationSnapshot {
+    pub username: String,
+    pub allow_sso: bool,
+    pub oidc_subject: Option<String>,
     actor: Actor,
     roles: BTreeMap<Uuid, Role>,
     levels: AdministrationLevels,
@@ -36,19 +48,19 @@ impl AuthorizationSnapshot {
     }
 }
 
-/// Loads the enabled local caller and any explicitly requested target/destination
-/// roles from one statement snapshot. Missing or disabled callers return `None`;
-/// malformed definitions are errors. A missing requested role is absent in `role`.
-/// Reuse on a transaction for writes; this does not establish that transaction's locks.
+/// Loads the current account and its role, plus any requested target/destination roles.
+/// Missing and disabled accounts have distinct outcomes; malformed definitions return
+/// errors. Missing requested roles are absent from the snapshot's role lookup.
+/// This function does not acquire locks for subsequent mutations.
 pub async fn load_authorization(
     client: &impl GenericClient,
     user_id: Uuid,
     role_ids: &[Uuid],
-) -> Result<Option<AuthorizationSnapshot>> {
+) -> Result<AccountAuthorization> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             r#"
-            SELECT u.role_id,
+            SELECT u.username, u.adm_status, u.allow_sso, u.oidc_subject, u.role_id,
                    (SELECT jsonb_agg(jsonb_build_object(
                        'level_id', level_id, 'sort_order', sort_order
                    )) FROM administration_levels) AS levels,
@@ -62,15 +74,19 @@ pub async fn load_authorization(
                        ), '[]'::jsonb)
                    )) FROM roles r
                     WHERE r.role_id = u.role_id OR r.role_id = ANY($2::uuid[])) AS roles
-            FROM users u WHERE u.user_id = $1 AND u.adm_status = 1
+            FROM users u WHERE u.user_id = $1
             "#,
-            &[&user_id, &role_ids],
+            &[(&user_id, Type::UUID), (&role_ids, Type::UUID_ARRAY)],
         )
         .await
         .context("load authorization snapshot")?;
     let Some(row) = row else {
-        return Ok(None);
+        return Ok(AccountAuthorization::NotFound);
     };
+    let status: i16 = row.try_get("adm_status").context("read account status")?;
+    if status != AdmStatus::Enabled as i16 {
+        return Ok(AccountAuthorization::Disabled);
+    }
     let levels: Value = row
         .try_get("levels")
         .context("read administration levels")?;
@@ -91,9 +107,14 @@ pub async fn load_authorization(
         .ok_or_else(|| anyhow!("caller role is missing"))?
         .clone();
     let actor = Actor::new(user_id, true, role)?;
-    Ok(Some(AuthorizationSnapshot {
-        actor,
-        roles,
-        levels,
-    }))
+    Ok(AccountAuthorization::Enabled(Box::new(
+        AuthorizationSnapshot {
+            username: row.try_get("username").context("read current username")?,
+            allow_sso: row.try_get("allow_sso").context("read sso eligibility")?,
+            oidc_subject: row.try_get("oidc_subject").context("read sso subject")?,
+            actor,
+            roles,
+            levels,
+        },
+    )))
 }

@@ -5,11 +5,7 @@
 use axum::http::StatusCode;
 use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::Pool;
-use patrolli::db::authz::load_authorization;
-use patrolli::db::schema::{AdmStatus, Users};
-use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query};
-use sea_query_postgres::PostgresBinder;
-use tokio_postgres::IsolationLevel;
+use patrolli::db::authz::{AccountAuthorization, load_authorization};
 use uuid::Uuid;
 
 use crate::error::ApiResultExt;
@@ -22,57 +18,35 @@ pub(crate) async fn load_request_authorization(
     user_id: Uuid,
     oidc_subject: Option<&str>,
 ) -> Result<(AuthUser, Actor), ResponseError> {
-    let mut client = pool.get().await.ctx("get database connection")?;
-    let tx = client
-        .build_transaction()
-        .isolation_level(IsolationLevel::RepeatableRead)
-        .read_only(true)
-        .start()
+    let client = pool.get().await.ctx("get database connection")?;
+    // Deadpool's GenericClient does not expose the one-exchange typed query API.
+    let connection: &tokio_postgres::Client = &client;
+    let snapshot = match load_authorization(connection, user_id, &[])
         .await
-        .ctx("start authorization snapshot")?;
-    let (sql, values) = Query::select()
-        .columns([
-            Users::Username,
-            Users::AdmStatus,
-            Users::AllowSso,
-            Users::OidcSubject,
-        ])
-        .from(Users::Table)
-        .and_where(Expr::col(Users::UserId).eq(user_id))
-        .build_postgres(PostgresQueryBuilder);
-    let row = tx
-        .query_opt(&sql, &values.as_params())
-        .await
-        .ctx("load current account")?
-        .ok_or_else(account_not_found)?;
-    let status: i16 = row.try_get("adm_status").ctx("read account status")?;
-    if status != AdmStatus::Enabled as i16 {
-        return Err(ResponseError::from_status(StatusCode::FORBIDDEN)
-            .with_title("Forbidden")
-            .with_detail("This account is disabled."));
-    }
+        .ctx("load request permissions")?
+    {
+        AccountAuthorization::NotFound => return Err(account_not_found()),
+        AccountAuthorization::Disabled => {
+            return Err(ResponseError::from_status(StatusCode::FORBIDDEN)
+                .with_title("Forbidden")
+                .with_detail("This account is disabled."));
+        }
+        AccountAuthorization::Enabled(snapshot) => snapshot,
+    };
     if let Some(subject) = oidc_subject {
-        let allow_sso: bool = row.try_get("allow_sso").ctx("read sso eligibility")?;
-        if !allow_sso {
+        if !snapshot.allow_sso {
             return Err(ResponseError::from_status(StatusCode::FORBIDDEN)
                 .with_title("Forbidden")
                 .with_detail("SSO is disabled for this account."));
         }
-        let current_subject: Option<String> =
-            row.try_get("oidc_subject").ctx("read sso subject")?;
-        if current_subject.as_deref() != Some(subject) {
+        if snapshot.oidc_subject.as_deref() != Some(subject) {
             return Err(account_not_found());
         }
     }
     let user = AuthUser {
         user_id,
-        username: row.try_get("username").ctx("read current username")?,
+        username: snapshot.username.clone(),
     };
-    let snapshot = load_authorization(&tx, user_id, &[])
-        .await
-        .ctx("load request permissions")?
-        .ok_or_else(account_not_found)?;
-    tx.commit().await.ctx("finish authorization snapshot")?;
     Ok((user, snapshot.actor().clone()))
 }
 
