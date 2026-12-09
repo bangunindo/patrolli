@@ -606,19 +606,23 @@ pub struct Listener {
 /// item's host and the row is not forwarded to that node: the listener has
 /// `disable_cluster_forwarding`, or the row could not be handed over (the
 /// owner is unreachable, or this node's forwarder queue took no more).
+///
+/// Whichever it is, the node that kept the row counts it as received for the
+/// item, and the item's statistics are every node's counts taken together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Display, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum ListenerItemUnforwarded {
     /// It runs the item's processors on the node that received it. That node
     /// holds neither the host nor its endpoints, so the row carries their ids
-    /// without the names, and the item's ingest statistics do not count it.
+    /// without the names.
     #[default]
     Process,
     /// It skips the processors and goes to the sinks that have no `inputs`,
     /// naming only its item (`patrolli.item.id`).
     Passthrough,
-    /// It is dropped, and counted in the listener's dropped records.
+    /// It is dropped, and counted in the listener's dropped records and the
+    /// item's.
     Drop,
 }
 

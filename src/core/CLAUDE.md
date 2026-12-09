@@ -207,7 +207,9 @@ SQL is built with `sea-query` against the column enums in `db::schema` — no ra
 handlers.
 
 `GET /items/by-state` (`list_items_by_state`) is the one list the database does not filter: an
-item's state lives only on the node that monitors it. Every node sweeps its item cache
+item's state lives only on the node that monitors it. (A listener item's rows kept by another node
+are counted there, see the logging section, and this list does not see them: it reads the
+owner's state alone, where the stats endpoints merge.) Every node sweeps its item cache
 (`cache::item::Item::by_state`, one sweep at a time per node; `benches/bench_item_sweep.rs` has
 what it costs) with the filters and the page pushed down over `ListItemsByState`
 (`cluster::inter::by_state`), `InterComm::items_by_state` merges the pages, and Postgres only
@@ -385,6 +387,15 @@ on its first rows of each 5-minute activity bucket (`Ingest::new_bucket`, the wr
 next check. A quiet item logs none, which is how a consumer sees silence while it lasts. Rows a
 listener could not hand to the processors are charged to their item on the failed send
 (`annotate::charge_dropped`), never on the hot path.
+
+A listener item's rows are counted by the node that ends up with them. Forwarded rows are the
+owner's, in `cache::item`. Rows a node keeps for another node's host (`disable_cluster_forwarding`,
+or a hand-over that failed, whatever the item's `unforwarded`) go to a `Stats` of that node's own
+in `cache::listener` (`ItemData::unowned_stats`, created on the first kept row, kept across a
+reload, dropped when the host moves). Nothing syncs them: `GetItemStats` serves both
+(`item_stats::gather`), and the API merges the nodes' answers per item on read
+(`StatsSnapshot::merge` through `StatsMerge`; `ItemStatsStream::listener_items` names the ids to
+hold until the round ends). Unowned stats log on neither item stream, which stay the owner's view.
 
 Every per-item event on both streams carries `host` (the name) next to `host_id`. The item does
 not hold it, so the caller hands it in from `cache::host`, and the field is left out when the host

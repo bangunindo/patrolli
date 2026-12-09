@@ -8905,10 +8905,11 @@
           "since": {
             "type": "string",
             "format": "date-time",
-            "description": "When this item's counters started on the node that holds it."
+            "description": "When this item's counters started on the node that holds it. For a\nlistener item counted on several nodes, the earliest of their starts."
           },
           "snapshot": {
-            "$ref": "#/components/schemas/StatsSnapshot"
+            "$ref": "#/components/schemas/StatsSnapshot",
+            "description": "For a listener item, every node's counters taken together: each node\ncounts the rows it handled itself."
           }
         }
       },
@@ -10279,7 +10280,7 @@
       },
       "ListenerItemUnforwarded": {
         "type": "string",
-        "description": "What a node does with a row of this item when another node monitors the\nitem's host and the row is not forwarded to that node: the listener has\n`disable_cluster_forwarding`, or the row could not be handed over (the\nowner is unreachable, or this node's forwarder queue took no more).",
+        "description": "What a node does with a row of this item when another node monitors the\nitem's host and the row is not forwarded to that node: the listener has\n`disable_cluster_forwarding`, or the row could not be handed over (the\nowner is unreachable, or this node's forwarder queue took no more).\n\nWhichever it is, the node that kept the row counts it as received for the\nitem, and the item's statistics are every node's counts taken together.",
         "enum": [
           "process",
           "passthrough",

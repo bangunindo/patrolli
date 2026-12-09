@@ -58,6 +58,19 @@ fn unforwarded(item: &config::item::Item) -> ListenerItemUnforwarded {
     }
 }
 
+/// Count rows this node kept for an item another node monitors, in the stats
+/// it keeps for such items (`cache::listener::ItemData::unowned_stats`).
+///
+/// What `record_ingest` returns is dropped: neither the state change nor the
+/// `item received` summary is logged. Both streams speak for the item on the
+/// node that monitors it, a consumer rebuilds the item's statistics from them
+/// by `item_id`, and a second node's totals under the same id would read as a
+/// counter reset every other event. The stats API is where the nodes' counts
+/// meet.
+fn record_unowned(stats: &cache::item::Stats, now_ms: i64, rows: u64) {
+    let _ = stats.record_ingest(now_ms, rows);
+}
+
 #[derive(Clone)]
 enum Annotate {
     ItemId(Uuid),
@@ -65,16 +78,21 @@ enum Annotate {
     Complete(Box<Complete>),
 }
 
-/// A record resolved to an item this node owns: the processors to route it to, the
-/// resource attributes to stamp on it, and the item's health counters.
+/// A record resolved to an item this node processes: the processors to route it
+/// to, the resource attributes to stamp on it, and the item's health counters.
 #[derive(Clone)]
 struct Complete {
     processors: SmallVec<[Uuid; 4]>,
     resource: payload::Resource,
-    /// `None` when the item isn't in the item cache — a listener item whose host
-    /// has no `monitored_by` yet, which the leader's rebalance fixes on its next
-    /// pass. Ingest for those rows goes unrecorded rather than to the wrong item.
+    /// `None` when the item is ours and isn't in the item cache — a listener item
+    /// whose host has no `monitored_by` yet, which the leader's rebalance fixes on
+    /// its next pass. Ingest for those rows goes unrecorded rather than to the
+    /// wrong item.
     stats: Option<Arc<cache::item::Stats>>,
+    /// Whether `stats` are the item cache's. Not for a row kept for another
+    /// node's host, counted in `cache::listener`'s unowned stats: those count
+    /// and log nothing, see [`record_unowned`].
+    owned: bool,
     /// The item itself, for the events its stats cause.
     item: Arc<config::item::Item>,
 }
@@ -213,6 +231,7 @@ pub fn item_listener_annotate(
                     Some(Annotate::Complete(Box::new(Complete {
                         processors: item.processors.clone(),
                         stats: item_read.stats(id),
+                        owned: true,
                         item: item.clone(),
                         resource: payload::Resource {
                             host_id: item.host_id,
@@ -238,12 +257,20 @@ pub fn item_listener_annotate(
                     // The host, endpoint and item caches hold what this node
                     // monitors, so for another node's host they miss: the row
                     // keeps the ids the item carries, without the names, and
-                    // its ingest is counted nowhere (`stats` is `None`).
+                    // its ingest is counted in the stats this node keeps for
+                    // items it does not own.
                     let ep = data.item.endpoint_id.and_then(|id| ep_read.get(&id));
                     let host = host_cache.get(&data.item.host_id);
+                    let owned = monitored_by_us(data.monitored_by, node_id);
+                    let stats = if owned {
+                        item_read.stats(&data.item.id)
+                    } else {
+                        Some(data.unowned_stats())
+                    };
                     Some(Annotate::Complete(Box::new(Complete {
                         processors: data.item.processors.clone(),
-                        stats: item_read.stats(&data.item.id),
+                        stats,
+                        owned,
                         item: data.item.clone(),
                         resource: payload::Resource {
                             host_id: data.item.host_id,
@@ -301,18 +328,25 @@ pub fn item_listener_annotate(
     // Whether any record resolved to a Complete/ItemData annotation (i.e. needs a
     // resource.id rewrite and/or forwarding). ItemId/None alone are a passthrough.
     let mut any_annotated = false;
-    // Rows received per item, for [`cache::item::Stats`]. Only items this node owns
-    // get an entry: a row bound for another node is that node's to count, once it
-    // annotates the forwarded copy. That keeps every item's counters on exactly one
-    // node, so the stats API concatenates instead of merging.
-    // The item and its host's name ride along for the events its stats cause.
+    // Rows received per item, for [`cache::item::Stats`]. Only rows that stay on
+    // this node get an entry: a row handed to another node is that node's to
+    // count, once it annotates the forwarded copy. So every row is counted on
+    // exactly one node, an item's counters can be spread over several, and the
+    // stats API merges them on read (`StatsSnapshot::merge`).
+    // The item and its host's name ride along for the events its stats cause,
+    // which only stats of the item cache do (the `bool`, `Complete::owned`).
     type Tally = (
         Arc<cache::item::Stats>,
         Arc<config::item::Item>,
         SmolStr,
         u64,
+        bool,
     );
     let mut ingest: FxHashMap<Uuid, Tally> = FxHashMap::default();
+    // Rows of another node's items kept here and not completed (`passthrough`,
+    // `drop`): the stats this node counts each in, its rows, and whether they
+    // were dropped.
+    let mut kept: FxHashMap<Uuid, (Arc<cache::item::Stats>, u64, bool)> = FxHashMap::default();
     let mut dropped = 0u64;
     for (i, annotate) in item_annotates.into_iter().enumerate() {
         match annotate {
@@ -331,6 +365,7 @@ pub fn item_listener_annotate(
                             res.item.clone(),
                             res.resource.host_name.clone(),
                             0,
+                            res.owned,
                         )
                     });
                     tally.3 += 1;
@@ -355,13 +390,18 @@ pub fn item_listener_annotate(
                 row_dest[i] = match data.monitored_by {
                     // stays here, and not to be processed: `Process` was
                     // completed above
-                    Some(_) if local_only => match unforwarded(&data.item) {
-                        ListenerItemUnforwarded::Drop => {
+                    Some(_) if local_only => {
+                        let drop = unforwarded(&data.item) == ListenerItemUnforwarded::Drop;
+                        kept.entry(data.item.id)
+                            .or_insert_with(|| (data.unowned_stats(), 0, drop))
+                            .1 += 1;
+                        if drop {
                             dropped += 1;
                             Destination::Drop
+                        } else {
+                            Destination::Process(smallvec![])
                         }
-                        _ => Destination::Process(smallvec![]),
-                    },
+                    }
                     Some(node) => Destination::Forward(node),
                     None => Destination::Process(smallvec![]),
                 };
@@ -397,7 +437,11 @@ pub fn item_listener_annotate(
     // `record_success` and the batcher's `add_dropped`.
     if !ingest.is_empty() {
         let now_ms = patrolli::common::now().timestamp_millis();
-        for (stats, item, host, rows) in ingest.values() {
+        for (stats, item, host, rows, owned) in ingest.values() {
+            if !owned {
+                record_unowned(stats, now_ms, *rows);
+                continue;
+            }
             // Empty when the host cache missed at the match.
             let host = (!host.is_empty()).then_some(host.as_str());
             let ingest = stats.record_ingest(now_ms, *rows);
@@ -406,6 +450,17 @@ pub fn item_listener_annotate(
             }
             if ingest.new_bucket {
                 stats.log_ingest(item, host);
+            }
+        }
+    }
+    // The same for the rows kept without being completed. A dropped row is
+    // received and dropped, like one the processors refused.
+    if !kept.is_empty() {
+        let now_ms = patrolli::common::now().timestamp_millis();
+        for (stats, rows, drop) in kept.values() {
+            record_unowned(stats, now_ms, *rows);
+            if *drop {
+                stats.add_dropped(*rows);
             }
         }
     }
@@ -769,8 +824,8 @@ fn item_id_resource_build_map(pl: &payload::Payload) -> Result<ItemIdResourceMap
 ///
 /// Counts row copies, like the monitor batcher: one per topic that refused the
 /// payload. An error that kept the payload (`Internal`) cannot be attributed, and
-/// rows of an item this node does not hold stats for are skipped: they are the
-/// owning node's to count.
+/// rows of an item this node holds no stats for are skipped: it counted nothing
+/// as received for them either.
 pub fn charge_dropped(
     e: &patrolli::chan::Error<payload::ProcessorPayload>,
     conf_cache: &cache::Cache,
@@ -810,9 +865,14 @@ fn charge_dropped_rows(pl: &payload::Payload, conf_cache: &cache::Cache) {
             *rows.entry(*item_id).or_default() += 1;
         }
     }
+    // Listener lock, then item lock, as in `item_listener_annotate`.
+    let lis_read = conf_cache.listener.read();
     let item_read = conf_cache.item.read();
     for (item_id, rows) in rows {
-        if let Some(stats) = item_read.stats(&item_id) {
+        let stats = item_read
+            .stats(&item_id)
+            .or_else(|| lis_read.unowned_stats_get(&item_id));
+        if let Some(stats) = stats {
             stats.add_dropped(rows);
         }
     }
@@ -1493,6 +1553,13 @@ mod tests {
                     .unwrap();
                 assert_eq!(has.true_count(), rows, "{}", key.as_str());
             }
+            // counted here, in the stats this node keeps for items it does
+            // not own: the item cache has no entry to count it in
+            let kept = unowned_snapshot(&env).expect("the kept row is counted");
+            assert_eq!(kept.state, cache::item::ItemState::Ok);
+            assert_eq!(kept.total_checks, 1);
+            assert_eq!(kept.total_records, 1);
+            assert_eq!(kept.total_dropped, 0);
         }
     }
 
@@ -1542,6 +1609,14 @@ mod tests {
                 assert_eq!(process_len(&res, Some(env.processor_id)), 0, "{case}");
                 assert_eq!(process_len(&res, None), passed, "{case}");
                 assert_eq!(res.dropped, dropped, "{case}");
+                // The rows arrived for the item whatever became of them, and
+                // were counted once: the hand-over that failed counted none.
+                let kept = unowned_snapshot(&env).expect("the kept rows are counted");
+                assert_eq!(kept.total_checks, 1, "{case}");
+                assert_eq!(kept.total_records, 2, "{case}");
+                assert_eq!(kept.total_dropped, dropped, "{case}");
+                // and never in the owner's counters, were they here
+                assert_eq!(snapshot(&env).total_checks, 0, "{case}");
             }
         }
     }
@@ -1693,6 +1768,15 @@ mod tests {
 
     // --- per-item stats ---
 
+    /// What this node counted for the item as one it does not own, if anything.
+    fn unowned_snapshot(env: &TestEnv) -> Option<cache::item::StatsSnapshot> {
+        env.cache
+            .listener
+            .read()
+            .unowned_stats_get(&env.item_id)
+            .map(|stats| stats.snapshot())
+    }
+
     fn snapshot(env: &TestEnv) -> cache::item::StatsSnapshot {
         env.cache
             .item
@@ -1749,9 +1833,9 @@ mod tests {
         assert_eq!(s.last_record_count, Some(2));
     }
 
-    /// The core of the "stats live on the owning node" model: the node that merely
-    /// receives the traffic records nothing, so no two nodes ever hold counters for
-    /// the same item and the stats API never has to merge them.
+    /// A row is counted by the node that ends up with it: the node that receives
+    /// it and hands it to its owner records nothing, so the owner's count of the
+    /// forwarded copy is the only one.
     #[test]
     fn ingest_is_not_recorded_for_an_item_owned_by_another_node() {
         let other_node = Uuid::now_v7();
@@ -1777,6 +1861,7 @@ mod tests {
         assert_eq!(s.state, cache::item::ItemState::NeverRan);
         assert_eq!(s.total_checks, 0);
         assert_eq!(s.total_records, 0);
+        assert!(unowned_snapshot(&env).is_none());
     }
 
     /// The other half: the owner node re-annotates the forwarded copy (`conf: None`,
