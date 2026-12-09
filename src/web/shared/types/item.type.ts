@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { ActivityState } from '@/app/helpers/itemstats.helper'
+import type { ItemHealthFilterState } from '@@/shared/constants/items.constant'
 import {
 	CreateHostItemBody,
 	CreateTemplateItemBody,
@@ -125,10 +126,37 @@ export interface IItemListParams
 	exclusivity?: any[]
 }
 
+export interface IItemFilterState extends IItemListParams {
+	states?: ItemHealthFilterState[]
+}
+
+export interface IItemByStateListParams {
+	states: ItemHealthFilterState[]
+	monitored_by?: string
+	item_ids?: string[]
+	name?: string
+	host_ids?: string[]
+	endpoint_ids?: string[]
+	listener_ids?: string[]
+	processor_id?: string
+	types?: ItemType[]
+	limit?: number
+	offset?: number
+}
+
 export interface IItemListResponse extends IBaseResponse {
 	data: {
 		items: IItems[]
 		total: number
+	}
+}
+
+export interface IItemByStateListResponse extends IBaseResponse {
+	data: {
+		items: IItems[]
+		total: number
+		unreachable_nodes?: string[]
+		next_after_item_id?: string | null
 	}
 }
 

@@ -503,3 +503,61 @@ describe('ConfigDrawer closeOnEscape', () => {
 		wrapper.unmount()
 	})
 })
+
+describe('ConfigDrawer desktop container styling', () => {
+	it('aligns desktop drawer outer container tokens with AppLayoutPageContainer', () => {
+		const originalMatchMedia = window.matchMedia
+		window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+			matches: query === '(min-width: 1280px)',
+			media: query,
+			onchange: null,
+			addListener: vi.fn(),
+			removeListener: vi.fn(),
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			dispatchEvent: vi.fn()
+		}))
+
+		try {
+			const wrapper = mount(ConfigDrawer, {
+				props: {
+					modelValue: true
+				},
+				global: {
+					stubs: {
+						UiButton: { template: '<button><slot /></button>' },
+						UiIcon: true
+					}
+				}
+			})
+
+			const drawerWrapper = wrapper.find('.viewport-lock-drawer')
+			expect(drawerWrapper.exists()).toBe(true)
+			expect(drawerWrapper.classes()).toContain('top-[68px]')
+			expect(drawerWrapper.classes()).not.toContain('top-[72px]')
+
+			const aside = wrapper.find('aside')
+			expect(aside.exists()).toBe(true)
+			const asideClasses = aside.classes()
+			expect(asideClasses).toContain('rounded-xl')
+			expect(asideClasses).toContain('border')
+			expect(asideClasses).toContain('border-border')
+			expect(asideClasses).toContain('bg-card')
+			expect(asideClasses).toContain('text-card-foreground')
+			expect(asideClasses).toContain('shadow-xs')
+			expect(asideClasses).toContain('overflow-hidden')
+			expect(asideClasses).toContain('h-[calc(100vh-160px)]')
+			expect(asideClasses).not.toContain('rounded-2xl')
+			expect(asideClasses).not.toContain('shadow-sm')
+			expect(asideClasses).not.toContain('h-[calc(100vh-170px)]')
+
+			const asideChildren = aside.element.children
+			expect(asideChildren[0]?.classList.contains('rounded-t-2xl')).toBe(false)
+			expect(asideChildren[2]?.classList.contains('rounded-b-2xl')).toBe(false)
+
+			wrapper.unmount()
+		} finally {
+			window.matchMedia = originalMatchMedia
+		}
+	})
+})

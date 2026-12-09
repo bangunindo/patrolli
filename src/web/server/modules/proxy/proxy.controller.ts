@@ -13,7 +13,11 @@ import {
 	executeClusterRequestsWithAuthRetry,
 	executeSingleClusterRequestWithAuthRetry
 } from '@@/server/services/auth-refresh.service'
-import { distributePagination, rebalancePaginationResponses } from '@@/server/utils/pagination'
+import {
+	capMergedPaginationItems,
+	distributePagination,
+	rebalancePaginationResponses
+} from '@@/server/utils/pagination'
 import { handleSingleClusterResponse, mergeDynamicResponses } from '@@/server/utils/response'
 import { forwardProxyToCluster } from './proxy.api'
 import { extractProxyContext } from './proxy.utils'
@@ -60,9 +64,11 @@ export async function handleProxyGet(event: H3Event) {
 	const offset = query.offset !== undefined ? Number(query.offset) : undefined
 	const isPaginated =
 		typeof limit === 'number' &&
-		!isNaN(limit) &&
+		Number.isFinite(limit) &&
+		limit > 0 &&
 		typeof offset === 'number' &&
-		!isNaN(offset) &&
+		Number.isFinite(offset) &&
+		offset >= 0 &&
 		targetClusters.length > 1
 
 	if (!isPaginated) {
@@ -89,16 +95,18 @@ export async function handleProxyGet(event: H3Event) {
 	const nodeCount = targetClusters.length
 	const requestPlans = targetClusters.map((cluster, index) => {
 		const distributed = distributePagination(offset, limit, nodeCount, index)
+		// Endpoints such as /items/by-state reject limit < 1, and querying every cluster preserves total and unreachable_nodes before capping.
+		const upstreamLimit = Math.max(1, distributed.limit)
 		const localQuery = {
 			...query,
 			offset: distributed.offset,
-			limit: distributed.limit
+			limit: upstreamLimit
 		}
 		return {
 			cluster,
 			localQuery,
 			localOffset: distributed.offset,
-			localLimit: distributed.limit
+			localLimit: upstreamLimit
 		}
 	})
 
@@ -133,6 +141,8 @@ export async function handleProxyGet(event: H3Event) {
 			status: r.status
 		}))
 	)
+
+	capMergedPaginationItems(mergedResult, limit)
 
 	await rebalancePaginationResponses({
 		mergedResult,

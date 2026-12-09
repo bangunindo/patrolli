@@ -29,7 +29,12 @@ import {
 import { useFilterModel } from '@/composables/useFilterModel'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
-import itemsConstant, { STATE_META_MAP } from '@@/shared/constants/items.constant'
+import itemsConstant, {
+	ITEM_HEALTH_FILTER_OPTIONS,
+	ITEM_HEALTH_FILTER_STATES,
+	STATE_META_MAP,
+	type ItemHealthFilterState
+} from '@@/shared/constants/items.constant'
 import { FormMode } from '@@/shared/types/app.type'
 import type { StatsSnapshot } from '@@/shared/generated/patrolliAPI.schemas.type'
 import type { ItemStatsConnectionState, ItemStatsEntry } from '@@/shared/types/item-stats-ws.type'
@@ -99,6 +104,7 @@ const itemUrlSync = useUrlFilterSync(
 	{
 		name: { type: 'string' },
 		adm_status: { type: 'number', allowed: [0, 1] },
+		states: { type: 'string[]', allowed: ITEM_HEALTH_FILTER_STATES },
 		monitored_by: { type: 'string' },
 		types: { type: 'string[]', allowed: Object.values(ItemType) },
 		host_ids: { type: 'string[]' },
@@ -117,6 +123,7 @@ function syncUrl() {
 		filters: {
 			name: itemsStore.filter.name,
 			adm_status: itemsStore.filter.adm_status,
+			states: itemsStore.filter.states,
 			monitored_by: itemsStore.filter.monitored_by,
 			types: itemsStore.filter.types,
 			host_ids: itemsStore.filter.host_ids,
@@ -134,14 +141,23 @@ function syncUrl() {
 
 const showModalDetail = ref<boolean>(false)
 
+const isHealthFilterActive = computed(() => (itemsStore.filter.states?.length ?? 0) > 0)
+
+const hasHealthIncompatibleFilter = computed(
+	() =>
+		itemsStore.filter.adm_status !== undefined ||
+		(itemsStore.filter.template_ids?.length ?? 0) > 0 ||
+		Boolean(itemsStore.filter.labels?.trim())
+)
+
 const getClusterUrls = (): string[] | undefined =>
 	appHelper.getClusterUrls(route.query.cluster as string)
 
-const headerTable = [
+const headerTable = computed(() => [
 	{
 		key: 'name',
 		title: 'Name',
-		sortable: true
+		sortable: !isHealthFilterActive.value
 	},
 	{
 		key: 'type',
@@ -167,7 +183,7 @@ const headerTable = [
 		key: 'output',
 		title: 'Output'
 	}
-]
+])
 
 function onChangePage(payload: { offset: number; limit: number; page: number }) {
 	itemsStore.pagination.currentPage = payload.page
@@ -181,6 +197,7 @@ function onChangePage(payload: { offset: number; limit: number; page: number }) 
 }
 
 function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null }) {
+	if (isHealthFilterActive.value) return
 	itemsStore.filter.order_by = (payload.key as 'name' | undefined) ?? undefined
 	itemsStore.filter.order_dir = payload.order ?? undefined
 	syncUrl()
@@ -277,14 +294,13 @@ let lastFetchedName = itemsStore.filter.name ?? ''
 const hasActiveFilter = computed(
 	() =>
 		Boolean(itemsStore.filter.name?.trim()) ||
-		itemsStore.filter.adm_status !== undefined ||
+		hasHealthIncompatibleFilter.value ||
+		isHealthFilterActive.value ||
 		Boolean(itemsStore.filter.monitored_by?.trim()) ||
 		(itemsStore.filter.types?.length ?? 0) > 0 ||
 		(itemsStore.filter.host_ids?.length ?? 0) > 0 ||
 		(itemsStore.filter.endpoint_ids?.length ?? 0) > 0 ||
-		(itemsStore.filter.listener_ids?.length ?? 0) > 0 ||
-		(itemsStore.filter.template_ids?.length ?? 0) > 0 ||
-		Boolean(itemsStore.filter.labels?.trim())
+		(itemsStore.filter.listener_ids?.length ?? 0) > 0
 )
 
 function onFilter() {
@@ -300,7 +316,22 @@ const { statusModel, stringModel, optionalStringModel, arrayModel } = useFilterM
 	onFilter
 )
 
+function clearHealthIncompatibleFilters() {
+	itemsStore.filter.order_by = undefined
+	itemsStore.filter.order_dir = undefined
+	itemsStore.filter.adm_status = undefined
+	itemsStore.filter.template_ids = undefined
+	itemsStore.filter.labels = undefined
+}
+
 const selectedStatus = statusModel()
+const selectedStates = arrayModel<ItemHealthFilterState>('states', {
+	onChange: (next) => {
+		if (next?.length) {
+			clearHealthIncompatibleFilters()
+		}
+	}
+})
 const selectedNode = stringModel('monitored_by')
 const selectedTypes = arrayModel<ItemType>('types')
 const selectedHostIds = arrayModel('host_ids', {
@@ -353,6 +384,7 @@ function resetFilter() {
 	itemsStore.filter.name = undefined
 	lastFetchedName = ''
 	itemsStore.filter.adm_status = undefined
+	itemsStore.filter.states = undefined
 	itemsStore.filter.monitored_by = undefined
 	itemsStore.filter.types = undefined
 	itemsStore.filter.host_ids = undefined
@@ -370,6 +402,7 @@ function applyRouteState(parsed: ReturnType<typeof itemUrlSync.readFromRoute>) {
 	itemsStore.filter.name = parsed.filters.name
 	lastFetchedName = parsed.filters.name ?? ''
 	itemsStore.filter.adm_status = parsed.filters.adm_status
+	itemsStore.filter.states = parsed.filters.states as ItemHealthFilterState[] | undefined
 	itemsStore.filter.monitored_by = parsed.filters.monitored_by
 	itemsStore.filter.types = parsed.filters.types as ItemType[] | undefined
 	itemsStore.filter.host_ids = parsed.filters.host_ids
@@ -383,6 +416,16 @@ function applyRouteState(parsed: ReturnType<typeof itemUrlSync.readFromRoute>) {
 	itemsStore.filter.offset = (parsed.page - 1) * parsed.limit
 	itemsStore.filter.order_by = parsed.order_by as 'name' | undefined
 	itemsStore.filter.order_dir = parsed.order_dir
+
+	if (!itemsStore.filter.states?.length) return
+
+	const hadConflict =
+		hasHealthIncompatibleFilter.value ||
+		Boolean(itemsStore.filter.order_by || itemsStore.filter.order_dir)
+	clearHealthIncompatibleFilters()
+	if (hadConflict) {
+		syncUrl()
+	}
 }
 
 itemUrlSync.watchExternalRouteChange((parsed) => {
@@ -404,8 +447,8 @@ itemUrlSync.watchExternalRouteChange((parsed) => {
 	if (parsed.filters.listener_ids?.length) {
 		itemsStore.fetchListeners(urls, undefined, parsed.filters.listener_ids)
 	}
-	if (parsed.filters.template_ids?.length) {
-		itemsStore.fetchFilterTemplates(urls, undefined, parsed.filters.template_ids)
+	if (itemsStore.filter.template_ids?.length) {
+		itemsStore.fetchFilterTemplates(urls, undefined, itemsStore.filter.template_ids)
 	}
 })
 
@@ -423,7 +466,7 @@ onMounted(() => {
 		parsed.filters.endpoint_ids
 	)
 	itemsStore.fetchListeners(urls, undefined, parsed.filters.listener_ids)
-	itemsStore.fetchFilterTemplates(urls, undefined, parsed.filters.template_ids)
+	itemsStore.fetchFilterTemplates(urls, undefined, itemsStore.filter.template_ids)
 })
 
 watchDebounced(
@@ -477,6 +520,19 @@ watchDebounced(
 					v-model="selectedStatus"
 					placeholder="All Status"
 					:options="ADM_STATUS_OPTIONS"
+					:disabled="isHealthFilterActive"
+					clearable
+				/>
+			</div>
+
+			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+				<AppInputAutocomplete
+					v-model="selectedStates"
+					placeholder="All Health"
+					:options="ITEM_HEALTH_FILTER_OPTIONS"
+					:max-visible-tags="1"
+					:disabled="hasHealthIncompatibleFilter"
+					multiple
 					clearable
 				/>
 			</div>
@@ -547,13 +603,19 @@ watchDebounced(
 					multiple
 					remote
 					:loading="itemsStore.loading.filterTemplates"
+					:disabled="isHealthFilterActive"
 					clearable
 					@search="onSearchTemplates"
 				/>
 			</div>
 
 			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppFilterLabels v-model="selectedLabels" placeholder="All Labels" clearable />
+				<AppFilterLabels
+					v-model="selectedLabels"
+					placeholder="All Labels"
+					:disabled="isHealthFilterActive"
+					clearable
+				/>
 			</div>
 
 			<UiButton

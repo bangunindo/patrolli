@@ -78,14 +78,26 @@ import appConstant from '@@/shared/constants/app.constant'
 				<slot />
 			</div>
 
-			<a
-				:href="appConstant.sourceUrl"
-				target="_blank"
-				rel="noopener"
-				class="absolute bottom-4 z-10 text-xs text-muted-foreground hover:text-foreground"
+			<div
+				class="absolute bottom-4 z-10 flex items-center gap-4 text-xs text-muted-foreground"
 			>
-				Source Code
-			</a>
+				<a
+					:href="appConstant.docsUrl"
+					target="_blank"
+					rel="noopener"
+					class="hover:text-foreground"
+				>
+					Documentation
+				</a>
+				<a
+					:href="appConstant.sourceUrl"
+					target="_blank"
+					rel="noopener"
+					class="hover:text-foreground"
+				>
+					Source Code
+				</a>
+			</div>
 		</div>
 	</div>
 </template>
