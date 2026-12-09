@@ -18,7 +18,7 @@ import { useAppStore } from '@/stores/app.store'
 import { useUsersStore } from '@/stores/users.store'
 
 definePageMeta({
-	layout: 'default',
+	layout: 'user-management',
 	requiresAuth: true
 })
 
@@ -137,7 +137,7 @@ const handleSuccessNotification = (message: string) => {
 </script>
 
 <template>
-	<div class="p-4 md:p-6 w-full viewport-lock-page">
+	<div class="w-full min-w-0 viewport-lock-fill">
 		<AppLayoutPageContainer>
 			<AppLayoutPageHeader
 				title="User Management"

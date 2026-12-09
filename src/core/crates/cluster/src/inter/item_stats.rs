@@ -27,7 +27,7 @@ use tonic::Status;
 use tracing::trace;
 use uuid::Uuid;
 
-fn state_to_proto(s: ItemState) -> v1::ItemState {
+pub(super) fn state_to_proto(s: ItemState) -> v1::ItemState {
     match s {
         ItemState::Unknown => v1::ItemState::Unspecified,
         ItemState::NeverRan => v1::ItemState::NeverRan,
@@ -39,7 +39,7 @@ fn state_to_proto(s: ItemState) -> v1::ItemState {
     }
 }
 
-fn state_from_proto(s: v1::ItemState) -> ItemState {
+pub(super) fn state_from_proto(s: v1::ItemState) -> ItemState {
     match s {
         v1::ItemState::Unspecified => ItemState::Unknown,
         v1::ItemState::NeverRan => ItemState::NeverRan,

@@ -76,6 +76,7 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 				},
 				channel: {
 					type: 'memory',
+					channel_buffer_size: 0,
 					non_blocking: false
 				},
 				config: {
@@ -131,7 +132,9 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 					batch_timeout: 500
 				},
 				channel: {
-					type: 'memory'
+					type: 'memory',
+					channel_buffer_size: 0,
+					non_blocking: false
 				},
 				config: {
 					type: 'file',
@@ -185,7 +188,7 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 				labels: '{}',
 				inputs: [],
 				batch: { batch_size: 1000, batch_timeout: 1000 },
-				channel: { type: 'memory' },
+				channel: { type: 'memory', channel_buffer_size: 0, non_blocking: false },
 				config: {
 					type: 'file',
 					config: { path: '/data/metrics.log' }
@@ -245,7 +248,7 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 				labels: '{}',
 				inputs: [],
 				batch: { batch_size: 500, batch_timeout: 500 },
-				channel: { type: 'memory' },
+				channel: { type: 'memory', channel_buffer_size: 0, non_blocking: false },
 				config: {
 					type: 'file',
 					config: { path: '/data/c2.log' }
@@ -315,7 +318,7 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 						max_interval: 5000,
 						multiplier: 2
 					},
-					channel: { type: 'memory' },
+					channel: { type: 'memory', channel_buffer_size: 0, non_blocking: false },
 					config: { type: 'file', config: { path: '/tmp/1.log' } },
 					last_updated: new Date().toISOString(),
 					cluster_url: cluster1
@@ -334,7 +337,7 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 						max_interval: 5000,
 						multiplier: 2
 					},
-					channel: { type: 'memory' },
+					channel: { type: 'memory', channel_buffer_size: 0, non_blocking: false },
 					config: { type: 'file', config: { path: '/tmp/2.log' } },
 					last_updated: new Date().toISOString(),
 					cluster_url: cluster2

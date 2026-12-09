@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0-beta.16"
+version = "0.1.0-beta.17"
 edition = "2024"
 license = "AGPL-3.0-only"
 
@@ -95,6 +95,7 @@ patrolli-monitor = { path = "crates/monitor" }
 patrolli-processor = { path = "crates/processor" }
 patrolli-proto = { path = "crates/proto" }
 patrolli-sink = { path = "crates/sink" }
+memchr = "2.8.3"
 petgraph = "0.8.3"
 prometheus-scraper = { version = "0.2.0", features = ["client"] }
 prost = "0.14.6"

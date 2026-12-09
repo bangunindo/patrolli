@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Badge as UiBadge } from '@/components/ui/badge'
 import { Button as UiButton } from '@/components/ui/button'
@@ -13,12 +13,48 @@ import UiIcon from '@/components/ui/icon/Icon.vue'
 import { Separator as UiSeparator } from '@/components/ui/separator'
 import HostSelectorPopover from '@/components/pipeline/HostSelectorPopover.vue'
 import SinkSelectorPopover from '@/components/pipeline/SinkSelectorPopover.vue'
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
 import type { IHostSelectorItem, ISinkSelectorItem } from '@@/shared/types/pipeline.type'
 
 const router = useRouter()
 const store = usePipelineBuildStore()
+const { confirm, closeConfirm } = useConfirm()
+
+let subsetConfirmActive = false
+
+watch(
+	() => store.subsetConfirmation.isOpen,
+	async (isOpen) => {
+		if (isOpen && !subsetConfirmActive) {
+			subsetConfirmActive = true
+			const result = await confirm({
+				title: 'Resources In Use',
+				badge: 'Warning',
+				badgeTone: 'warning',
+				description: store.subsetConfirmation.message,
+				confirmText: 'Remove & Apply',
+				confirmVariant: 'destructive',
+				cancelText: 'Cancel',
+				onConfirm: async () => await store.confirmSubsetForceUpdate()
+			})
+			subsetConfirmActive = false
+			if (result === 'cancel' && store.subsetConfirmation.isOpen) {
+				store.cancelSubsetConfirmation()
+			}
+		} else if (!isOpen && subsetConfirmActive) {
+			subsetConfirmActive = false
+			closeConfirm()
+		}
+	}
+)
+
+onUnmounted(() => {
+	if (subsetConfirmActive) {
+		subsetConfirmActive = false
+		closeConfirm()
+	}
+})
 
 const pipelineName = computed(() => store.pipelineDetail?.name || 'Network Telemetry Pipeline')
 const isRunning = computed(() => store.pipelineDetail?.adm_status === 1)
@@ -189,16 +225,5 @@ function goBack() {
 		@clear-error="store.clearSelectorError"
 		@close="store.closeSinkSelectorModal"
 		@update:model-value="(val) => !val && store.closeSinkSelectorModal()"
-	/>
-
-	<ModalConfirmationDelete
-		title="Resources In Use"
-		confirm-text="Remove & Apply"
-		cancel-text="Cancel"
-		:show-modal="store.subsetConfirmation.isOpen"
-		:message="store.subsetConfirmation.message"
-		:loading="store.loadingResources.updatingSubset"
-		@dismiss="store.cancelSubsetConfirmation"
-		@confirm="store.confirmSubsetForceUpdate"
 	/>
 </template>

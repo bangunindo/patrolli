@@ -70,6 +70,15 @@ describe('Multicluster CRUD for Listeners Feature', () => {
 				config: {
 					type: 'syslog',
 					config: {
+						cef: { enabled: true },
+						cisco: { enabled: true },
+						cise: {
+							enabled: true,
+							max_pending: 16384,
+							max_pending_bytes: 67108864,
+							max_segments: 256,
+							reassembly_timeout: 10000
+						},
 						listener: {
 							udp: {
 								address: '0.0.0.0:514'
@@ -180,6 +189,15 @@ describe('Multicluster CRUD for Listeners Feature', () => {
 				config: {
 					type: 'syslog',
 					config: {
+						cef: { enabled: true },
+						cisco: { enabled: true },
+						cise: {
+							enabled: true,
+							max_pending: 16384,
+							max_pending_bytes: 67108864,
+							max_segments: 256,
+							reassembly_timeout: 10000
+						},
 						listener: {
 							udp: {
 								address: '0.0.0.0:514'

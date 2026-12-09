@@ -7,7 +7,7 @@
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
     },
-    "version": "0.1.0-beta.16"
+    "version": "0.1.0-beta.17"
   },
   "paths": {
     "/api/v1/auth/change-password": {
@@ -1095,6 +1095,201 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_ListItemResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/by-state": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "List items by their current state",
+        "description": "Only the node that monitors an item knows its state, so this list is answered by the\nnodes, not the database: they filter and order the items, and the database only supplies\nthe rows of the page. Items no node monitors (disabled items, template items, items of a\nhost no node is assigned to) are in no state and never match. `stats` is never filled.",
+        "operationId": "list_items_by_state",
+        "parameters": [
+          {
+            "name": "states",
+            "in": "query",
+            "description": "Return the items that are in one of these states right now: the state their statistics\nshow, `stale` included.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ItemState"
+              }
+            }
+          },
+          {
+            "name": "monitored_by",
+            "in": "query",
+            "description": "If specified, only ask the node with this ID.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "item_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Matches a part of the resolved name, whatever the case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host_ids",
+            "in": "query",
+            "description": "If specified, only return items of the specified host IDs.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "endpoint_ids",
+            "in": "query",
+            "description": "If specified, only return items that are associated with the specified endpoint IDs",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "listener_ids",
+            "in": "query",
+            "description": "If specified, only return items that are associated with the specified listener IDs",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "processor_id",
+            "in": "query",
+            "description": "If specified, only return items that outputs to the specified processor ID",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "types",
+            "in": "query",
+            "description": "If specified, only return items that are of the specified types",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ItemKind"
+              }
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 10000,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "`offset + limit` cannot exceed 100000. Page with `after_item_id` to go further.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 99999,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "order_dir",
+            "in": "query",
+            "description": "The direction of the item IDs.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/OrderByDirection"
+            }
+          },
+          {
+            "name": "after_item_id",
+            "in": "query",
+            "description": "Return the items that follow this item ID in the requested direction, instead of\nskipping `offset` items. Take it from `next_after_item_id` of the page before. Cannot\nbe combined with a non-zero `offset`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_ListItemByStateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query out of bounds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -6080,6 +6275,17 @@
             "default": 1
           },
           "labels": {},
+          "monitoring": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Monitoring",
+                "description": "Omit or use `\"auto\"` for automatic assignment. Use `{\"sticky\":{\"node_uuid\":\"...\"}}`\nto assign the host to an active node and keep it there."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string"
           }
@@ -6092,7 +6298,8 @@
           "name",
           "adm_status",
           "labels",
-          "last_updated"
+          "last_updated",
+          "sticky_monitored_by"
         ],
         "properties": {
           "adm_status": {
@@ -6118,6 +6325,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "sticky_monitored_by": {
+            "type": "boolean"
           }
         }
       },
@@ -9161,6 +9371,45 @@
           }
         }
       },
+      "ListItemByStateResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "unreachable_nodes"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListItemResponseInner"
+            },
+            "description": "Short of `limit` before the last page when a node still holds an item the database\nno longer has."
+          },
+          "next_after_item_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Pass as `after_item_id` to get the next page; null when this is the last one."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Every match on the nodes that answered, paging left aside.",
+            "minimum": 0
+          },
+          "unreachable_nodes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Nodes that did not answer. Their items are missing from `items` and `total`."
+          }
+        }
+      },
       "ListItemResponse": {
         "type": "object",
         "required": [
@@ -10360,6 +10609,36 @@
           }
         },
         "additionalProperties": false
+      },
+      "Monitoring": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "auto"
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "sticky"
+            ],
+            "properties": {
+              "sticky": {
+                "type": "object",
+                "required": [
+                  "node_uuid"
+                ],
+                "properties": {
+                  "node_uuid": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "NameFormat": {
         "oneOf": [
@@ -11578,7 +11857,8 @@
               "name",
               "adm_status",
               "labels",
-              "last_updated"
+              "last_updated",
+              "sticky_monitored_by"
             ],
             "properties": {
               "adm_status": {
@@ -11604,6 +11884,9 @@
               },
               "name": {
                 "type": "string"
+              },
+              "sticky_monitored_by": {
+                "type": "boolean"
               }
             }
           },
@@ -12710,6 +12993,64 @@
           }
         }
       },
+      "ResponseData_ListItemByStateResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "items",
+              "total",
+              "unreachable_nodes"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ListItemResponseInner"
+                },
+                "description": "Short of `limit` before the last page when a node still holds an item the database\nno longer has."
+              },
+              "next_after_item_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Pass as `after_item_id` to get the next page; null when this is the last one."
+              },
+              "total": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Every match on the nodes that answered, paging left aside.",
+                "minimum": 0
+              },
+              "unreachable_nodes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Nodes that did not answer. Their items are missing from `items` and `total`."
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ResponseData_ListItemResponse": {
         "type": "object",
         "description": "Successful response",
@@ -13441,7 +13782,8 @@
               "name",
               "adm_status",
               "labels",
-              "last_updated"
+              "last_updated",
+              "sticky_monitored_by"
             ],
             "properties": {
               "adm_status": {
@@ -13467,6 +13809,9 @@
               },
               "name": {
                 "type": "string"
+              },
+              "sticky_monitored_by": {
+                "type": "boolean"
               }
             }
           },
@@ -14034,6 +14379,7 @@
           "adm_status",
           "labels",
           "last_updated",
+          "sticky_monitored_by",
           "templates"
         ],
         "properties": {
@@ -14074,6 +14420,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "sticky_monitored_by": {
+            "type": "boolean"
           },
           "templates": {
             "type": "array",
@@ -15252,6 +15601,17 @@
             "format": "int32"
           },
           "labels": {},
+          "monitoring": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Monitoring",
+                "description": "Omit or send `null` to keep the current assignment. Send `\"auto\"` to remove it.\nSend `{\"sticky\":{\"node_uuid\":\"...\"}}` to assign an active node and keep it there."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string"
           }
@@ -15264,7 +15624,8 @@
           "name",
           "adm_status",
           "labels",
-          "last_updated"
+          "last_updated",
+          "sticky_monitored_by"
         ],
         "properties": {
           "adm_status": {
@@ -15290,6 +15651,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "sticky_monitored_by": {
+            "type": "boolean"
           }
         }
       },

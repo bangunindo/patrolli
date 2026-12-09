@@ -104,8 +104,7 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 		UiDialogContent: { template: '<div><slot/></div>' },
 		UiDialogHeader: { template: '<div><slot/></div>' },
 		UiDialogTitle: { template: '<div><slot/></div>' },
-		UiDialogFooter: { template: '<div><slot/></div>' },
-		ModalConfirmationDelete: true
+		UiDialogFooter: { template: '<div><slot/></div>' }
 	}
 
 	it('startSelected starts pipelines that are not yet running', async () => {

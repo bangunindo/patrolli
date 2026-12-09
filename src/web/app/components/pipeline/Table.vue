@@ -9,7 +9,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { watchDebounced } from '@vueuse/core'
 import AppTable from '@/components/app/AppTable.vue'
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { usePipelineStore } from '@/stores/pipelines.store'
 import { FormMode } from '@@/shared/types/app.type'
@@ -17,6 +17,7 @@ import type { IPipelineItem } from '@@/shared/types/pipeline.type'
 
 const router = useRouter()
 const pipelineStore = usePipelineStore()
+const { confirm } = useConfirm()
 
 const pipelineUrlSync = useUrlFilterSync(
 	{
@@ -41,11 +42,6 @@ function syncUrl() {
 
 // Selection state for AppTable
 const selectedPipelines = ref<IPipelineItem[]>([])
-
-// Delete confirmation modal state
-const showModalDelete = ref(false)
-const pendingDeleteType = ref<'single' | 'bulk'>('single')
-const pendingSinglePipeline = ref<IPipelineItem | null>(null)
 
 // Status confirmation modal state (Start / Stop)
 const showModalStatus = ref(false)
@@ -249,38 +245,37 @@ async function navigateToBuilder(pipeline?: IPipelineItem) {
 
 // Bulk Actions
 function promptBulkDelete() {
-	pendingDeleteType.value = 'bulk'
-	showModalDelete.value = true
+	const count = selectedPipelines.value.length
+	const ids = selectedPipelines.value.map((p) => p.id)
+	void confirm({
+		title: 'Delete Pipeline',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: `Are you sure you want to delete ${count} selected pipelines?\nThis action cannot be undone.`,
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			await pipelineStore.deleteSelected(ids)
+			selectedPipelines.value = []
+		}
+	})
 }
 
 function promptDeleteSingle(pipeline: IPipelineItem) {
-	pendingDeleteType.value = 'single'
-	pendingSinglePipeline.value = pipeline
-	showModalDelete.value = true
-}
-
-const deleteModalMessage = computed(() => {
-	if (pendingDeleteType.value === 'single') {
-		return `Are you sure you want to delete the pipeline "${pendingSinglePipeline.value?.name}"?\n\nThis action cannot be undone.`
-	}
-	return `Are you sure you want to delete ${selectedPipelines.value.length} selected pipelines?\n\nThis action cannot be undone.`
-})
-
-async function onDeleteConfirm() {
-	if (pendingDeleteType.value === 'single' && pendingSinglePipeline.value) {
-		await pipelineStore.deletePipeline(
-			pendingSinglePipeline.value.id,
-			pendingSinglePipeline.value.cluster_url
-		)
-		selectedPipelines.value = selectedPipelines.value.filter(
-			(p) => p.id !== pendingSinglePipeline.value?.id
-		)
-	} else {
-		const ids = selectedPipelines.value.map((p) => p.id)
-		await pipelineStore.deleteSelected(ids)
-		selectedPipelines.value = []
-	}
-	showModalDelete.value = false
+	void confirm({
+		title: 'Delete Pipeline',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: `Are you sure you want to delete the pipeline "${pipeline.name}"?\nThis action cannot be undone.`,
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			await pipelineStore.deletePipeline(pipeline.id, pipeline.cluster_url)
+			selectedPipelines.value = selectedPipelines.value.filter((p) => p.id !== pipeline.id)
+		}
+	})
 }
 </script>
 
@@ -554,15 +549,6 @@ async function onDeleteConfirm() {
 				</UiDialogFooter>
 			</UiDialogContent>
 		</UiDialog>
-
-		<!-- Confirmation Modal Delete -->
-		<ModalConfirmationDelete
-			title="Delete Pipeline"
-			:show-modal="showModalDelete"
-			:message="deleteModalMessage"
-			@dismiss="showModalDelete = false"
-			@confirm="onDeleteConfirm"
-		/>
 	</div>
 </template>
 

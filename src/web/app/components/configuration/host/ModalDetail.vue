@@ -163,6 +163,35 @@ const hasLabels = computed(() => {
 							: {{ host.item_count || 0 }}
 						</div>
 					</div>
+
+					<div class="flex flex-row items-center">
+						<div class="text-sm font-medium text-muted-foreground w-[120px]">
+							Cluster Node
+						</div>
+						<div
+							class="text-sm font-normal text-foreground flex items-center gap-2 flex-1"
+						>
+							:
+							<span>{{
+								host.monitored_by_node_name || host.monitored_by || '-'
+							}}</span>
+							<UiBadge
+								v-if="host.sticky_monitored_by"
+								variant="secondary"
+								class="text-xs gap-1 font-normal"
+							>
+								<UiIcon
+									name="pin"
+									size="12px"
+									class="text-sky-600 dark:text-sky-400"
+								/>
+								<span>Sticky</span>
+							</UiBadge>
+							<UiBadge v-else variant="outline" class="text-xs font-normal">
+								Auto
+							</UiBadge>
+						</div>
+					</div>
 				</div>
 			</div>
 

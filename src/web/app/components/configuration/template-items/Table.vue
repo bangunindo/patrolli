@@ -16,7 +16,7 @@ import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vu
 import AppTable from '@/components/app/AppTable.vue'
 import ModalDetail from '@/components/configuration/template-items/ModalDetail.vue'
 import ModalForm from '@/components/configuration/template-items/ModalForm.vue'
-import ModalConfirmationDelete from '@/components/modal/ModalConfirmationDelete.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import { useFilterModel } from '@/composables/useFilterModel'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
@@ -27,6 +27,7 @@ import { useRoute } from 'vue-router'
 
 const route = useRoute()
 const templateItemsStore = useTemplateItemsStore()
+const { confirm } = useConfirm()
 
 const templateItemUrlSync = useUrlFilterSync(
 	{
@@ -55,7 +56,6 @@ function syncUrl() {
 	})
 }
 
-const showModalDelete = ref<boolean>(false)
 const showModalDetail = ref<boolean>(false)
 
 const headerTable = [
@@ -119,15 +119,22 @@ async function toggleModalDetail(item: IItem | null = null) {
 }
 
 function toggleModalDelete(item: IItem | null = null) {
-	templateItemsStore.currentItem = item
-	showModalDelete.value = !showModalDelete.value
-}
+	if (!item) return
 
-async function onDelete() {
-	const urls = appHelper.getClusterUrls(route.query.cluster as string)
-	await templateItemsStore.deleteItem(templateItemsStore.currentItem?.item_id ?? '', urls)
-	showModalDelete.value = false
-	fetchItems()
+	void confirm({
+		title: 'Delete',
+		badge: 'Delete',
+		badgeTone: 'destructive',
+		description: `Are you sure you want to delete this item?\nItem: ${item.name || item.resolved_name}\nThis action cannot be undone.`,
+		confirmText: 'Delete',
+		cancelText: 'Cancel',
+		confirmVariant: 'destructive',
+		onConfirm: async () => {
+			const urls = appHelper.getClusterUrls(route.query.cluster as string)
+			await templateItemsStore.deleteItem(item.item_id ?? '', urls)
+			fetchItems()
+		}
+	})
 }
 
 async function fetchItems() {
@@ -386,13 +393,6 @@ watchDebounced(
 		:show-modal="showModalDetail"
 		:item="templateItemsStore.currentItem ?? null"
 		@dismiss="toggleModalDetail(null)"
-	/>
-
-	<ModalConfirmationDelete
-		:show-modal="showModalDelete"
-		:message="`Are you sure you want to delete this item?\nItem: ${templateItemsStore.currentItem?.name || templateItemsStore.currentItem?.resolved_name}\nThis action cannot be undone.`"
-		@dismiss="showModalDelete = false"
-		@confirm="onDelete"
 	/>
 </template>
 

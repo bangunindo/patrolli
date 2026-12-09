@@ -17,7 +17,9 @@ export interface IHost {
 	adm_status: TAdmStatus
 	labels: any
 	last_updated: string
-	monitored_by?: string
+	monitored_by?: string | null
+	monitored_by_node_name?: string | null
+	sticky_monitored_by?: boolean
 	templates?: ResponseHostTemplate[]
 	item_count?: number
 	cluster_url?: string

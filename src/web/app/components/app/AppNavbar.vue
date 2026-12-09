@@ -173,10 +173,12 @@ onUnmounted(() => {
 					:to="buildRouteWithCluster('/configuration/host')"
 					class="flex items-center select-none"
 				>
-					<div class="text-[28px] font-bold leading-none tracking-[0.089em]">
-						<span class="text-primary">PATR</span
-						><span class="text-foreground">OLLI</span>
-					</div>
+					<img
+						src="/logo-light.svg"
+						alt="PATROLLI"
+						class="h-5 w-auto block dark:hidden"
+					/>
+					<img src="/logo-dark.svg" alt="PATROLLI" class="h-5 w-auto hidden dark:block" />
 				</NuxtLink>
 
 				<!-- Center: Navigation Menu -->

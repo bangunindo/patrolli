@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::by_state::{self, ItemsByState};
 use super::execute_now::{self, ExecuteNowError};
 use super::item_stats;
 use anyhow::{Context, Result};
@@ -13,7 +14,7 @@ use futures::{Stream, StreamExt};
 use otel_arrow_dfe_pdata::otap::from_record_messages;
 use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::BatchArrowRecords;
 use otel_arrow_dfe_pdata::{Consumer, OtapArrowRecords};
-use patrolli::cache::item::StatsSnapshot;
+use patrolli::cache::item::{StateQuery, StatsSnapshot};
 use patrolli::chan::SenderChannel;
 use patrolli::common::internal_metrics::{
     Forwarder as ForwarderMetrics, ForwarderServer as ForwarderServerMetrics, INTERNAL_METRICS,
@@ -27,7 +28,8 @@ use patrolli_proto::v1::inter_cluster_service_server::{
 };
 use patrolli_proto::v1::{
     CaptureMessage, CaptureRequest, ExecuteNowRequest, ExecuteNowResponse, ForwardAck,
-    ForwardStatus, ItemStatsRequest, ItemStatsResponse, NodeIdentity, PayloadBatch, SignalType,
+    ForwardStatus, ItemStatsRequest, ItemStatsResponse, ItemsByStateRequest, ItemsByStateResponse,
+    NodeIdentity, PayloadBatch, SignalType,
 };
 use prost::Message;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -499,6 +501,83 @@ impl InterComm {
         }
     }
 
+    /// The items in one of `query.states`, across the cluster: a page of ids in
+    /// item id order, and how many there are in all.
+    ///
+    /// Every node sweeps its own item cache with the query's filters and
+    /// answers with its first `query.limit` ids; the pages are merged and cut
+    /// to the limit again here. With `monitored_by` only that node is asked.
+    /// `timeout` bounds each peer.
+    ///
+    /// A node that gives no usable answer does not fail the call: it is named
+    /// in [`ItemsByState::unreachable_nodes`], and its items are missing.
+    pub async fn items_by_state(
+        &self,
+        query: StateQuery,
+        monitored_by: Option<Uuid>,
+        timeout: Duration,
+    ) -> ItemsByState {
+        let (descending, limit) = (query.descending, query.limit);
+        let asked = |node_id: Uuid| monitored_by.is_none_or(|wanted| wanted == node_id);
+        let mut unreachable_nodes = Vec::new();
+
+        // The peers first, so they sweep while this node does.
+        let req = by_state::to_proto(&query, monitored_by);
+        let mut joins = JoinSet::new();
+        {
+            // Scoped to the spawn loop, as in `item_stats`.
+            let clients = self.clients.read().await;
+            if let Some(wanted) = monitored_by
+                && wanted != self.node_id
+                && !clients.contains_key(&wanted)
+            {
+                unreachable_nodes.push(wanted);
+            }
+            for client in clients.values().filter(|client| asked(client.node_id)) {
+                let (node_id, transport, bearer) = (
+                    client.node_id,
+                    client.transport.clone(),
+                    client.bearer.clone(),
+                );
+                let req = req.clone();
+                joins.spawn(async move {
+                    (
+                        node_id,
+                        by_state::peer(transport, bearer, req, timeout).await,
+                    )
+                });
+            }
+        }
+
+        let mut pages = Vec::with_capacity(joins.len() + 1);
+        if asked(self.node_id) {
+            match by_state::local(self.node_id, &self.conf_cache, query, None).await {
+                Ok(page) => pages.push(page),
+                Err(e) => {
+                    unreachable_nodes.push(self.node_id);
+                    warn!(error = %e, "items by state failed on this node");
+                }
+            }
+        }
+        while let Some(joined) = joins.join_next().await {
+            match joined {
+                Ok((_, Ok(page))) => pages.push(page),
+                Ok((node_id, Err(e))) => {
+                    unreachable_nodes.push(node_id);
+                    warn!(peer_node_id = %node_id, error = %e, "items by state failed on peer");
+                }
+                Err(e) => warn!(error = %e, "items by state task failed"),
+            }
+        }
+
+        let (ids, total) = by_state::merge(pages, descending, limit);
+        ItemsByState {
+            ids,
+            total,
+            unreachable_nodes,
+        }
+    }
+
     pub async fn capture(&self, req: CaptureRequest) -> Result<CaptureStream> {
         let processor_id =
             Uuid::from_slice(req.processor_id.as_ref()).context("failed to parse processor_id")?;
@@ -803,7 +882,7 @@ pub struct InterCommServer {
 
 impl InterCommServer {
     /// Build the inter-node gRPC service (`Hello`, `ForwardPayloads`,
-    /// `ProcessorCapture`, `GetItemStats`, `ExecuteNow`), enforcing bearer auth when `conf.bearer` is set and
+    /// `ProcessorCapture`, `GetItemStats`, `ExecuteNow`, `ListItemsByState`), enforcing bearer auth when `conf.bearer` is set and
     /// accepting messages up to [`MAX_GRPC_MESSAGE_SIZE`]. The caller serves it
     /// via `tonic::transport::Server::builder().add_service(...)`. Also spawns
     /// the metrics reporter, which runs until `shutdown` (the same token that
@@ -1048,6 +1127,17 @@ impl InterClusterService for InterCommServer {
             outcome: outcome.into(),
             node_id: Bytes::copy_from_slice(self.node_id.as_bytes()),
         }))
+    }
+
+    async fn list_items_by_state(
+        &self,
+        request: Request<ItemsByStateRequest>,
+    ) -> Result<Response<ItemsByStateResponse>, Status> {
+        let (query, monitored_by) = by_state::parse(&request.into_inner())?;
+        let page = by_state::local(self.node_id, &self.conf_cache, query, monitored_by)
+            .await
+            .map_err(Status::internal)?;
+        Ok(Response::new(by_state::to_response(self.node_id, page)))
     }
 }
 
