@@ -4,6 +4,7 @@
 
 import type { ICluster } from '@@/shared/types/cluster.type'
 import { forwardToCluster } from '@@/server/services/cluster.service'
+import { METADATA_ARRAY_KEYS, mergeMetadataArray } from '@@/server/utils/response'
 
 export interface PaginationDistribution {
 	offset: number
@@ -40,16 +41,20 @@ export function distributePagination(
 	nodeCount: number,
 	nodeIndex: number
 ): PaginationDistribution {
+	const safeOffset = Math.max(0, globalOffset)
+	if (globalLimit <= 0) {
+		return { offset: safeOffset, limit: 0 }
+	}
 	if (nodeCount <= 1) {
-		return { offset: globalOffset, limit: globalLimit }
+		return { offset: safeOffset, limit: globalLimit }
 	}
 
 	const baseLimit = Math.floor(globalLimit / nodeCount)
 	const extraLimit = globalLimit % nodeCount
 	const localLimit = nodeIndex < extraLimit ? baseLimit + 1 : baseLimit
 
-	const pageIndex = Math.floor(globalOffset / globalLimit)
-	const remainderOffset = globalOffset % globalLimit
+	const pageIndex = Math.floor(safeOffset / globalLimit)
+	const remainderOffset = safeOffset % globalLimit
 	const localOffsetExtra =
 		nodeIndex < remainderOffset % nodeCount
 			? Math.floor(remainderOffset / nodeCount) + 1
@@ -60,12 +65,27 @@ export function distributePagination(
 }
 
 /**
+ * Caps merged non-metadata item arrays to the requested global limit while preserving metadata arrays.
+ */
+export function capMergedPaginationItems(mergedResult: any, limit: number): void {
+	if (!mergedResult?.data || typeof mergedResult.data !== 'object' || limit < 0) return
+
+	for (const [key, value] of Object.entries(mergedResult.data)) {
+		if (METADATA_ARRAY_KEYS.has(key)) continue
+		if (Array.isArray(value) && value.length > limit) {
+			mergedResult.data[key] = value.slice(0, limit)
+		}
+	}
+}
+
+/**
  * Helper to count the maximum number of items currently in the merged response arrays.
  */
 function countFetchedItems(mergedData: any): number {
 	if (!mergedData) return 0
 	let maxCount = 0
-	for (const value of Object.values(mergedData)) {
+	for (const [key, value] of Object.entries(mergedData)) {
+		if (METADATA_ARRAY_KEYS.has(key)) continue
 		if (Array.isArray(value)) {
 			maxCount = Math.max(maxCount, value.length)
 		}
@@ -88,7 +108,8 @@ function unwrapResponseData(responsePayload: any): any {
  */
 function findItemsList(responseData: any): any[] {
 	if (!responseData || typeof responseData !== 'object') return []
-	for (const value of Object.values(responseData)) {
+	for (const [key, value] of Object.entries(responseData)) {
+		if (METADATA_ARRAY_KEYS.has(key)) continue
 		if (Array.isArray(value)) {
 			return value
 		}
@@ -108,7 +129,14 @@ function appendExtraItemsToMergedResult(
 	let itemsAdded = 0
 
 	for (const [key, extraList] of Object.entries(extraData)) {
-		if (Array.isArray(extraList) && Array.isArray(mergedData[key])) {
+		if (!Array.isArray(extraList)) continue
+
+		if (METADATA_ARRAY_KEYS.has(key)) {
+			mergeMetadataArray(mergedData, key, extraList)
+			continue
+		}
+
+		if (Array.isArray(mergedData[key])) {
 			const enrichedItems = extraList.map((item) => {
 				if (typeof item === 'object' && item !== null) {
 					return {
