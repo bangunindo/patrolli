@@ -27,6 +27,7 @@ use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
+use crate::authorization::load_request_authorization;
 use crate::error::ApiResultExt;
 use crate::response::ResponseError;
 use crate::state::AppState;
@@ -387,8 +388,8 @@ fn peek_issuer(token: &str) -> Option<String> {
 const SESSION_EXPIRED: &str = "Your session has expired. Please refresh or log in again.";
 const INVALID_TOKEN: &str = "Invalid ID token. Ask your administrator to check that the `oidc` field in the cluster is configured correctly.";
 
-/// Local access tokens are checked by signature alone, so whoever knows the secret
-/// can sign in as anyone: there is no fallback, and a short one is refused.
+/// The secret authenticates local token signatures; requests also resolve a current
+/// local account. Whoever knows the secret can impersonate one, so short keys are refused.
 fn resolve_secret(from_env: Option<String>) -> anyhow::Result<String> {
     let secret = from_env.unwrap_or_default();
 
@@ -452,8 +453,8 @@ pub async fn require_auth(
     };
     let token = token.to_string();
 
-    let user = match state.jwt.verify(&token).await {
-        Ok(VerifiedToken::Local(user)) => user,
+    let (user_id, oidc_subject) = match state.jwt.verify(&token).await {
+        Ok(VerifiedToken::Local(user)) => (user.user_id, None),
         Ok(VerifiedToken::Oidc { subject, username }) => {
             // Missing or unverified username claim: `username_claim_path` does not fit
             // this provider, so the token can never be accepted.
@@ -473,18 +474,7 @@ pub async fn require_auth(
                 debug!("sso login matches no patrolli user");
                 return unauthorized("No Patrolli account exists for this login.");
             };
-            if !row.get::<_, bool>("allow_sso") {
-                debug!("sso login rejected, sso is disabled for the user");
-                return forbidden("SSO is disabled for this account.");
-            }
-            if row.get::<_, i16>("adm_status") != AdmStatus::Enabled as i16 {
-                debug!("sso login rejected for inactive account");
-                return forbidden("This account is disabled.");
-            }
-            AuthUser {
-                user_id: row.get("user_id"),
-                username: row.get("username"),
-            }
+            (row.get("user_id"), Some(subject))
         }
         Err(err) => {
             let chain = std::iter::successors(Some(&err as &dyn std::error::Error), |e| e.source())
@@ -525,10 +515,17 @@ pub async fn require_auth(
         }
     };
 
+    let (user, actor) =
+        match load_request_authorization(&state.db_pool, user_id, oidc_subject.as_deref()).await {
+            Ok(authorization) => authorization,
+            Err(err) => return err.into_response(),
+        };
+
     // Fills the `user` field left empty by the request span, so every log line emitted
     // downstream of here is attributable.
     tracing::Span::current().record("user", tracing::field::display(&user.username));
     request.extensions_mut().insert(user);
+    request.extensions_mut().insert(actor);
     next.run(request).await
 }
 
@@ -569,6 +566,7 @@ async fn find_or_link_sso_user(
         .value(Users::LastUpdated, Utc::now())
         .and_where(Expr::col(Users::Username).eq(username))
         .and_where(Expr::col(Users::AllowSso).eq(true))
+        .and_where(Expr::col(Users::AdmStatus).eq(AdmStatus::Enabled as i16))
         .and_where(Expr::col(Users::OidcSubject).is_null())
         .returning(DbQuery::returning().columns(SSO_USER_COLUMNS))
         .build_postgres(PostgresQueryBuilder);
@@ -579,13 +577,6 @@ async fn find_or_link_sso_user(
     // A parallel request from the same first login may have linked it just now.
     let (sql, values) = sso_user_by_subject(subject);
     Ok(client.query_opt(sql.as_str(), &values.as_params()).await?)
-}
-
-fn forbidden(detail: &str) -> Response {
-    ResponseError::from_status(StatusCode::FORBIDDEN)
-        .with_title("Forbidden")
-        .with_detail(detail)
-        .into_response()
 }
 
 fn unauthorized(detail: &str) -> Response {

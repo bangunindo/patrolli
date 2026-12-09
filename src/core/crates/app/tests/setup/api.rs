@@ -118,10 +118,14 @@ impl Harness {
         TestUser { user_id, token }
     }
 
-    /// A request to `path` as `user`.
-    pub fn request(&self, method: Method, path: &str, user: &TestUser) -> RequestBuilder {
+    pub fn unauthenticated_request(&self, method: Method, path: &str) -> RequestBuilder {
         self.http
             .request(method, format!("{}{}", self.base_url, path))
+    }
+
+    /// A request to `path` as `user`.
+    pub fn request(&self, method: Method, path: &str, user: &TestUser) -> RequestBuilder {
+        self.unauthenticated_request(method, path)
             .bearer_auth(&user.token)
     }
 }

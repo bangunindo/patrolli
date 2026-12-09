@@ -2,13 +2,18 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::{
+    Extension,
+    extract::{Path, State},
+};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{HostEndpoints, Items};
-use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
+use sea_query::{Expr, ExprTrait, LockType, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -24,6 +29,8 @@ type DeleteEndpointResponse = ();
     ),
     responses(
         (status = 204, description = "Endpoint deleted", body = ResponseData<DeleteEndpointResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Endpoint not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -34,8 +41,10 @@ type DeleteEndpointResponse = ();
 )]
 pub async fn delete_endpoint(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(endpoint_id): Path<Uuid>,
 ) -> Result<ResponseData<DeleteEndpointResponse>, ResponseError> {
+    require(&actor, Action::ConfigDelete, Resource::Global)?;
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 
     let tx = client.transaction().await.ctx("start transaction")?;
@@ -45,7 +54,8 @@ pub async fn delete_endpoint(
     query
         .column(HostEndpoints::EndpointId)
         .from(HostEndpoints::Table)
-        .and_where(Expr::col(HostEndpoints::EndpointId).eq(endpoint_id));
+        .and_where(Expr::col(HostEndpoints::EndpointId).eq(endpoint_id))
+        .lock(LockType::Update);
 
     let (sql, values) = query.build_postgres(PostgresQueryBuilder);
     let row_opt = tx
@@ -57,6 +67,22 @@ pub async fn delete_endpoint(
         return Err(ResponseError::from_status(StatusCode::NOT_FOUND)
             .with_title("Endpoint not found")
             .with_detail(format!("Endpoint with id {} not found", endpoint_id)));
+    }
+
+    // The endpoint lock also blocks new foreign-key attachments until this transaction ends.
+    let (sql, values) = DbQuery::select()
+        .column(Items::ItemId)
+        .from(Items::Table)
+        .and_where(Expr::col(Items::EndpointId).eq(endpoint_id))
+        .limit(1)
+        .build_postgres(PostgresQueryBuilder);
+    if tx
+        .query_opt(sql.as_str(), &values.as_params())
+        .await
+        .ctx("check endpoint items")?
+        .is_some()
+    {
+        require(&actor, Action::ConfigEdit, Resource::Global)?;
     }
 
     // set items with endpoint_id to null

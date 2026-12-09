@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+mod authorization;
 mod error;
 mod handlers;
 pub mod jwt;
