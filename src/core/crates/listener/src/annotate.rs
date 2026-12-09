@@ -454,10 +454,13 @@ pub fn item_listener_annotate(
     if !kept.is_empty() {
         let now_ms = patrolli::common::now().timestamp_millis();
         for (stats, item, rows, drop) in kept.values() {
-            record_ingest(stats, item, None, now_ms, *rows);
+            // Before the ingest, whose `item received` reports the totals:
+            // these drops are known here, and a source that then goes quiet
+            // would leave no later event to carry them.
             if *drop {
                 stats.add_dropped(*rows);
             }
+            record_ingest(stats, item, None, now_ms, *rows);
         }
     }
 
@@ -1721,7 +1724,8 @@ mod tests {
             let received = &events[1]["fields"];
             assert_eq!(received["message"], "item received", "{case}");
             assert_eq!(received["total_records"], 2, "{case}");
-            // `total_dropped` trails by one event, as for a monitor item
+            // dropped rows are in the same event as their arrival
+            assert_eq!(received["total_dropped"], dropped, "{case}");
             assert_eq!(unowned_snapshot(&env).unwrap().total_dropped, dropped);
         }
     }
