@@ -11,6 +11,7 @@ export default {
 	// AGPL-3.0 section 13: users interacting over the network must be offered
 	// the source. Point this at your fork if you run a modified version.
 	sourceUrl: 'https://github.com/bangunindo/patrolli',
+	docsUrl: 'https://patrolli.io/docs/',
 	colors: ['primary', 'secondary', 'tertiary', 'info', 'success', 'error', 'warning'],
 	chartDarkMode: {
 		version: 1,
