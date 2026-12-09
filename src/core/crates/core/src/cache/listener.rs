@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::item::{Stats, expect_every};
+use super::item::{STATE_LOG_TARGET, Stats, expect_every};
 use crate::config::item::ListenerItemMatchStrategyMethod;
 use crate::config::{item, listener};
 use parking_lot::RwLock;
@@ -10,7 +10,7 @@ use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::{Arc, LazyLock, OnceLock};
-use tracing::warn;
+use tracing::{info, warn};
 use uuid::Uuid;
 
 pub(super) static LISTENER_CACHE: LazyLock<Arc<RwLock<Listener>>> =
@@ -34,7 +34,9 @@ pub struct ItemData {
     ///
     /// Never synced with the owner's. Each node counts what it handled, and
     /// the stats API merges the nodes' snapshots on read
-    /// (`StatsSnapshot::merge`).
+    /// (`StatsSnapshot::merge`). They log on the item streams like the
+    /// owner's, without `host` (the host cache holds what this node monitors),
+    /// so one item can be reported by several nodes, each with its own totals.
     unowned: Unowned,
 }
 
@@ -42,9 +44,8 @@ impl ItemData {
     /// The stats this node keeps for the item as one another node monitors,
     /// created on first use with the item's `expect_every` in force.
     ///
-    /// For an item this node monitors, ask the item cache instead: a row
-    /// counted here would be missing from the counters the item's log events
-    /// report.
+    /// For an item this node monitors, ask the item cache instead: the
+    /// scheduler, the state list and the item's `host` name all go by it.
     pub fn unowned_stats(&self) -> Arc<Stats> {
         self.unowned
             .get_or_init(|| {
@@ -59,6 +60,15 @@ impl ItemData {
     /// kept no row of the item.
     pub fn unowned_stats_get(&self) -> Option<Arc<Stats>> {
         self.unowned.get().cloned()
+    }
+
+    /// Tell the item state stream that what this node counted for the item
+    /// is gone (`to = removed`, as the item cache does), if it counted
+    /// anything.
+    fn log_removed(&self) {
+        if let Some(stats) = self.unowned.get() {
+            stats.log_removed(&self.item, None);
+        }
     }
 }
 
@@ -95,10 +105,10 @@ pub struct Listener {
     // used in item with match strategy EndpointSourceIp
     endpoint_ip: FxHashMap<Uuid, IpAddr>,
     item_to_listener: FxHashMap<Uuid, Uuid>,
-    /// The unowned stats of the items a full reload dropped, with the node
-    /// that monitored each, for [`Listener::insert_item`] to hand back as the
-    /// items return. Empty outside a reload.
-    reloading: FxHashMap<Uuid, (Option<Uuid>, Unowned)>,
+    /// The items a full reload dropped that this node had counted rows for,
+    /// for [`Listener::insert_item`] to hand their unowned stats back as they
+    /// return. Empty outside a reload.
+    reloading: FxHashMap<Uuid, ItemData>,
 }
 
 impl Default for Listener {
@@ -127,7 +137,25 @@ impl Listener {
 
     /// Drop everything, the unowned stats included, as a node does when it
     /// stops being a main.
+    ///
+    /// One `item cache cleared` for the stats that go, as `Item::clear` logs
+    /// for its own: `items` here counts the items this node had counted rows
+    /// for without monitoring them.
     pub fn clear(&mut self) {
+        let counted = self.reloading.len()
+            + self
+                .listeners
+                .values()
+                .flat_map(|listener| listener.items.values())
+                .filter(|data| data.unowned.get().is_some())
+                .count();
+        if counted > 0 {
+            info!(
+                target: STATE_LOG_TARGET,
+                items = counted,
+                "item cache cleared"
+            );
+        }
         *self = Self::new();
     }
 
@@ -144,7 +172,7 @@ impl Listener {
         for listener in self.listeners.values() {
             for data in listener.items.values() {
                 if data.unowned.get().is_some() {
-                    reloading.insert(data.item.id, (data.monitored_by, data.unowned.clone()));
+                    reloading.insert(data.item.id, data.clone());
                 }
             }
         }
@@ -152,10 +180,12 @@ impl Listener {
         self.reloading = reloading;
     }
 
-    /// Finish a full reload: the stats no item came back for go. Only call it
-    /// once the load has fully succeeded.
+    /// Finish a full reload: the stats no item came back for go, each with
+    /// its `removed` event. Only call it once the load has fully succeeded.
     pub fn end_reload(&mut self) {
-        self.reloading = FxHashMap::default();
+        for data in std::mem::take(&mut self.reloading).into_values() {
+            data.log_removed();
+        }
     }
 
     /// [`ItemData::unowned_stats_get`] by item id.
@@ -178,20 +208,24 @@ impl Listener {
 
     /// Insert a listener item, or update one already cached, keeping what
     /// this node counted for it ([`ItemData::unowned_stats`]) unless its host
-    /// moved to another node: the counters restart then, as the owner's do.
+    /// moved to another node: the counters restart then, as the owner's do,
+    /// and the old ones log `removed`.
     pub fn insert_item(&mut self, item: item::Item, monitored_by: Option<Uuid>) {
         let previous = self
             .detach_item(&item.id)
-            .map(|data| (data.monitored_by, data.unowned))
             .or_else(|| self.reloading.remove(&item.id));
         let unowned = match previous {
-            Some((owner, unowned)) if owner == monitored_by => {
-                if let Some(stats) = unowned.get() {
+            Some(data) if data.monitored_by == monitored_by => {
+                if let Some(stats) = data.unowned.get() {
                     stats.set_expect_every(expect_every(&item));
                 }
-                unowned
+                data.unowned
             }
-            _ => Arc::default(),
+            Some(data) => {
+                data.log_removed();
+                Arc::default()
+            }
+            None => Arc::default(),
         };
         let Some(listener_id) = item.listener_id else {
             return;
@@ -226,15 +260,22 @@ impl Listener {
         self.endpoint_ip.insert(endpoint_id, ip);
     }
 
+    /// Remove a listener and its items, whose unowned stats log `removed`.
     pub fn remove(&mut self, listener_id: &Uuid) -> Option<Arc<listener::Listener>> {
-        self.listeners
-            .remove(listener_id)
-            .and_then(|listeners| listeners.listener)
+        let removed = self.listeners.remove(listener_id)?;
+        for data in removed.items.values() {
+            data.log_removed();
+        }
+        removed.listener
     }
 
     pub fn remove_item(&mut self, item_id: &Uuid) -> Option<Arc<item::Item>> {
-        self.reloading.remove(item_id);
-        self.detach_item(item_id).map(|data| data.item)
+        if let Some(data) = self.reloading.remove(item_id) {
+            data.log_removed();
+        }
+        let data = self.detach_item(item_id)?;
+        data.log_removed();
+        Some(data.item)
     }
 
     /// Take an item out of its listener, with what this node counted for it.
@@ -383,5 +424,63 @@ mod tests {
 
         cache.clear();
         assert!(cache.unowned_stats_get(&stays.id).is_none());
+    }
+
+    /// Stats that go say so on the state stream, once, as the item cache's
+    /// do: without it a consumer keeps this node's last totals for good.
+    /// An item this node counted nothing for has nothing to take back.
+    #[test]
+    fn unowned_stats_log_removed_when_they_go() {
+        use crate::cache::item::tests::events_on;
+
+        let owner = Uuid::now_v7();
+        let (listener_id, gone_listener) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut cache = Listener::new();
+        let moved = listener_item(listener_id, None);
+        let deleted = listener_item(listener_id, None);
+        let swept = listener_item(listener_id, None);
+        let with_listener = listener_item(gone_listener, None);
+        let edited = listener_item(listener_id, None);
+        let cleared = listener_item(listener_id, None);
+        let uncounted = listener_item(listener_id, None);
+        for item in [&moved, &deleted, &swept, &with_listener, &edited, &cleared] {
+            cache.insert_item(item.clone(), Some(owner));
+            let stats = cache.get_item(&item.id).unwrap().unowned_stats();
+            stats.record_ingest(crate::common::now().timestamp_millis(), 1);
+        }
+        cache.insert_item(uncounted.clone(), Some(owner));
+
+        let events = events_on(STATE_LOG_TARGET, || {
+            cache.insert_item(edited.clone(), Some(owner));
+            cache.insert_item(moved.clone(), Some(Uuid::now_v7()));
+            cache.remove_item(&deleted.id);
+            cache.remove_item(&uncounted.id);
+            cache.remove(&gone_listener);
+            cache.begin_reload();
+            for item in [&moved, &edited, &cleared] {
+                cache.insert_item(item.clone(), Some(owner));
+            }
+            cache.end_reload();
+        });
+        let removed: Vec<&str> = events
+            .iter()
+            .map(|event| {
+                let fields = &event["fields"];
+                assert_eq!(fields["message"], "item state changed");
+                assert_eq!(fields["from"], "ok");
+                assert_eq!(fields["to"], "removed");
+                assert!(fields.get("host").is_none());
+                fields["item_id"].as_str().unwrap()
+            })
+            .collect();
+        let expected = [&moved, &deleted, &with_listener, &swept].map(|item| item.id.to_string());
+        assert_eq!(removed, expected);
+
+        // a node that stops being a main says it once for the lot
+        let events = events_on(STATE_LOG_TARGET, || cache.clear());
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["fields"]["message"], "item cache cleared");
+        assert_eq!(events[0]["fields"]["items"], 2);
+        assert!(events_on(STATE_LOG_TARGET, || cache.clear()).is_empty());
     }
 }

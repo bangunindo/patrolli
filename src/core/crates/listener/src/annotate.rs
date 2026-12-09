@@ -58,17 +58,28 @@ fn unforwarded(item: &config::item::Item) -> ListenerItemUnforwarded {
     }
 }
 
-/// Count rows this node kept for an item another node monitors, in the stats
-/// it keeps for such items (`cache::listener::ItemData::unowned_stats`).
+/// Count `rows` received for `item` and log what that caused: a state change,
+/// and the `item received` summary on the first rows of an activity bucket.
 ///
-/// What `record_ingest` returns is dropped: neither the state change nor the
-/// `item received` summary is logged. Both streams speak for the item on the
-/// node that monitors it, a consumer rebuilds the item's statistics from them
-/// by `item_id`, and a second node's totals under the same id would read as a
-/// counter reset every other event. The stats API is where the nodes' counts
-/// meet.
-fn record_unowned(stats: &cache::item::Stats, now_ms: i64, rows: u64) {
-    let _ = stats.record_ingest(now_ms, rows);
+/// The same for the item cache's stats and for those this node keeps of an
+/// item another node monitors (`cache::listener::ItemData::unowned_stats`).
+/// The latter come with no `host`, which the host cache does not hold, and
+/// report this node's totals alone: a consumer that rebuilds an item's
+/// statistics from the streams keys them by item and node.
+fn record_ingest(
+    stats: &cache::item::Stats,
+    item: &config::item::Item,
+    host: Option<&str>,
+    now_ms: i64,
+    rows: u64,
+) {
+    let ingest = stats.record_ingest(now_ms, rows);
+    if let Some(t) = ingest.transition {
+        t.log(item, host, None);
+    }
+    if ingest.new_bucket {
+        stats.log_ingest(item, host);
+    }
 }
 
 #[derive(Clone)]
@@ -88,11 +99,10 @@ struct Complete {
     /// whose host has no `monitored_by` yet, which the leader's rebalance fixes on
     /// its next pass. Ingest for those rows goes unrecorded rather than to the
     /// wrong item.
+    ///
+    /// The item cache's, or for a row kept for another node's host the unowned
+    /// stats of `cache::listener`.
     stats: Option<Arc<cache::item::Stats>>,
-    /// Whether `stats` are the item cache's. Not for a row kept for another
-    /// node's host, counted in `cache::listener`'s unowned stats: those count
-    /// and log nothing, see [`record_unowned`].
-    owned: bool,
     /// The item itself, for the events its stats cause.
     item: Arc<config::item::Item>,
 }
@@ -231,7 +241,6 @@ pub fn item_listener_annotate(
                     Some(Annotate::Complete(Box::new(Complete {
                         processors: item.processors.clone(),
                         stats: item_read.stats(id),
-                        owned: true,
                         item: item.clone(),
                         resource: payload::Resource {
                             host_id: item.host_id,
@@ -261,8 +270,7 @@ pub fn item_listener_annotate(
                     // items it does not own.
                     let ep = data.item.endpoint_id.and_then(|id| ep_read.get(&id));
                     let host = host_cache.get(&data.item.host_id);
-                    let owned = monitored_by_us(data.monitored_by, node_id);
-                    let stats = if owned {
+                    let stats = if monitored_by_us(data.monitored_by, node_id) {
                         item_read.stats(&data.item.id)
                     } else {
                         Some(data.unowned_stats())
@@ -270,7 +278,6 @@ pub fn item_listener_annotate(
                     Some(Annotate::Complete(Box::new(Complete {
                         processors: data.item.processors.clone(),
                         stats,
-                        owned,
                         item: data.item.clone(),
                         resource: payload::Resource {
                             host_id: data.item.host_id,
@@ -333,20 +340,19 @@ pub fn item_listener_annotate(
     // count, once it annotates the forwarded copy. So every row is counted on
     // exactly one node, an item's counters can be spread over several, and the
     // stats API merges them on read (`StatsSnapshot::merge`).
-    // The item and its host's name ride along for the events its stats cause,
-    // which only stats of the item cache do (the `bool`, `Complete::owned`).
+    // The item and its host's name ride along for the events its stats cause.
     type Tally = (
         Arc<cache::item::Stats>,
         Arc<config::item::Item>,
         SmolStr,
         u64,
-        bool,
     );
     let mut ingest: FxHashMap<Uuid, Tally> = FxHashMap::default();
     // Rows of another node's items kept here and not completed (`passthrough`,
-    // `drop`): the stats this node counts each in, its rows, and whether they
-    // were dropped.
-    let mut kept: FxHashMap<Uuid, (Arc<cache::item::Stats>, u64, bool)> = FxHashMap::default();
+    // `drop`): the stats this node counts each in, the item, its rows, and
+    // whether they were dropped.
+    type Kept = (Arc<cache::item::Stats>, Arc<config::item::Item>, u64, bool);
+    let mut kept: FxHashMap<Uuid, Kept> = FxHashMap::default();
     let mut dropped = 0u64;
     for (i, annotate) in item_annotates.into_iter().enumerate() {
         match annotate {
@@ -365,7 +371,6 @@ pub fn item_listener_annotate(
                             res.item.clone(),
                             res.resource.host_name.clone(),
                             0,
-                            res.owned,
                         )
                     });
                     tally.3 += 1;
@@ -393,8 +398,8 @@ pub fn item_listener_annotate(
                     Some(_) if local_only => {
                         let drop = unforwarded(&data.item) == ListenerItemUnforwarded::Drop;
                         kept.entry(data.item.id)
-                            .or_insert_with(|| (data.unowned_stats(), 0, drop))
-                            .1 += 1;
+                            .or_insert_with(|| (data.unowned_stats(), data.item.clone(), 0, drop))
+                            .2 += 1;
                         if drop {
                             dropped += 1;
                             Destination::Drop
@@ -437,28 +442,19 @@ pub fn item_listener_annotate(
     // `record_success` and the batcher's `add_dropped`.
     if !ingest.is_empty() {
         let now_ms = patrolli::common::now().timestamp_millis();
-        for (stats, item, host, rows, owned) in ingest.values() {
-            if !owned {
-                record_unowned(stats, now_ms, *rows);
-                continue;
-            }
-            // Empty when the host cache missed at the match.
+        for (stats, item, host, rows) in ingest.values() {
+            // Empty when the host cache missed at the match, as it does for
+            // another node's host.
             let host = (!host.is_empty()).then_some(host.as_str());
-            let ingest = stats.record_ingest(now_ms, *rows);
-            if let Some(t) = ingest.transition {
-                t.log(item, host, None);
-            }
-            if ingest.new_bucket {
-                stats.log_ingest(item, host);
-            }
+            record_ingest(stats, item, host, now_ms, *rows);
         }
     }
     // The same for the rows kept without being completed. A dropped row is
     // received and dropped, like one the processors refused.
     if !kept.is_empty() {
         let now_ms = patrolli::common::now().timestamp_millis();
-        for (stats, rows, drop) in kept.values() {
-            record_unowned(stats, now_ms, *rows);
+        for (stats, item, rows, drop) in kept.values() {
+            record_ingest(stats, item, None, now_ms, *rows);
             if *drop {
                 stats.add_dropped(*rows);
             }
@@ -1618,6 +1614,115 @@ mod tests {
                 // and never in the owner's counters, were they here
                 assert_eq!(snapshot(&env).total_checks, 0, "{case}");
             }
+        }
+    }
+
+    /// Every event on the two item streams emitted while `f` runs, as JSON.
+    fn item_events(f: impl FnOnce()) -> Vec<serde_json::Value> {
+        use std::io;
+        use std::sync::{Arc, Mutex};
+        use tracing_subscriber::filter::{LevelFilter, Targets};
+        use tracing_subscriber::prelude::*;
+
+        #[derive(Clone, Default)]
+        struct Capture(Arc<Mutex<Vec<u8>>>);
+        impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+            type Writer = Self;
+            fn make_writer(&'a self) -> Self::Writer {
+                self.clone()
+            }
+        }
+        impl io::Write for Capture {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        // With a single dispatcher alive, tracing asks the registering
+        // thread's default subscriber for a callsite's interest, so another
+        // test hitting `log_ingest` first, with none, would cache "never" for
+        // this one too. A second dispatcher makes it ask every live one.
+        static SECOND: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
+            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
+        });
+        std::sync::LazyLock::force(&SECOND);
+
+        let capture = Capture::default();
+        let targets = Targets::default()
+            .with_target(cache::item::STATE_LOG_TARGET, LevelFilter::TRACE)
+            .with_target(cache::item::CHECK_LOG_TARGET, LevelFilter::TRACE);
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_writer(capture.clone())
+                .with_filter(targets),
+        );
+        tracing::subscriber::with_default(subscriber, f);
+        let bytes = capture.0.lock().unwrap().clone();
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// Rows a node keeps for another node's host log on the item streams as
+    /// the owner's do, whatever `unforwarded` makes of them: the state change
+    /// and the bucket's `item received`, with this node's totals and no
+    /// `host`, which only the owner caches.
+    #[test]
+    fn rows_kept_for_another_nodes_item_log_on_the_item_streams() {
+        let other_node = Uuid::now_v7();
+        let our_node = Uuid::now_v7();
+        for (unforwarded, dropped) in [
+            (ListenerItemUnforwarded::Process, 0),
+            (ListenerItemUnforwarded::Passthrough, 0),
+            (ListenerItemUnforwarded::Drop, 2),
+        ] {
+            let env = build_env(
+                ListenerItemMatchStrategy::None,
+                Some(other_node),
+                None,
+                true,
+            );
+            set_unforwarded(&env, unforwarded);
+            *env.cache.item.write() = Default::default();
+            *env.cache.host.write() = Default::default();
+            *env.cache.endpoint.write() = Default::default();
+
+            let pl = logs_payload(vec![
+                record(vec![kv("k", sval("a"))]),
+                record(vec![kv("k", sval("b"))]),
+            ]);
+            let events = item_events(|| {
+                item_listener_annotate(
+                    &pl,
+                    Some(&env.listener_conf),
+                    &env.cache,
+                    Some(our_node),
+                    false,
+                )
+                .unwrap();
+            });
+            let case = unforwarded.to_string();
+            assert_eq!(events.len(), 2, "{case}: {events:?}");
+            let item_id = env.item_id.to_string();
+            for event in &events {
+                assert_eq!(event["fields"]["item_id"], item_id.as_str(), "{case}");
+                assert!(event["fields"].get("host").is_none(), "{case}");
+            }
+            let changed = &events[0]["fields"];
+            assert_eq!(changed["message"], "item state changed", "{case}");
+            assert_eq!(changed["to"], "ok", "{case}");
+            let received = &events[1]["fields"];
+            assert_eq!(received["message"], "item received", "{case}");
+            assert_eq!(received["total_records"], 2, "{case}");
+            // `total_dropped` trails by one event, as for a monitor item
+            assert_eq!(unowned_snapshot(&env).unwrap().total_dropped, dropped);
         }
     }
 

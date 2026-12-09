@@ -1331,18 +1331,28 @@ fn publish_next_check(entry: &Entry) {
 /// It is a word of the log only, not an [`ItemState`]: nothing can read a removed
 /// item's state.
 fn log_removed(entry: &Entry, hosts: &host::Host) {
-    let item = &entry.item;
-    info!(
-        target: STATE_LOG_TARGET,
-        item_id = %item.id,
-        item = %item.name,
-        host_id = %item.host_id,
-        host = hosts.name(&item.host_id),
-        item_type = <&'static str>::from(item::ItemKind::from(&item.config)),
-        from = %ItemState::from(entry.stats.state.load(Acquire)),
-        to = "removed",
-        "item state changed"
-    );
+    entry
+        .stats
+        .log_removed(&entry.item, hosts.name(&entry.item.host_id));
+}
+
+impl Stats {
+    /// The `removed` event of [`log_removed`], for whoever holds the stats:
+    /// the item cache, or the listener cache for what a node counted of an
+    /// item another node monitors (no `host` there).
+    pub(super) fn log_removed(&self, item: &item::Item, host: Option<&str>) {
+        info!(
+            target: STATE_LOG_TARGET,
+            item_id = %item.id,
+            item = %item.name,
+            host_id = %item.host_id,
+            host,
+            item_type = <&'static str>::from(item::ItemKind::from(&item.config)),
+            from = %ItemState::from(self.state.load(Acquire)),
+            to = "removed",
+            "item state changed"
+        );
+    }
 }
 
 /// What [`Item::by_state`] looks for. Every filter has to match; an empty
@@ -1941,7 +1951,7 @@ impl Item {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::config::item::{Config, Dummy, DummyPayload, Item as ItemConfig, Schedule};
     use std::time::Duration as StdDuration;
@@ -3326,7 +3336,7 @@ mod tests {
     }
 
     /// Every event on `target` emitted while `f` runs, as JSON objects.
-    fn events_on(target: &'static str, f: impl FnOnce()) -> Vec<serde_json::Value> {
+    pub(crate) fn events_on(target: &'static str, f: impl FnOnce()) -> Vec<serde_json::Value> {
         use std::io;
         use std::sync::Mutex;
         use tracing_subscriber::filter::{LevelFilter, Targets};

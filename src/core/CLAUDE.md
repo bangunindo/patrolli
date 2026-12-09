@@ -395,7 +395,13 @@ in `cache::listener` (`ItemData::unowned_stats`, created on the first kept row, 
 reload, dropped when the host moves). Nothing syncs them: `GetItemStats` serves both
 (`item_stats::gather`), and the API merges the nodes' answers per item on read
 (`StatsSnapshot::merge` through `StatsMerge`; `ItemStatsStream::listener_items` names the ids to
-hold until the round ends). Unowned stats log on neither item stream, which stay the owner's view.
+hold until the round ends). Unowned stats log on both item streams as the owner's do
+(`annotate::record_ingest`), so an item can be reported by several nodes, each with its own
+totals and `since_unix_ms`: a consumer keys them by item and node (the exported records carry
+`patrolli.node.id` on the scope). Their events have no `host`, which only the owner caches. They
+log `to = removed` when they go (the host moved, the item or its listener was removed, the reload
+sweep) and one `item cache cleared` from `cache::listener::Listener::clear`, counting the items
+with unowned stats.
 
 Every per-item event on both streams carries `host` (the name) next to `host_id`. The item does
 not hold it, so the caller hands it in from `cache::host`, and the field is left out when the host
