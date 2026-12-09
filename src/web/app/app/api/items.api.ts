@@ -4,6 +4,8 @@
 
 import type {
 	IExecuteNowResponse,
+	IItemByStateListParams,
+	IItemByStateListResponse,
 	IItemForm,
 	IItemListParams,
 	IItemListResponse,
@@ -22,6 +24,19 @@ const itemsApi = {
 			this.path,
 			{
 				params: query ?? {}
+			},
+			clusterURLs
+		)
+	},
+
+	async getItemsByState(
+		query: IItemByStateListParams,
+		clusterURLs?: string[]
+	): Promise<IItemByStateListResponse | undefined> {
+		return httpService.get(
+			`${this.path}/by-state`,
+			{
+				params: query
 			},
 			clusterURLs
 		)

@@ -15,6 +15,7 @@ import nodesApi from '@/app/api/nodes.api'
 import templatesApi from '@/app/api/templates.api'
 import { mapExecuteNowError } from '@/app/helpers/item.helper'
 import { hydrateMissingById, hydrateMissingByList } from '@/app/helpers/selection-hydration.helper'
+import type { ItemHealthFilterState } from '@@/shared/constants/items.constant'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IClusterNodeSelect } from '@@/shared/types/cluster.type'
 import type { IEndpointSelect } from '@@/shared/types/endpoint.type'
@@ -23,8 +24,9 @@ import {
 	ItemType,
 	type IExecuteNowResult,
 	type IItem,
+	type IItemByStateListParams,
+	type IItemFilterState,
 	type IItemForm,
-	type IItemListParams,
 	type IItems
 } from '@@/shared/types/item.type'
 import type { IListenerSelect } from '@@/shared/types/listener.type'
@@ -38,7 +40,7 @@ export const useItemsStore = defineStore(
 			currentPage: 1,
 			totalRecords: 0
 		})
-		const filter = reactive<IItemListParams>({
+		const filter = reactive<IItemFilterState>({
 			name: undefined,
 			adm_status: undefined,
 			monitored_by: undefined,
@@ -52,6 +54,7 @@ export const useItemsStore = defineStore(
 			listener_ids: undefined,
 			endpoint_ids: undefined,
 			template_ids: undefined,
+			states: undefined,
 			exclusivity: ['host', 'template_on_host'],
 			collect_item_stats: false
 		})
@@ -113,6 +116,7 @@ export const useItemsStore = defineStore(
 			filter.listener_ids = undefined
 			filter.endpoint_ids = undefined
 			filter.template_ids = undefined
+			filter.states = undefined
 			filter.limit = 10
 			filter.offset = 0
 			pagination.rows = 10
@@ -196,13 +200,32 @@ export const useItemsStore = defineStore(
 			}
 		}
 
+		const buildByStateParams = (states: ItemHealthFilterState[]): IItemByStateListParams => {
+			const params: IItemByStateListParams = {
+				states: [...states]
+			}
+			const trimmedName = filter.name?.trim()
+			if (trimmedName) params.name = trimmedName
+			if (filter.monitored_by) params.monitored_by = filter.monitored_by
+			if (filter.types?.length) params.types = filter.types
+			if (filter.host_ids?.length) params.host_ids = filter.host_ids
+			if (filter.endpoint_ids?.length) params.endpoint_ids = filter.endpoint_ids
+			if (filter.listener_ids?.length) params.listener_ids = filter.listener_ids
+			if (filter.limit !== undefined) params.limit = filter.limit
+			if (filter.offset !== undefined) params.offset = filter.offset
+			return params
+		}
+
 		const fetchItems = async (clusterURLs?: string[]) => {
 			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
 
 			try {
-				const response = await itemsApi.getItems(filter, clusterURLs)
+				const { states, ...listParams } = filter
+				const response = states?.length
+					? await itemsApi.getItemsByState(buildByStateParams(states), clusterURLs)
+					: await itemsApi.getItems(listParams, clusterURLs)
 				if (requestId !== tableRequestId) return
 				if (response?.success) {
 					items.value = response.data.items
