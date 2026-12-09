@@ -247,6 +247,13 @@ onUnmounted(() => {
 							<UiDropdownMenuSeparator />
 
 							<UiDropdownMenuItem as-child class="cursor-pointer">
+								<a :href="appConstant.docsUrl" target="_blank" rel="noopener">
+									<UiIcon name="book-open-outline" size="16px" class="mr-2" />
+									<span>Documentation</span>
+								</a>
+							</UiDropdownMenuItem>
+
+							<UiDropdownMenuItem as-child class="cursor-pointer">
 								<a :href="appConstant.sourceUrl" target="_blank" rel="noopener">
 									<UiIcon name="code-tags" size="16px" class="mr-2" />
 									<span>Source Code</span>
@@ -320,6 +327,15 @@ onUnmounted(() => {
 						<UiIcon v-if="activePath === menu.key" name="chevron-right" size="16px" />
 					</RouterLink>
 				</template>
+				<a
+					:href="appConstant.docsUrl"
+					target="_blank"
+					rel="noopener"
+					class="px-3 py-2 rounded-[10px] font-semibold text-sm transition-all flex items-center justify-between border border-transparent text-muted-foreground hover:text-foreground hover:bg-accent"
+				>
+					<span>Documentation</span>
+					<UiIcon name="book-open-outline" size="16px" />
+				</a>
 				<a
 					:href="appConstant.sourceUrl"
 					target="_blank"

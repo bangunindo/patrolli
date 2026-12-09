@@ -119,4 +119,17 @@
 	.viewport-lock-page .viewport-lock-table {
 		max-height: none;
 	}
+
+	.viewport-lock-page .viewport-lock-drawer {
+		position: static;
+		top: auto;
+		height: 100%;
+		min-height: 0;
+	}
+
+	.viewport-lock-page .viewport-lock-drawer > aside {
+		height: 100%;
+		max-height: 100%;
+		min-height: 0;
+	}
 }

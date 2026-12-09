@@ -11,6 +11,26 @@ export interface ClusterResponseItem {
 	status: number
 }
 
+export const METADATA_ARRAY_KEYS = new Set(['unreachable_nodes'])
+
+export function mergeMetadataArray(
+	targetObj: Record<string, any>,
+	key: string,
+	incoming: unknown[]
+): void {
+	if (!Array.isArray(targetObj[key])) {
+		targetObj[key] = []
+	}
+	const target: unknown[] = targetObj[key]
+	const existing = new Set(target)
+	for (const entry of incoming) {
+		if (!existing.has(entry)) {
+			existing.add(entry)
+			target.push(entry)
+		}
+	}
+}
+
 export function mergeDynamicResponses(responses: ClusterResponseItem[]): any {
 	if (responses.length === 0) {
 		return {
@@ -108,6 +128,10 @@ export function mergeDynamicResponses(responses: ClusterResponseItem[]): any {
 		if (responseData && typeof responseData === 'object' && !Array.isArray(responseData)) {
 			Object.entries(responseData).forEach(([key, value]) => {
 				if (Array.isArray(value)) {
+					if (METADATA_ARRAY_KEYS.has(key)) {
+						mergeMetadataArray(mergedData, key, value)
+						return
+					}
 					if (
 						typeof responseData?.total !== 'number' &&
 						typeof responseData?.count !== 'number'
