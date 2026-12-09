@@ -15,6 +15,10 @@ import listenersApi from '@/app/api/listeners.api'
 import nodesApi from '@/app/api/nodes.api'
 import sinksApi from '@/app/api/sinks.api'
 import templatesApi from '@/app/api/templates.api'
+import {
+	ITEM_HEALTH_FILTER_OPTIONS,
+	ITEM_HEALTH_FILTER_STATES
+} from '@@/shared/constants/items.constant'
 import { useEndpointsStore } from '@/stores/endpoints.store'
 import { useHostsStore } from '@/stores/hosts.store'
 import { useListenerStore } from '@/stores/listeners.store'
@@ -523,7 +527,18 @@ describe('Configuration Filters', () => {
 	})
 
 	describe('Items Filter', () => {
-		it('should render inline filters for Status, Node, Type, Host, Endpoint, Listener, and Labels beside search in ItemsTable', async () => {
+		const findAutocompleteByPlaceholder = (
+			wrapper: ReturnType<typeof mount>,
+			placeholder: string
+		) => {
+			const match = wrapper
+				.findAllComponents({ name: 'AppInputAutocomplete' })
+				.find((comp) => comp.props('placeholder') === placeholder)
+			expect(match, `Missing AppInputAutocomplete "${placeholder}"`).toBeDefined()
+			return match!
+		}
+
+		it('should render inline filters for Status, Health, Node, Type, Host, Endpoint, Listener, Template, and Labels beside search in ItemsTable', async () => {
 			const pageWrapper = mount(ItemIndex, { global: { stubs: globalStubs } })
 			await flushPromises()
 			expect(pageWrapper.findComponent({ name: 'AppFilterDropdown' }).exists()).toBe(false)
@@ -532,7 +547,7 @@ describe('Configuration Filters', () => {
 			await flushPromises()
 
 			const autocompletes = wrapper.findAllComponents({ name: 'AppInputAutocomplete' })
-			expect(autocompletes.length).toBe(7)
+			expect(autocompletes.length).toBe(8)
 
 			expect(autocompletes[0].props('placeholder')).toBe('All Nodes')
 			expect(autocompletes[0].props('subLabelKey')).toBe('cluster_name')
@@ -543,43 +558,61 @@ describe('Configuration Filters', () => {
 			expect(autocompletes[1].props('multiple')).toBe(false)
 			expect(autocompletes[1].props('clearable')).toBe(true)
 
-			expect(autocompletes[2].props('placeholder')).toBe('All Types')
+			expect(autocompletes[2].props('placeholder')).toBe('All Health')
 			expect(autocompletes[2].props('maxVisibleTags')).toBe(1)
 			expect(autocompletes[2].props('multiple')).toBe(true)
 			expect(autocompletes[2].props('remote')).toBe(false)
 			expect(autocompletes[2].props('clearable')).toBe(true)
+			expect(autocompletes[2].props('options')).toEqual(ITEM_HEALTH_FILTER_OPTIONS)
+			expect(
+				(autocompletes[2].props('options') as Array<{ value: string }>).map((o) => o.value)
+			).toEqual([...ITEM_HEALTH_FILTER_STATES])
+			expect(
+				(autocompletes[2].props('options') as Array<{ value: string }>).some(
+					(o) => o.value === 'unknown'
+				)
+			).toBe(false)
 
-			expect(autocompletes[3].props('placeholder')).toBe('All Hosts')
-			expect(autocompletes[3].props('subLabelKey')).toBe('cluster_name')
+			expect(autocompletes[3].props('placeholder')).toBe('All Types')
 			expect(autocompletes[3].props('maxVisibleTags')).toBe(1)
 			expect(autocompletes[3].props('multiple')).toBe(true)
-			expect(autocompletes[3].props('remote')).toBe(true)
+			expect(autocompletes[3].props('remote')).toBe(false)
 			expect(autocompletes[3].props('clearable')).toBe(true)
 
-			expect(autocompletes[4].props('placeholder')).toBe('All Endpoints')
+			expect(autocompletes[4].props('placeholder')).toBe('All Hosts')
 			expect(autocompletes[4].props('subLabelKey')).toBe('cluster_name')
 			expect(autocompletes[4].props('maxVisibleTags')).toBe(1)
 			expect(autocompletes[4].props('multiple')).toBe(true)
 			expect(autocompletes[4].props('remote')).toBe(true)
 			expect(autocompletes[4].props('clearable')).toBe(true)
 
-			expect(autocompletes[5].props('placeholder')).toBe('All Listeners')
+			expect(autocompletes[5].props('placeholder')).toBe('All Endpoints')
 			expect(autocompletes[5].props('subLabelKey')).toBe('cluster_name')
 			expect(autocompletes[5].props('maxVisibleTags')).toBe(1)
 			expect(autocompletes[5].props('multiple')).toBe(true)
 			expect(autocompletes[5].props('remote')).toBe(true)
 			expect(autocompletes[5].props('clearable')).toBe(true)
 
-			expect(autocompletes[6].props('placeholder')).toBe('All Templates')
+			expect(autocompletes[6].props('placeholder')).toBe('All Listeners')
 			expect(autocompletes[6].props('subLabelKey')).toBe('cluster_name')
 			expect(autocompletes[6].props('maxVisibleTags')).toBe(1)
 			expect(autocompletes[6].props('multiple')).toBe(true)
 			expect(autocompletes[6].props('remote')).toBe(true)
 			expect(autocompletes[6].props('clearable')).toBe(true)
 
+			expect(autocompletes[7].props('placeholder')).toBe('All Templates')
+			expect(autocompletes[7].props('subLabelKey')).toBe('cluster_name')
+			expect(autocompletes[7].props('maxVisibleTags')).toBe(1)
+			expect(autocompletes[7].props('multiple')).toBe(true)
+			expect(autocompletes[7].props('remote')).toBe(true)
+			expect(autocompletes[7].props('clearable')).toBe(true)
+
 			const labelsFilter = wrapper.findComponent({ name: 'AppFilterLabels' })
 			expect(labelsFilter.exists()).toBe(true)
 			expect(labelsFilter.props('placeholder')).toBe('All Labels')
+
+			pageWrapper.unmount()
+			wrapper.unmount()
 		})
 
 		it('should update itemsStore.filter, trigger remote search, and reset Name and all filters together', async () => {
@@ -606,10 +639,10 @@ describe('Configuration Filters', () => {
 
 			await autocompletes[0].vm.$emit('update:modelValue', 'node-1')
 			await autocompletes[1].vm.$emit('update:modelValue', 1)
-			await autocompletes[2].vm.$emit('update:modelValue', ['snmp', 'http'])
-			await autocompletes[4].vm.$emit('update:modelValue', ['ep-123', 'ep-456'])
-			await autocompletes[5].vm.$emit('update:modelValue', ['ls-111', 'ls-222'])
-			await autocompletes[6].vm.$emit('update:modelValue', ['tmpl-1', 'tmpl-2'])
+			await autocompletes[3].vm.$emit('update:modelValue', ['snmp', 'http'])
+			await autocompletes[5].vm.$emit('update:modelValue', ['ep-123', 'ep-456'])
+			await autocompletes[6].vm.$emit('update:modelValue', ['ls-111', 'ls-222'])
+			await autocompletes[7].vm.$emit('update:modelValue', ['tmpl-1', 'tmpl-2'])
 			await labelsFilter.vm.$emit('update:modelValue', '{"env":"prod"}')
 			await flushPromises()
 
@@ -623,10 +656,10 @@ describe('Configuration Filters', () => {
 			expect(store.filter.template_ids).toEqual(['tmpl-1', 'tmpl-2'])
 			expect(store.filter.labels).toBe('{"env":"prod"}')
 
-			await autocompletes[3].vm.$emit('search', 'alpha')
-			await autocompletes[4].vm.$emit('search', 'router')
-			await autocompletes[5].vm.$emit('search', 'trap')
-			await autocompletes[6].vm.$emit('search', 'linux')
+			await autocompletes[4].vm.$emit('search', 'alpha')
+			await autocompletes[5].vm.$emit('search', 'router')
+			await autocompletes[6].vm.$emit('search', 'trap')
+			await autocompletes[7].vm.$emit('search', 'linux')
 			await flushPromises()
 			expect(fetchHostsSpy).toHaveBeenCalledWith(undefined, 'alpha', undefined)
 			expect(fetchEndpointsSpy).toHaveBeenCalledWith(undefined, 'router', undefined, [
@@ -651,6 +684,7 @@ describe('Configuration Filters', () => {
 			expect(findResetButton()).toBeUndefined()
 			expect(store.filter.name).toBeUndefined()
 			expect(store.filter.adm_status).toBeUndefined()
+			expect(store.filter.states).toBeUndefined()
 			expect(store.filter.monitored_by).toBeUndefined()
 			expect(store.filter.types).toBeUndefined()
 			expect(store.filter.host_ids).toBeUndefined()
@@ -661,6 +695,218 @@ describe('Configuration Filters', () => {
 			expect(store.pagination.currentPage).toBe(1)
 			expect(store.filter.offset).toBe(0)
 			expect(fetchItemsSpy).toHaveBeenCalledTimes(1)
+
+			wrapper.unmount()
+		})
+
+		it('should switch to getItemsByState, disable incompatible filters and Name sort, and allow supported combined filters', async () => {
+			const store = useItemsStore()
+			const getItemsSpy = vi.spyOn(itemsApi, 'getItems').mockResolvedValue({
+				status_code: 200,
+				success: true,
+				data: { items: [], total: 0 }
+			})
+			const getItemsByStateSpy = vi.spyOn(itemsApi, 'getItemsByState').mockResolvedValue({
+				status_code: 200,
+				success: true,
+				data: {
+					items: [{ item_id: 'item-1', name: 'CPU' } as any],
+					total: 1,
+					unreachable_nodes: []
+				}
+			})
+
+			const wrapper = mount(ItemsTable, { global: { stubs: globalStubs } })
+			await flushPromises()
+
+			const nodeFilter = findAutocompleteByPlaceholder(wrapper, 'All Nodes')
+			const statusFilter = findAutocompleteByPlaceholder(wrapper, 'All Status')
+			const healthFilter = findAutocompleteByPlaceholder(wrapper, 'All Health')
+			const typesFilter = findAutocompleteByPlaceholder(wrapper, 'All Types')
+			const hostsFilter = findAutocompleteByPlaceholder(wrapper, 'All Hosts')
+			const endpointsFilter = findAutocompleteByPlaceholder(wrapper, 'All Endpoints')
+			const listenersFilter = findAutocompleteByPlaceholder(wrapper, 'All Listeners')
+			const templatesFilter = findAutocompleteByPlaceholder(wrapper, 'All Templates')
+			const labelsFilter = wrapper.findComponent({ name: 'AppFilterLabels' })
+			const appTable = wrapper.findComponent(AppTable)
+
+			const findResetButton = () =>
+				wrapper.findAll('button').find((btn) => btn.text().trim() === 'Reset')
+
+			// Enable sorting first to verify activating Health clears it
+			getItemsSpy.mockClear()
+			appTable.vm.$emit('update:sort', { key: 'name', order: 'asc' })
+			await flushPromises()
+			expect(store.filter.order_by).toBe('name')
+			expect(store.filter.order_dir).toBe('asc')
+			expect(getItemsSpy).toHaveBeenCalledTimes(1)
+
+			// Activate Health filter alongside supported filters
+			getItemsSpy.mockClear()
+			getItemsByStateSpy.mockClear()
+			store.filter.name = 'cpu'
+			await nodeFilter.vm.$emit('update:modelValue', 'node-1')
+			await typesFilter.vm.$emit('update:modelValue', ['snmp'])
+			await hostsFilter.vm.$emit('update:modelValue', ['host-1'])
+			await endpointsFilter.vm.$emit('update:modelValue', ['ep-1'])
+			await listenersFilter.vm.$emit('update:modelValue', ['ls-1'])
+			await flushPromises()
+
+			getItemsSpy.mockClear()
+			getItemsByStateSpy.mockClear()
+			await healthFilter.vm.$emit('update:modelValue', ['failing', 'stale'])
+			await flushPromises()
+
+			expect(findResetButton()).toBeDefined()
+			expect(store.filter.states).toEqual(['failing', 'stale'])
+			expect(store.filter.order_by).toBeUndefined()
+			expect(store.filter.order_dir).toBeUndefined()
+			expect(getItemsSpy).not.toHaveBeenCalled()
+			expect(getItemsByStateSpy).toHaveBeenCalledTimes(1)
+			expect(getItemsByStateSpy).toHaveBeenCalledWith(
+				{
+					states: ['failing', 'stale'],
+					name: 'cpu',
+					monitored_by: 'node-1',
+					types: ['snmp'],
+					host_ids: ['host-1'],
+					endpoint_ids: ['ep-1'],
+					listener_ids: ['ls-1'],
+					limit: 10,
+					offset: 0
+				},
+				undefined
+			)
+			expect(store.items.map((i: any) => i.item_id)).toEqual(['item-1'])
+			expect(store.pagination.totalRecords).toBe(1)
+
+			// Incompatible filters and Name column sorting become disabled
+			expect(statusFilter.props('disabled')).toBe(true)
+			expect(templatesFilter.props('disabled')).toBe(true)
+			expect(labelsFilter.props('disabled')).toBe(true)
+			expect(healthFilter.props('disabled')).toBe(false)
+
+			const columns = appTable.vm.$attrs.columns as Array<{ key: string; sortable?: boolean }>
+			expect(columns.find((c) => c.key === 'name')?.sortable).toBe(false)
+
+			// Sort events are ignored while Health filter is active
+			getItemsByStateSpy.mockClear()
+			appTable.vm.$emit('update:sort', { key: 'name', order: 'desc' })
+			await flushPromises()
+			expect(store.filter.order_by).toBeUndefined()
+			expect(store.filter.order_dir).toBeUndefined()
+			expect(getItemsByStateSpy).not.toHaveBeenCalled()
+
+			// Clearing Health filter re-enables incompatible filters & Name sort and switches back to getItems
+			getItemsSpy.mockClear()
+			getItemsByStateSpy.mockClear()
+			await healthFilter.vm.$emit('update:modelValue', [])
+			await flushPromises()
+
+			expect(store.filter.states).toBeUndefined()
+			expect(statusFilter.props('disabled')).toBe(false)
+			expect(templatesFilter.props('disabled')).toBe(false)
+			expect(labelsFilter.props('disabled')).toBe(false)
+			const restoredColumns = appTable.vm.$attrs.columns as Array<{
+				key: string
+				sortable?: boolean
+			}>
+			expect(restoredColumns.find((c) => c.key === 'name')?.sortable).toBe(true)
+			expect(getItemsByStateSpy).not.toHaveBeenCalled()
+			expect(getItemsSpy).toHaveBeenCalledTimes(1)
+
+			// Reset button clears Health filter when active
+			await healthFilter.vm.$emit('update:modelValue', ['ok'])
+			await flushPromises()
+			expect(store.filter.states).toEqual(['ok'])
+			await findResetButton()!.trigger('click')
+			await flushPromises()
+			expect(store.filter.states).toBeUndefined()
+
+			wrapper.unmount()
+		})
+
+		it('should disable Health filter when Status, Templates, or Labels is active and continue using getItems', async () => {
+			const getItemsSpy = vi.spyOn(itemsApi, 'getItems').mockResolvedValue({
+				status_code: 200,
+				success: true,
+				data: { items: [], total: 0 }
+			})
+			const getItemsByStateSpy = vi.spyOn(itemsApi, 'getItemsByState')
+
+			const wrapper = mount(ItemsTable, { global: { stubs: globalStubs } })
+			await flushPromises()
+
+			const statusFilter = findAutocompleteByPlaceholder(wrapper, 'All Status')
+			const healthFilter = findAutocompleteByPlaceholder(wrapper, 'All Health')
+			const templatesFilter = findAutocompleteByPlaceholder(wrapper, 'All Templates')
+			const labelsFilter = wrapper.findComponent({ name: 'AppFilterLabels' })
+
+			expect(healthFilter.props('disabled')).toBe(false)
+
+			// Status disables Health
+			await statusFilter.vm.$emit('update:modelValue', 1)
+			await flushPromises()
+			expect(healthFilter.props('disabled')).toBe(true)
+			await statusFilter.vm.$emit('update:modelValue', '')
+			await flushPromises()
+			expect(healthFilter.props('disabled')).toBe(false)
+
+			// Templates disables Health
+			await templatesFilter.vm.$emit('update:modelValue', ['tmpl-1'])
+			await flushPromises()
+			expect(healthFilter.props('disabled')).toBe(true)
+			await templatesFilter.vm.$emit('update:modelValue', [])
+			await flushPromises()
+			expect(healthFilter.props('disabled')).toBe(false)
+
+			// Labels disables Health
+			await labelsFilter.vm.$emit('update:modelValue', '{"env":"prod"}')
+			await flushPromises()
+			expect(healthFilter.props('disabled')).toBe(true)
+			await labelsFilter.vm.$emit('update:modelValue', undefined)
+			await flushPromises()
+			expect(healthFilter.props('disabled')).toBe(false)
+
+			expect(getItemsSpy).toHaveBeenCalled()
+			expect(getItemsByStateSpy).not.toHaveBeenCalled()
+
+			wrapper.unmount()
+		})
+
+		it('should hydrate states from URL and resolve conflicting DB-only params in favor of states', async () => {
+			mockRoute.query = {
+				states: 'failing,stale',
+				adm_status: '1',
+				template_ids: 'tmpl-1',
+				labels: '{"env":"prod"}',
+				order_by: 'name',
+				order_dir: 'asc'
+			}
+			const store = useItemsStore()
+			const getItemsSpy = vi.spyOn(itemsApi, 'getItems')
+			const getItemsByStateSpy = vi.spyOn(itemsApi, 'getItemsByState').mockResolvedValue({
+				status_code: 200,
+				success: true,
+				data: { items: [], total: 0 }
+			})
+
+			const wrapper = mount(ItemsTable, { global: { stubs: globalStubs } })
+			await flushPromises()
+
+			expect(store.filter.states).toEqual(['failing', 'stale'])
+			expect(store.filter.adm_status).toBeUndefined()
+			expect(store.filter.template_ids).toBeUndefined()
+			expect(store.filter.labels).toBeUndefined()
+			expect(store.filter.order_by).toBeUndefined()
+			expect(store.filter.order_dir).toBeUndefined()
+			expect(mockReplace).toHaveBeenCalledWith({
+				query: { states: 'failing,stale' }
+			})
+			expect(getItemsSpy).not.toHaveBeenCalled()
+			expect(getItemsByStateSpy).toHaveBeenCalledTimes(1)
+
+			wrapper.unmount()
 		})
 
 		it('should chain host filter with endpoint options, remote search, and prune mismatched endpoints', async () => {
@@ -695,14 +941,14 @@ describe('Configuration Filters', () => {
 			await flushPromises()
 
 			const autocompletes = wrapper.findAllComponents({ name: 'AppInputAutocomplete' })
-			await autocompletes[4].vm.$emit('update:modelValue', ['ep-a1', 'ep-b1'])
+			await autocompletes[5].vm.$emit('update:modelValue', ['ep-a1', 'ep-b1'])
 			await flushPromises()
 
 			fetchEndpointsSpy.mockClear()
 			fetchItemsSpy.mockClear()
 
 			// Selecting host-1 should prune ep-b1, keep ep-a1, refetch endpoints for host-1, and fetch items once
-			await autocompletes[3].vm.$emit('update:modelValue', ['host-1'])
+			await autocompletes[4].vm.$emit('update:modelValue', ['host-1'])
 			await flushPromises()
 
 			expect(store.filter.host_ids).toEqual(['host-1'])
@@ -717,7 +963,7 @@ describe('Configuration Filters', () => {
 
 			// Searching endpoints while host-1 is active forwards host_ids and selected endpoint_ids
 			fetchEndpointsSpy.mockClear()
-			await autocompletes[4].vm.$emit('search', 'alpha')
+			await autocompletes[5].vm.$emit('search', 'alpha')
 			await flushPromises()
 			expect(fetchEndpointsSpy).toHaveBeenCalledWith(
 				undefined,
@@ -728,13 +974,15 @@ describe('Configuration Filters', () => {
 
 			// Clearing host selection keeps currently selected endpoints and refetches unfiltered endpoints
 			fetchEndpointsSpy.mockClear()
-			await autocompletes[3].vm.$emit('update:modelValue', [])
+			await autocompletes[4].vm.$emit('update:modelValue', [])
 			await flushPromises()
 			expect(store.filter.host_ids).toBeUndefined()
 			expect(store.filter.endpoint_ids).toEqual(['ep-a1'])
 			expect(fetchEndpointsSpy).toHaveBeenCalledWith(undefined, undefined, undefined, [
 				'ep-a1'
 			])
+
+			wrapper.unmount()
 		})
 
 		it('should reset itemsStore filter and query state on unmount without extra fetch', async () => {
@@ -744,6 +992,7 @@ describe('Configuration Filters', () => {
 			await flushPromises()
 
 			store.filter.adm_status = 1
+			store.filter.states = ['failing']
 			store.filter.monitored_by = 'node-1'
 			store.filter.labels = '{"env":"prod"}'
 			store.filter.types = ['snmp' as any]
@@ -762,6 +1011,7 @@ describe('Configuration Filters', () => {
 			await flushPromises()
 
 			expect(store.filter.adm_status).toBeUndefined()
+			expect(store.filter.states).toBeUndefined()
 			expect(store.filter.monitored_by).toBeUndefined()
 			expect(store.filter.labels).toBeUndefined()
 			expect(store.filter.types).toBeUndefined()
