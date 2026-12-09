@@ -205,8 +205,8 @@ const ACTIVITY_BUCKET_MS: i64 = 5 * 60 * 1000;
 /// Writes inside the newest bucket are a plain `fetch_or`, so they're idempotent
 /// and commutative: a busy listener item that matches a thousand batches in one
 /// bucket sets the same bit a thousand times and needs no retry loop. It also
-/// means two nodes' planes merge with a plain `|`, should the same item ever
-/// accumulate stats in more than one place.
+/// means two nodes' planes merge with a plain `|`, which a listener item's do
+/// when several nodes count its rows ([`StatsSnapshot::merge`]).
 #[derive(Default)]
 struct ActivityWindow {
     ok: [AtomicU64; ACTIVITY_WORDS],
@@ -390,8 +390,9 @@ pub enum ItemState {
 }
 
 impl ItemState {
-    /// Total order for the API's fan-out merge: when several nodes report the
-    /// same listener item, the worst state wins.
+    /// Total order of the states, worst last. [`StatsSnapshot::merge`] breaks
+    /// a tie with it, when two nodes heard the same listener item at the same
+    /// instant.
     pub fn severity(self) -> u8 {
         match self {
             Self::Unknown => 0,
@@ -506,6 +507,125 @@ pub struct StatsSnapshot {
     pub last_failure: Option<Arc<Failure>>,
     #[schema(value_type = Option<Vec<Failure>>)]
     pub recent_failures: Option<Arc<Vec<Failure>>>,
+}
+
+impl StatsSnapshot {
+    /// Fold another node's snapshot of the same item into this one.
+    ///
+    /// For a listener item, the one kind several nodes hold stats for: each
+    /// counts the rows it handled itself (the owner what reached it, any other
+    /// node what it kept instead of forwarding), so no row is in two of them
+    /// and the item's statistics are the lot taken together. Nothing is merged
+    /// where the counters live; this runs on the read, in the stats API.
+    ///
+    /// - The `total_*` counters add up.
+    /// - `since` is the earliest: the totals go back that far, though not on
+    ///   every node.
+    /// - The `last_*` timestamps are the newest, and what describes one
+    ///   receive event (`last_record_count`, with the fields only a polled
+    ///   item sets) comes from the snapshot that attempted last.
+    /// - `state` comes from the snapshot that heard the item last. Not the
+    ///   worst of the two ([`ItemState::severity`] only breaks a tie): a node
+    ///   no row reaches reads `never_ran` or `stale` for good, and must not
+    ///   speak over the one that is receiving. Each `Stale` was derived from
+    ///   that node's own last rows, so the newest one stale means all are.
+    /// - The activity planes are OR-ed, which is what their absolute indexing
+    ///   is for (see [`ActivityWindow`]). The window ends at the later of the
+    ///   two reads, and the buckets the earlier read had not reached yet are
+    ///   dropped from it first: there they still stand for a day ago.
+    /// - The failures follow the newer `last_failure`.
+    ///
+    /// Commutative but for ties, so the order the nodes answer in does not
+    /// show.
+    pub fn merge(&mut self, other: &StatsSnapshot) {
+        match other.last_success.cmp(&self.last_success) {
+            std::cmp::Ordering::Greater => self.state = other.state,
+            std::cmp::Ordering::Equal if other.state.severity() > self.state.severity() => {
+                self.state = other.state;
+            }
+            _ => {}
+        }
+
+        self.total_checks = self.total_checks.saturating_add(other.total_checks);
+        self.total_failures = self.total_failures.saturating_add(other.total_failures);
+        self.total_records = self.total_records.saturating_add(other.total_records);
+        self.total_dropped = self.total_dropped.saturating_add(other.total_dropped);
+        self.since = self.since.min(other.since);
+
+        if other.last_attempt > self.last_attempt {
+            self.consecutive_failures = other.consecutive_failures;
+            self.retries = other.retries;
+            self.next_check = other.next_check;
+            self.last_duration_ms = other.last_duration_ms;
+            self.last_lag_ms = other.last_lag_ms;
+            self.last_record_count = other.last_record_count;
+        }
+        self.last_attempt = self.last_attempt.max(other.last_attempt);
+        self.last_success = self.last_success.max(other.last_success);
+        self.last_nonempty = self.last_nonempty.max(other.last_nonempty);
+
+        let end = self.activity_window_end.max(other.activity_window_end);
+        let end_tick = activity_tick(end.timestamp_millis());
+        let ok = or_planes(
+            plane_as_of(&self.activity_ok, self.activity_window_end, end_tick),
+            plane_as_of(&other.activity_ok, other.activity_window_end, end_tick),
+        );
+        let fail = or_planes(
+            plane_as_of(&self.activity_fail, self.activity_window_end, end_tick),
+            plane_as_of(&other.activity_fail, other.activity_window_end, end_tick),
+        );
+        self.activity_ok = ok;
+        self.activity_fail = fail;
+        self.activity_window_end = end;
+
+        let at = |s: &StatsSnapshot| s.last_failure.as_ref().map(|f| f.at);
+        if at(other) > at(self) {
+            self.last_failure = other.last_failure.clone();
+            self.recent_failures = other.recent_failures.clone();
+        }
+    }
+}
+
+/// A snapshot's activity plane, read as of a window ending at `end_tick`, at
+/// or after the plane's own `window_end`.
+///
+/// The ring is 24 hours around, so the buckets between the two ends are the
+/// oldest of the plane's own window: a day old in the later one, where they
+/// are dropped. A plane of any other length than [`ACTIVITY_PLANE_BYTES`] has
+/// no reading and comes back empty, as an all-zero one already is.
+fn plane_as_of(plane: &Bytes, window_end: DateTime<FixedOffset>, end_tick: i64) -> Bytes {
+    if plane.len() != ACTIVITY_PLANE_BYTES {
+        return Bytes::new();
+    }
+    let own_tick = activity_tick(window_end.timestamp_millis());
+    let behind = end_tick.saturating_sub(own_tick);
+    if behind <= 0 {
+        return plane.clone();
+    }
+    if behind >= ACTIVITY_BUCKETS as i64 {
+        return Bytes::new();
+    }
+    let mut bytes = plane.to_vec();
+    for tick in (own_tick + 1)..=end_tick {
+        let bucket = activity_bucket(tick);
+        bytes[bucket / 8] &= !(1u8 << (bucket % 8));
+    }
+    if bytes.iter().all(|b| *b == 0) {
+        return Bytes::new();
+    }
+    bytes.into()
+}
+
+/// Two planes of one window, OR-ed. Each is empty or [`ACTIVITY_PLANE_BYTES`]
+/// long, as [`plane_as_of`] leaves them.
+fn or_planes(a: Bytes, b: Bytes) -> Bytes {
+    if b.is_empty() {
+        return a;
+    }
+    if a.is_empty() {
+        return b;
+    }
+    a.iter().zip(b.iter()).map(|(a, b)| a | b).collect()
 }
 
 /// How many failures the per-item ring keeps. Enough to see a pattern, small
@@ -795,9 +915,10 @@ impl Stats {
     ///
     /// A listener item is charged the same way, for the rows its listener (or the
     /// forwarder, on the owning node) could not hand to the processors. Rows a
-    /// node processes itself because forwarding them to their owner failed are in
-    /// no item's counters: the owner never saw them, and this node holds no stats
-    /// for an item it does not own.
+    /// node keeps because they were not forwarded to their owner are charged on
+    /// that node, in the stats it keeps for items it does not own
+    /// (`cache::listener::ItemData::unowned_stats`), `unforwarded: drop` rows
+    /// among them.
     ///
     /// Called from the batcher task while the worker that owns the item may
     /// still be running, which is why every counter here is read-modify-write.
@@ -1174,7 +1295,7 @@ impl Entry {
 /// A listener item's `expect_every`, the silence it tolerates. `None` for an
 /// item that sets none and for every polled item, whose staleness is a missed
 /// deadline ([`publish_next_check`]).
-fn expect_every(item: &item::Item) -> Option<Duration> {
+pub(super) fn expect_every(item: &item::Item) -> Option<Duration> {
     match &item.config {
         item::Config::Listener(listener) => listener.expect_every.map(Duration::from_secs),
         _ => None,
@@ -1210,18 +1331,28 @@ fn publish_next_check(entry: &Entry) {
 /// It is a word of the log only, not an [`ItemState`]: nothing can read a removed
 /// item's state.
 fn log_removed(entry: &Entry, hosts: &host::Host) {
-    let item = &entry.item;
-    info!(
-        target: STATE_LOG_TARGET,
-        item_id = %item.id,
-        item = %item.name,
-        host_id = %item.host_id,
-        host = hosts.name(&item.host_id),
-        item_type = <&'static str>::from(item::ItemKind::from(&item.config)),
-        from = %ItemState::from(entry.stats.state.load(Acquire)),
-        to = "removed",
-        "item state changed"
-    );
+    entry
+        .stats
+        .log_removed(&entry.item, hosts.name(&entry.item.host_id));
+}
+
+impl Stats {
+    /// The `removed` event of [`log_removed`], for whoever holds the stats:
+    /// the item cache, or the listener cache for what a node counted of an
+    /// item another node monitors (no `host` there).
+    pub(super) fn log_removed(&self, item: &item::Item, host: Option<&str>) {
+        info!(
+            target: STATE_LOG_TARGET,
+            item_id = %item.id,
+            item = %item.name,
+            host_id = %item.host_id,
+            host,
+            item_type = <&'static str>::from(item::ItemKind::from(&item.config)),
+            from = %ItemState::from(self.state.load(Acquire)),
+            to = "removed",
+            "item state changed"
+        );
+    }
 }
 
 /// What [`Item::by_state`] looks for. Every filter has to match; an empty
@@ -1820,7 +1951,7 @@ impl Item {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::config::item::{Config, Dummy, DummyPayload, Item as ItemConfig, Schedule};
     use std::time::Duration as StdDuration;
@@ -3205,7 +3336,7 @@ mod tests {
     }
 
     /// Every event on `target` emitted while `f` runs, as JSON objects.
-    fn events_on(target: &'static str, f: impl FnOnce()) -> Vec<serde_json::Value> {
+    pub(crate) fn events_on(target: &'static str, f: impl FnOnce()) -> Vec<serde_json::Value> {
         use std::io;
         use std::sync::Mutex;
         use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -3643,5 +3774,117 @@ mod tests {
 
         let none = page(0, None, false);
         assert_eq!((none.ids, none.total), (vec![], 5));
+    }
+
+    /// What two nodes counted for one listener item, read at `now_ms` and
+    /// merged both ways round: the order the nodes answer in must not show.
+    fn merged(a: &Stats, b: &Stats, now_ms: i64) -> StatsSnapshot {
+        let mut ab = a.snapshot_at(clock(now_ms));
+        ab.merge(&b.snapshot_at(clock(now_ms)));
+        let mut ba = b.snapshot_at(clock(now_ms));
+        ba.merge(&a.snapshot_at(clock(now_ms)));
+        assert_eq!(ab, ba);
+        ab
+    }
+
+    #[test]
+    fn merge_adds_up_what_each_node_counted() {
+        let owner = Stats::default();
+        let other = Stats::default();
+        owner.record_ingest(at_bucket(72), 3);
+        other.record_ingest(at_bucket(73), 5);
+        other.record_ingest(at_bucket(74) + 1_000, 1);
+        other.add_dropped(2);
+
+        let s = merged(&owner, &other, at_bucket(74) + 2_000);
+        assert_eq!(s.state, ItemState::Ok);
+        assert_eq!(s.total_checks, 3);
+        assert_eq!(s.total_records, 9);
+        assert_eq!(s.total_dropped, 2);
+        // the newest receive event, whichever node saw it
+        assert_eq!(s.last_record_count, Some(1));
+        assert_eq!(
+            s.last_success.map(|t| t.timestamp_millis()),
+            Some(at_bucket(74) + 1_000)
+        );
+        assert_eq!(s.last_attempt, s.last_success);
+        assert_eq!(buckets_set(&s.activity_ok).len(), 3);
+        assert!(s.activity_fail.is_empty());
+    }
+
+    /// The node no row reaches must not speak over the one that receives.
+    #[test]
+    fn merge_takes_the_state_of_the_node_that_heard_last() {
+        // an owner that never heard anything, next to a node that keeps the rows
+        let owner = Stats::default();
+        let other = Stats::default();
+        other.record_ingest(at_bucket(72), 3);
+        assert_eq!(merged(&owner, &other, at_bucket(72)).state, ItemState::Ok);
+
+        // an owner gone quiet past its `expect_every`, likewise
+        let hour = 3_600_000;
+        for stats in [&owner, &other] {
+            stats.set_expect_every(Some(StdDuration::from_secs(60)));
+        }
+        owner.record_ingest(at_bucket(72), 3);
+        other.record_ingest(at_bucket(72) + hour, 3);
+        let now = at_bucket(72) + hour + 1_000;
+        assert_eq!(owner.snapshot_at(clock(now)).state, ItemState::Stale);
+        assert_eq!(merged(&owner, &other, now).state, ItemState::Ok);
+
+        // stale only once the last node to hear it has gone quiet too
+        assert_eq!(merged(&owner, &other, now + hour).state, ItemState::Stale);
+
+        // heard nowhere
+        let (a, b) = (Stats::default(), Stats::default());
+        assert_eq!(merged(&a, &b, now).state, ItemState::NeverRan);
+    }
+
+    #[test]
+    fn merge_keeps_the_earliest_since() {
+        let mut early = Stats::default().snapshot_at(clock(at_bucket(72)));
+        let mut late = early.clone();
+        early.since = clock(at_bucket(10));
+        late.since = clock(at_bucket(20));
+        let mut merged = late.clone();
+        merged.merge(&early);
+        assert_eq!(merged.since, early.since);
+    }
+
+    /// Two reads a bucket boundary apart: the ring is 24 hours around, so the
+    /// bucket the later read opened is, in the earlier one, its oldest, a day
+    /// back. It must not be OR-ed in as the newest.
+    #[test]
+    fn merge_drops_the_buckets_the_earlier_read_had_not_reached() {
+        let a = Stats::default();
+        a.record_ingest(at_bucket(100), 1);
+        let b = Stats::default();
+        b.record_ingest(at_bucket(380), 1);
+
+        // tick 100 is the oldest bucket of a window ending at 387, and has
+        // left the one ending at 388, where its slot is tick 388's
+        let early = a.snapshot_at(clock(at_bucket(387)));
+        assert_eq!(buckets_set(&early.activity_ok), vec![100]);
+        let late = b.snapshot_at(clock(at_bucket(388)));
+
+        for (mut first, second) in [(early.clone(), late.clone()), (late, early)] {
+            first.merge(&second);
+            assert_eq!(buckets_set(&first.activity_ok), vec![380 - 288]);
+            assert_eq!(first.activity_window_end.timestamp_millis(), at_bucket(388));
+        }
+    }
+
+    /// A plane this build cannot place (a peer's unreadable window comes back
+    /// empty, ending at the epoch) takes nothing from the one that can be.
+    #[test]
+    fn merge_with_an_empty_window_keeps_the_other() {
+        let a = Stats::default();
+        a.record_ingest(at_bucket(72), 1);
+        let mut s = a.snapshot_at(clock(at_bucket(72)));
+        let unread = StatsSnapshot::default();
+        s.merge(&unread);
+        assert_eq!(buckets_set(&s.activity_ok), vec![72]);
+        assert_eq!(s.activity_window_end.timestamp_millis(), at_bucket(72));
+        assert_eq!(s.total_records, 1);
     }
 }

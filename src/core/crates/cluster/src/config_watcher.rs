@@ -719,6 +719,8 @@ impl ConfigWatcher {
             }
         }
         self.listener_item_batch_insert(tx, None).await?;
+        // Only now that every item is back: see `Listener::end_reload`.
+        self.cache.listener.write().end_reload();
         Ok(())
     }
 
@@ -727,7 +729,9 @@ impl ConfigWatcher {
         let listeners = self.listener_query(tx, None).await?;
         {
             let mut guard = self.cache.listener.write();
-            guard.clear();
+            // Not `clear`: what this node counted for other nodes' listener
+            // items outlives a reload, as the item cache's stats do.
+            guard.begin_reload();
             for listener in listeners.clone() {
                 guard.insert(listener);
             }

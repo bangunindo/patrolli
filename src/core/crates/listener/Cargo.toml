@@ -29,7 +29,7 @@ etherparse = "0.21.1"
 flume.workspace = true
 futures.workspace = true
 ipnet.workspace = true
-memchr = "2.8.3"
+memchr = "2.8.4"
 netflow_parser.workspace = true
 nix = { version = "0.32.0", features = ["net", "uio"] }
 nom.workspace = true
@@ -42,7 +42,7 @@ sflow-parser = { version = "0.7", features = ["serde"] }
 smallvec.workspace = true
 smol_str.workspace = true
 socket2 = { version = "0.6.5", features = ["all"] }
-syslog_loose = "0.23.0"
+syslog_loose = "0.24.0"
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls = "0.26.6"
