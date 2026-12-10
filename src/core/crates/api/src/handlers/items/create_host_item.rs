@@ -6,14 +6,17 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::Extension;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::endpoint::EndpointKind;
 use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostEndpoints, HostTemplates, Items, default_adm_status};
@@ -134,6 +137,8 @@ pub struct CreateHostItemResponse {
         content_type = "application/json",
     ),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 201, description = "Item created", body = ResponseData<CreateHostItemResponse>),
         (status = 404, description = "Host template not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -145,9 +150,11 @@ pub struct CreateHostItemResponse {
 )]
 pub async fn create_host_item(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(host_id): Path<Uuid>,
     Json(mut payload): Json<CreateHostItemRequest>,
 ) -> Result<ResponseData<CreateHostItemResponse>, ResponseError> {
+    require(&actor, Action::ConfigCreate, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;

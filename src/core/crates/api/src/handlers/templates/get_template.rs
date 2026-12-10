@@ -2,13 +2,16 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::Extension;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{HostTemplates, Items, TemplateLinks, Templates};
 use sea_query::{Expr, ExprTrait, JoinType, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -40,6 +43,8 @@ pub struct GetTemplateResponse {
         ("id" = Uuid, Path, description = "Template UUID")
     ),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Template found", body = ResponseData<GetTemplateResponse>),
         (status = 404, description = "Template not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -51,8 +56,10 @@ pub struct GetTemplateResponse {
 )]
 pub async fn get_template(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(id): Path<Uuid>,
 ) -> Result<ResponseData<GetTemplateResponse>, ResponseError> {
+    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut query = DbQuery::select();

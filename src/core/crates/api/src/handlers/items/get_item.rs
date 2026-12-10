@@ -2,15 +2,18 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::items::{ItemsStatsResponse, collect_item_stats};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::Extension;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::item::{ItemKind, Retry};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::{ItemColumn, ItemParams, items};
@@ -138,6 +141,8 @@ impl TryFrom<&tokio_postgres::Row> for ItemSchema {
 		("item_id" = Uuid, Path, description = "Item UUID")
 	),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Item found", body = ResponseData<ItemSchema>),
         (status = 404, description = "Item not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -150,8 +155,10 @@ impl TryFrom<&tokio_postgres::Row> for ItemSchema {
 #[allow(deprecated)]
 pub async fn get_item(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(item_id): Path<Uuid>,
 ) -> Result<ResponseData<ItemSchema>, ResponseError> {
+    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut params = ItemParams::new();

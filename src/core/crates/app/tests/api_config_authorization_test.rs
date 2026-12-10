@@ -20,10 +20,20 @@ async fn set_role(h: &Harness, user: &TestUser, role: &str) {
 
 async fn endpoint_host(h: &Harness) -> Uuid {
     let id = Uuid::now_v7();
-    h.pool.get().await.unwrap().execute(
-        "INSERT INTO hosts (host_id, name, adm_status, last_updated) VALUES ($1, 'test-host', 1, now())",
-        &[&id],
-    ).await.unwrap();
+    h.pool
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "WITH h AS (
+             INSERT INTO hosts (host_id, name, adm_status, last_updated)
+             VALUES ($1, 'test-host', 1, now()) RETURNING host_id
+         ) INSERT INTO host_templates (host_template_id, host_id)
+           SELECT patrolli_uuidv7(), host_id FROM h",
+            &[&id],
+        )
+        .await
+        .unwrap();
     id
 }
 
@@ -61,6 +71,13 @@ fn payload(resource: &str) -> Value {
     if resource == "listeners" {
         value["worker_count"] = json!(1);
         value["config"] = json!({"type": "dummy", "config": {}});
+    } else if resource == "items" {
+        value["flags"] = json!(0);
+        value["schedule"] = json!("60");
+        value["timeout_ms"] = json!(1000);
+        value["config"] = json!({"type": "dummy", "config": {
+            "payload": {"row": {"body": {"String": "hello"}, "attrs": []}}
+        }});
     }
     value
 }
@@ -83,6 +100,8 @@ async fn config_actions_follow_current_grants_with_the_same_token() {
         ("hosts", "host_id"),
         ("listeners", "listener_id"),
         ("endpoints", "endpoint_id"),
+        ("templates", "template_id"),
+        ("items", "item_id"),
     ] {
         let payload = if resource == "endpoints" {
             endpoint_payload(endpoint_host(&h).await)
@@ -90,10 +109,15 @@ async fn config_actions_follow_current_grants_with_the_same_token() {
             payload(resource)
         };
         let path = format!("/api/v1/{resource}");
+        let create_path = if resource == "items" {
+            format!("{path}/host/{}", endpoint_host(&h).await)
+        } else {
+            path.clone()
+        };
         let (status, body) = send(h.request(Method::GET, &path, &user)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         for (method, target) in [
-            (Method::POST, path.clone()),
+            (Method::POST, create_path.clone()),
             (Method::PUT, format!("{path}/{}", Uuid::now_v7())),
             (Method::DELETE, format!("{path}/{}", Uuid::now_v7())),
         ] {
@@ -105,20 +129,26 @@ async fn config_actions_follow_current_grants_with_the_same_token() {
         assert_eq!(body["data"]["total"], 0);
 
         set_role(&h, &user, "operator").await;
-        let (status, body) = send(h.request(Method::POST, &path, &user).json(&payload)).await;
+        let (status, body) =
+            send(h.request(Method::POST, &create_path, &user).json(&payload)).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
         let id = body["data"][id_field].as_str().unwrap();
         let target = format!("{path}/{id}");
+        let update_path = if resource == "items" {
+            format!("{target}/host")
+        } else {
+            target.clone()
+        };
         let mut updated = payload.clone();
         updated["name"] = json!("updated");
-        let (status, body) = send(h.request(Method::PUT, &target, &user).json(&updated)).await;
+        let (status, body) = send(h.request(Method::PUT, &update_path, &user).json(&updated)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["data"]["name"], "updated");
 
         for (action, method, request_path) in [
             ("config:view", Method::GET, path.clone()),
-            ("config:create", Method::POST, path.clone()),
-            ("config:edit", Method::PUT, target.clone()),
+            ("config:create", Method::POST, create_path.clone()),
+            ("config:edit", Method::PUT, update_path.clone()),
             ("config:delete", Method::DELETE, target.clone()),
         ] {
             operator_grant(&h, action, false).await;
@@ -418,4 +448,251 @@ async fn an_accepted_endpoint_update_finishes_after_permission_revocation() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = send(h.request(Method::PUT, &path, &user).json(&payload)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+async fn create_item(h: &Harness, user: &TestUser, kind: &str, parent: Uuid) -> Uuid {
+    let (status, body) = send(
+        h.request(
+            Method::POST,
+            &format!("/api/v1/items/{kind}/{parent}"),
+            user,
+        )
+        .json(&payload("items")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    serde_json::from_value(body["data"]["item_id"].clone()).unwrap()
+}
+
+#[tokio::test]
+async fn item_variants_and_read_routes_require_current_grants() {
+    let h = Harness::start().await;
+    let operator = h.user_with_role("operator", "operator").await;
+    let member = h.user("member").await;
+    let host = create(&h, &operator, "hosts", "host_id").await;
+    let template = create(&h, &operator, "templates", "template_id").await;
+    let local = create_item(&h, &operator, "host", host).await;
+    let source = create_item(&h, &operator, "template", template).await;
+    let (status, body) = send(
+        h.request(Method::POST, "/api/v1/templates/apply", &operator)
+            .json(&json!({"host_ids": [host], "template_ids": [template]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let derived: Uuid = h
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT item_id FROM items WHERE template_item_id = $1",
+            &[&source],
+        )
+        .await
+        .unwrap()
+        .get(0);
+
+    let (status, body) = send(
+        h.request(
+            Method::POST,
+            &format!("/api/v1/items/template/{template}"),
+            &member,
+        )
+        .json(&payload("items")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    operator_grant(&h, "config:edit", false).await;
+    let updates = [
+        format!("/api/v1/items/{local}"),
+        format!("/api/v1/items/{local}/host"),
+        format!("/api/v1/items/{source}/template"),
+        format!("/api/v1/items/{derived}/applied-template"),
+    ];
+    for path in &updates {
+        let (status, body) = send(
+            h.request(Method::PUT, path, &operator)
+                .json(&payload("items")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    let execute = format!("/api/v1/items/{local}/execute-now");
+    for user in [&member, &operator] {
+        let (status, body) = send(h.request(Method::POST, &execute, user)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    operator_grant(&h, "config:edit", true).await;
+    for path in &updates {
+        let (status, body) = send(
+            h.request(Method::PUT, path, &operator)
+                .json(&payload("items")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+    let (status, body) = send(h.request(Method::POST, &execute, &operator)).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "no owning node is registered: {body}"
+    );
+
+    operator_grant(&h, "config:view", false).await;
+    for path in [
+        "/api/v1/items".to_string(),
+        "/api/v1/items/by-state?states=ok".to_string(),
+        format!("/api/v1/items/{source}"),
+        "/api/v1/templates".to_string(),
+        format!("/api/v1/templates/{template}"),
+    ] {
+        let (status, body) = send(h.request(Method::GET, &path, &operator)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        let (status, body) = send(h.request(Method::GET, &path, &member)).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+    operator_grant(&h, "config:create", false).await;
+    operator_grant(&h, "config:edit", false).await;
+    let (status, body) = send(h.request(
+        Method::DELETE,
+        &format!("/api/v1/items/{source}"),
+        &operator,
+    ))
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let remaining: i64 = h
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT count(*) FROM items WHERE item_id = ANY($1)",
+            &[&vec![source, derived]],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(remaining, 0);
+}
+
+#[tokio::test]
+async fn compound_template_actions_are_checked_before_any_bulk_change() {
+    let h = Harness::start().await;
+    let user = h.user_with_role("operator", "operator").await;
+    let first = create(&h, &user, "hosts", "host_id").await;
+    let second = create(&h, &user, "hosts", "host_id").await;
+    let parent = create(&h, &user, "templates", "template_id").await;
+    let child = create(&h, &user, "templates", "template_id").await;
+    let source = create_item(&h, &user, "template", parent).await;
+    let apply = json!({"host_ids": [first, second], "template_ids": [parent]});
+    let link_path = format!("/api/v1/templates/link/{child}");
+    let link = json!({"link_to_template_id": parent});
+    let unlink_path = format!("/api/v1/templates/unlink/{child}");
+    let unlink = |keep| json!({"unlink_from_template_id": parent, "keep_items": keep});
+    let unapply = json!({"unapply_list": [
+        {"host_id": first, "template_id": parent, "keep_items": true},
+        {"host_id": second, "template_id": parent, "keep_items": false}
+    ]});
+
+    for action in ["config:create", "config:edit"] {
+        operator_grant(&h, action, false).await;
+        for (method, path, body) in [
+            (Method::POST, "/api/v1/templates/apply", &apply),
+            (Method::PUT, link_path.as_str(), &link),
+        ] {
+            let (status, body) = send(h.request(method, path, &user).json(body)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{action}: {body}");
+        }
+        operator_grant(&h, action, true).await;
+    }
+    let client = h.pool.get().await.unwrap();
+    let untouched: bool = client.query_one(
+        "SELECT NOT EXISTS (SELECT 1 FROM host_templates WHERE host_id IS NOT NULL AND template_id IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM template_links)
+            AND (SELECT count(*) FROM items) = 1", &[],
+    ).await.unwrap().get(0);
+    assert!(untouched);
+    drop(client);
+
+    let (status, body) = send(
+        h.request(Method::POST, "/api/v1/templates/apply", &user)
+            .json(&apply),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send(h.request(Method::PUT, &link_path, &user).json(&link)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for action in ["config:edit", "config:delete"] {
+        operator_grant(&h, action, false).await;
+        let (status, body) = send(
+            h.request(Method::POST, "/api/v1/templates/unapply", &user)
+                .json(&unapply),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{action}: {body}");
+        let (status, body) = send(
+            h.request(Method::PUT, &unlink_path, &user)
+                .json(&unlink(false)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{action}: {body}");
+        let intact: bool = h.pool.get().await.unwrap().query_one(
+            "SELECT (SELECT count(*) FROM host_templates WHERE host_id IS NOT NULL AND template_id IS NOT NULL) = 2
+                AND (SELECT count(*) FROM template_links) = 1
+                AND (SELECT count(*) FROM items WHERE template_item_id = $1) = 3", &[&source],
+        ).await.unwrap().get(0);
+        assert!(
+            intact,
+            "denied bulk operation must preserve all inherited items and connections"
+        );
+        operator_grant(&h, action, true).await;
+    }
+    operator_grant(&h, "config:delete", false).await;
+    let (status, body) = send(
+        h.request(Method::PUT, &unlink_path, &user)
+            .json(&unlink(true)),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "keeping items requires edit, not delete: {body}"
+    );
+    let (status, body) = send(h.request(Method::POST, "/api/v1/templates/unapply", &user)
+        .json(&json!({"unapply_list": [{"host_id": first, "template_id": parent, "keep_items": true}]}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let retained: bool = h.pool.get().await.unwrap().query_one(
+        "SELECT EXISTS (SELECT 1 FROM items i JOIN host_templates ht USING (host_template_id)
+         WHERE ht.host_id = $1 AND ht.template_id IS NULL AND i.template_item_id IS NULL AND i.config IS NOT NULL)
+         AND EXISTS (SELECT 1 FROM items WHERE item_id = $2)", &[&first, &source],
+    ).await.unwrap().get(0);
+    assert!(retained);
+
+    operator_grant(&h, "config:delete", true).await;
+    let (status, body) = send(h.request(Method::POST, "/api/v1/templates/unapply", &user)
+        .json(&json!({"unapply_list": [{"host_id": second, "template_id": parent, "keep_items": false}]}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send(h.request(Method::PUT, &link_path, &user).json(&link)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send(
+        h.request(Method::PUT, &unlink_path, &user)
+            .json(&unlink(false)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let inherited: i64 = h
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT count(*) FROM items WHERE template_item_id = $1",
+            &[&source],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(inherited, 0);
 }

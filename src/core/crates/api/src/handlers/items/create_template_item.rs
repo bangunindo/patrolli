@@ -2,16 +2,19 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use async_recursion::async_recursion;
+use axum::Extension;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
 use deadpool_postgres::Transaction;
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostTemplates, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -97,6 +100,8 @@ pub struct CreateTemplateItemResponse {
     ),
     request_body = CreateTemplateItemRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 201, description = "Item created", body = ResponseData<CreateTemplateItemResponse>),
         (status = 404, description = "Host template not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -108,9 +113,11 @@ pub struct CreateTemplateItemResponse {
 )]
 pub async fn create_template_item(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(template_id): Path<Uuid>,
     Json(mut payload): Json<CreateTemplateItemRequest>,
 ) -> Result<ResponseData<CreateTemplateItemResponse>, ResponseError> {
+    require(&actor, Action::ConfigCreate, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;

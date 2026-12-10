@@ -2,14 +2,17 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::Extension;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{TemplateLinks, Templates};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -34,6 +37,8 @@ type EmptyResponse = ();
     ),
     request_body = LinkTemplateRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Template updated", body = ResponseData<EmptyResponse>),
         (status = 404, description = "Template not found/Template destination not found", body = ResponseError),
         (status = 400, description = "Cannot link template to itself", body = ResponseError),
@@ -47,9 +52,12 @@ type EmptyResponse = ();
 )]
 pub async fn link_template(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(id): Path<Uuid>,
     Json(payload): Json<LinkTemplateRequest>,
 ) -> Result<ResponseData<EmptyResponse>, ResponseError> {
+    require(&actor, Action::ConfigEdit, Resource::Global)?;
+    require(&actor, Action::ConfigCreate, Resource::Global)?;
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 
     let tx = client.transaction().await.ctx("start transaction")?;

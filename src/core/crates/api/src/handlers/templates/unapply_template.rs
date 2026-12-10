@@ -2,10 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::Extension;
 use axum::{Json, extract::State, http::StatusCode};
+use patrolli::authz::{Action, Actor, Resource};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -77,6 +80,8 @@ type EmptyResponse = ();
     path = "/templates/unapply",
     request_body = UnapplyTemplatesRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Template removed from host", body = ResponseData<EmptyResponse>),
         (status = 404, description = "Host not found / Template not found / Template not applied to host", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -89,8 +94,13 @@ type EmptyResponse = ();
 )]
 pub async fn unapply_template(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Json(payload): Json<UnapplyTemplatesRequest>,
 ) -> Result<ResponseData<()>, ResponseError> {
+    require(&actor, Action::ConfigEdit, Resource::Global)?;
+    if payload.unapply_list.iter().any(|entry| !entry.keep_items) {
+        require(&actor, Action::ConfigDelete, Resource::Global)?;
+    }
     // Validate the request payload
     payload.validate()?;
 

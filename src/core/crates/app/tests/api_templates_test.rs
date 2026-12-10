@@ -156,7 +156,7 @@ async fn detects_conflicts_through_shared_hosts_in_a_graph_with_multiple_paths()
 #[tokio::test]
 async fn distinguishes_host_and_template_with_the_same_uuid() {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     let id = create(&h, &user, "template", "selected template").await;
     let client = h.pool.get().await.unwrap();
     client

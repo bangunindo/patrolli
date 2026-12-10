@@ -6,15 +6,18 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::items::item_kind_unchanged;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::Extension;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::item::{Config, Item, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -123,6 +126,8 @@ impl UpdateTemplateItemRequest {
 	),
 	request_body = UpdateTemplateItemRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Item updated", body = ResponseData<UpdateTemplateItemRequest>),
         (status = 400, description = "Item is not a template item", body = ResponseError),
         (status = 404, description = "Item not found", body = ResponseError),
@@ -135,9 +140,11 @@ impl UpdateTemplateItemRequest {
 )]
 pub async fn update_template_item(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(item_id): Path<Uuid>,
     Json(mut payload): Json<UpdateTemplateItemRequest>,
 ) -> Result<ResponseData<UpdateTemplateItemRequest>, ResponseError> {
+    require(&actor, Action::ConfigEdit, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
