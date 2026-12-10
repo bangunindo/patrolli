@@ -293,22 +293,62 @@ impl Kafka {
         keyless: &mut u64,
     ) -> u64 {
         let items = pl.num_items() as u64;
-        let mut one = payload::PayloadBatch::new();
-        one.push(pl);
-        let shards = match self.conf.key_strategy {
-            config::sink::KafkaKeyStrategy::HostId => one.shard(
+        let (loc, attr_key) = match self.conf.key_strategy {
+            config::sink::KafkaKeyStrategy::HostId => (
                 payload::AttrLocation::Resource,
                 payload::ResourceAttrKey::HostId.as_str(),
             ),
-            config::sink::KafkaKeyStrategy::ItemId => one.shard(
+            config::sink::KafkaKeyStrategy::ItemId => (
                 payload::AttrLocation::Resource,
                 payload::ResourceAttrKey::ItemId.as_str(),
             ),
-            config::sink::KafkaKeyStrategy::ListenerId => one.shard(
+            config::sink::KafkaKeyStrategy::ListenerId => (
                 payload::AttrLocation::Scope,
                 payload::ScopeAttrKey::ListenerId.as_str(),
             ),
         };
+
+        // Denormalized formats emit one blob per root row. For logs and traces
+        // (1 item per row), we can resolve per-row keys directly and serialize
+        // the payload in one pass, skipping Arrow filter/merge sharding.
+        if matches!(
+            self.conf.format,
+            config::Format::JsonNestedDenormalized | config::Format::JsonOtlpDenormalized
+        ) && !matches!(pl.data, otel_arrow_dfe_pdata::OtapArrowRecords::Metrics(_))
+        {
+            let keys = match pl.row_keys(loc, attr_key) {
+                Ok(keys) => keys,
+                Err(e) => {
+                    error!(error = %format!("{e:#}"), records = items, "failed to shard record");
+                    return items;
+                }
+            };
+            let blobs = match pl.serialize_as(self.conf.format) {
+                Ok(blobs) => blobs,
+                Err(e) => {
+                    error!(error = %format!("{e:#}"), records = items, "failed to serialize record");
+                    return items;
+                }
+            };
+            messages.reserve(blobs.len());
+            for (blob, key) in blobs.into_iter().zip(keys) {
+                let key = key.unwrap_or_default();
+                if !self.conf.allow_empty_key && key.is_empty() {
+                    *keyless += 1;
+                    continue;
+                }
+                messages.push(Message {
+                    key,
+                    blob,
+                    items: 1,
+                });
+            }
+            return 0;
+        }
+
+        let mut one = payload::PayloadBatch::new();
+        one.push(pl);
+        let shards = one.shard(loc, attr_key);
         let shards = match shards {
             Ok(shards) => shards,
             Err(e) => {
