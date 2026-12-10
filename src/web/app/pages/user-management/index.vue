@@ -141,7 +141,7 @@ const handleSuccessNotification = (message: string) => {
 		<AppLayoutPageContainer>
 			<AppLayoutPageHeader
 				title="User Management"
-				description="Overview of platform access and user credentials across clusters."
+				description="Overview of platform access and user credentials on this cluster."
 			>
 				<template #actions>
 					<UiButton

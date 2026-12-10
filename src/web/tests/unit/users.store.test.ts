@@ -11,13 +11,11 @@ import type { CreateUserRequest, UpdateUserRequest } from '@@/shared/types/user.
 vi.mock('@/app/api/users.api', () => ({
 	default: {
 		getUsers: vi.fn(),
-		getUser: vi.fn(),
 		createUser: vi.fn(),
 		updateUser: vi.fn(),
 		deleteUser: vi.fn(),
 		unlinkSso: vi.fn(),
-		getUserSummary: vi.fn(),
-		getUserStats: vi.fn()
+		getUserSummary: vi.fn()
 	}
 }))
 
@@ -140,10 +138,12 @@ describe('User Management - users.store API Integration', () => {
 		}
 		const clusters = ['cluster-01', 'cluster-02']
 
-		await store.createUser(payload, undefined, clusters)
+		await store.createUser(payload, clusters)
 
 		expect(usersApi.createUser).toHaveBeenCalledWith(payload, clusters)
 		expect(usersApi.getUsers).toHaveBeenCalledTimes(1)
+		expect(usersApi.getUsers).toHaveBeenCalledWith(expect.any(Object), undefined)
+		expect(usersApi.getUserSummary).toHaveBeenCalledWith(undefined)
 		expect(store.users.length).toBe(4)
 	})
 
@@ -186,7 +186,7 @@ describe('User Management - users.store API Integration', () => {
 		}
 		const clusters = ['cluster-01']
 
-		await store.updateUser('11111111-1111-1111-1111-111111111111', payload, undefined, clusters)
+		await store.updateUser('11111111-1111-1111-1111-111111111111', payload, clusters)
 
 		expect(usersApi.updateUser).toHaveBeenCalledWith(
 			'11111111-1111-1111-1111-111111111111',
@@ -194,6 +194,8 @@ describe('User Management - users.store API Integration', () => {
 			clusters
 		)
 		expect(usersApi.getUsers).toHaveBeenCalledTimes(1)
+		expect(usersApi.getUsers).toHaveBeenCalledWith(expect.any(Object), undefined)
+		expect(usersApi.getUserSummary).toHaveBeenCalledWith(undefined)
 		expect(store.users[0].display_name).toBe('Bianca Vance Updated')
 	})
 
@@ -281,13 +283,14 @@ describe('User Management - users.store API Integration', () => {
 		} as any)
 
 		const store = useUsersStore()
-		await store.deleteUser('11111111-1111-1111-1111-111111111111')
+		await store.deleteUser('11111111-1111-1111-1111-111111111111', ['cluster-01'])
 
-		expect(usersApi.deleteUser).toHaveBeenCalledWith(
-			'11111111-1111-1111-1111-111111111111',
-			undefined
-		)
+		expect(usersApi.deleteUser).toHaveBeenCalledWith('11111111-1111-1111-1111-111111111111', [
+			'cluster-01'
+		])
 		expect(usersApi.getUsers).toHaveBeenCalledTimes(1)
+		expect(usersApi.getUsers).toHaveBeenCalledWith(expect.any(Object), undefined)
+		expect(usersApi.getUserSummary).toHaveBeenCalledWith(undefined)
 		expect(store.users.length).toBe(2)
 	})
 
@@ -392,5 +395,7 @@ describe('User Management - users.store API Integration', () => {
 			['cluster-01', 'cluster-02'],
 			{ username: 'alice' }
 		)
+		expect(usersApi.getUsers).toHaveBeenCalledWith(expect.any(Object), undefined)
+		expect(usersApi.getUserSummary).toHaveBeenCalledWith(undefined)
 	})
 })
