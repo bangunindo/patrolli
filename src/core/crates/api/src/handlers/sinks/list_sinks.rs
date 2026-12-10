@@ -3,14 +3,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::OrderByDirection;
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::list_filters::LabelFilter;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::sensitive::Masked;
 use patrolli::config::sink::{Config, SinkKind};
 use patrolli::config::{Batch, Channel, Retry};
@@ -106,6 +109,8 @@ pub struct ListSinkResponse {
     params(ListSinkRequest),
     responses(
         (status = 200, description = "List of sinks", body = ResponseData<ListSinkResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "sinks",
@@ -115,8 +120,10 @@ pub struct ListSinkResponse {
 )]
 pub async fn list_sinks(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     ApiQuery(params): ApiQuery<ListSinkRequest>,
 ) -> Result<ResponseData<ListSinkResponse>, ResponseError> {
+    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut query_params = SinkParams::new();

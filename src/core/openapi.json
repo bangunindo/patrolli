@@ -3515,6 +3515,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3620,6 +3640,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3641,10 +3681,10 @@
         "tags": [
           "processors"
         ],
-        "summary": "Create a processor",
+        "summary": "Create a processor. Pipeline APIs manage its input connections.",
         "operationId": "create_processor",
         "requestBody": {
-          "description": "Create processor request body",
+          "description": "Processor configuration only. Legacy routing fields are accepted but ignored; pipeline APIs manage input connections.",
           "content": {
             "application/json": {
               "schema": {
@@ -3675,6 +3715,29 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request body"
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3698,7 +3761,7 @@
         "tags": [
           "processors"
         ],
-        "summary": "Update a processor",
+        "summary": "Update a processor's configuration without changing its input connections.",
         "operationId": "update_processor",
         "parameters": [
           {
@@ -3724,11 +3787,31 @@
         },
         "responses": {
           "200": {
-            "description": "Processor updated",
+            "description": "Processor updated; input connections preserved",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_UpdateProcessorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -3742,6 +3825,9 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Invalid request body"
           },
           "500": {
             "description": "Internal server error",
@@ -3785,6 +3871,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_TupleUnit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -3923,6 +4029,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3944,10 +4070,10 @@
         "tags": [
           "sinks"
         ],
-        "summary": "Create a sink",
+        "summary": "Create a sink. Pipeline APIs manage its input connections.",
         "operationId": "create_sink",
         "requestBody": {
-          "description": "Create sink request body",
+          "description": "Sink configuration only. Legacy routing fields are accepted but ignored; pipeline APIs manage input connections.",
           "content": {
             "application/json": {
               "schema": {
@@ -3977,6 +4103,29 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request body"
           },
           "500": {
             "description": "Internal server error",
@@ -4026,6 +4175,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Sink not found",
             "content": {
@@ -4057,7 +4226,7 @@
         "tags": [
           "sinks"
         ],
-        "summary": "Update a sink",
+        "summary": "Update a sink's configuration without changing its input connections.",
         "operationId": "update_sink",
         "parameters": [
           {
@@ -4083,11 +4252,31 @@
         },
         "responses": {
           "200": {
-            "description": "Sink updated",
+            "description": "Sink updated; input connections preserved",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_UpdateSinkResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -4101,6 +4290,9 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Invalid request body"
           },
           "500": {
             "description": "Internal server error",
@@ -4144,6 +4336,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_TupleUnit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -7096,20 +7308,6 @@
           "config": {
             "$ref": "#/components/schemas/ProcessorConfig"
           },
-          "input_items": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "input_processors": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
           "name": {
             "type": "string"
           }
@@ -7185,14 +7383,6 @@
           },
           "config": {
             "$ref": "#/components/schemas/SinkConfig"
-          },
-          "inputs": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "List of processor IDs that are inputs to this sink."
           },
           "labels": {},
           "name": {
@@ -16539,20 +16729,6 @@
           "config": {
             "$ref": "#/components/schemas/ProcessorConfig"
           },
-          "input_items": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "input_processors": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
           "name": {
             "type": "string"
           }
@@ -16628,14 +16804,6 @@
           },
           "config": {
             "$ref": "#/components/schemas/SinkConfig"
-          },
-          "inputs": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "List of processor IDs that are inputs to this sink.\nIf empty, the sink will have no inputs and will not receive any data."
           },
           "labels": {},
           "name": {

@@ -2,26 +2,27 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
-use axum::{Json, extract::State};
+use axum::{Extension, Json, extract::State};
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
 use patrolli::config::sink::{Config, Sink, SinkKind};
 use patrolli::config::{Batch, Channel, Retry};
 use patrolli::db::models::serialize_utc_as_local;
-use patrolli::db::schema::{AdmStatus, Processors, SinkInputs, Sinks, default_adm_status};
-use sea_query::{Expr, ExprTrait, OnConflict, PostgresQueryBuilder, Query as DbQuery};
+use patrolli::db::schema::{AdmStatus, Sinks, default_adm_status};
+use sea_query::{PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::Arc;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateSinkRequest {
     pub name: String,
     #[schema(default = default_adm_status, value_type = i16)]
@@ -29,9 +30,6 @@ pub struct CreateSinkRequest {
     pub labels: serde_json::Value,
     #[serde(default)]
     pub worker_count: u32,
-    #[serde(default)]
-    /// List of processor IDs that are inputs to this sink.
-    pub inputs: Vec<Uuid>,
     pub config: Config,
     pub batch: Batch,
     pub channel: Channel,
@@ -47,7 +45,7 @@ impl CreateSinkRequest {
             id: Uuid::now_v7(),
             name: self.name.clone(),
             worker_count: self.worker_count as usize,
-            inputs: self.inputs.clone(),
+            inputs: vec![],
             config: self.config.clone(),
             batch: self.batch,
             channel: self.channel,
@@ -87,18 +85,21 @@ pub struct CreateSinkResponse {
     pub last_updated: DateTime<Utc>,
 }
 
-/// Create a sink
+/// Create a sink. Pipeline APIs manage its input connections.
 #[utoipa::path(
     post,
     path = "/sinks",
     request_body(
         content = CreateSinkRequest,
-        description = "Create sink request body",
+        description = "Sink configuration only. Legacy routing fields are accepted but ignored; pipeline APIs manage input connections.",
         content_type = "application/json",
     ),
     responses(
         (status = 201, description = "Sink created", body = ResponseData<CreateSinkResponse>),
         (status = 400, description = "Validation error", body = ResponseError),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
+        (status = 422, description = "Invalid request body"),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "sinks",
@@ -108,8 +109,10 @@ pub struct CreateSinkResponse {
 )]
 pub async fn create_sink(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Json(mut payload): Json<CreateSinkRequest>,
 ) -> Result<ResponseData<CreateSinkResponse>, ResponseError> {
+    require(&actor, Action::ConfigCreate, Resource::Global)?;
     // check secrets
     payload.config.check_new().bad_request("Validation error")?;
 
@@ -173,83 +176,6 @@ pub async fn create_sink(
         .await
         .ctx("execute insert query")?;
 
-    if !payload.inputs.is_empty() {
-        // check missing input ids
-        let mut query = DbQuery::select();
-        query
-            .column((Processors::Table, Processors::ProcessorId))
-            .from(Processors::Table)
-            .and_where(Expr::col(Processors::ProcessorId).is_in(payload.inputs.clone()));
-
-        let (sql, values) = query.build_postgres(PostgresQueryBuilder);
-        let rows = tx
-            .query(sql.as_str(), &values.as_params())
-            .await
-            .ctx("execute inputs validation check query")?;
-
-        let existing_input_ids: HashSet<Uuid> =
-            rows.iter().map(|row| row.get::<_, Uuid>(0)).collect();
-        let missing_input_ids: Vec<Uuid> = payload
-            .inputs
-            .iter()
-            .filter(|id| !existing_input_ids.contains(id))
-            .cloned()
-            .collect();
-
-        if !missing_input_ids.is_empty() {
-            // truncate up to N ids, if more just say "and X more"
-            let n_ids = 3;
-            let missing_ids_display = if missing_input_ids.len() > n_ids {
-                let displayed_ids: Vec<String> = missing_input_ids
-                    .iter()
-                    .take(n_ids)
-                    .map(|id| id.to_string())
-                    .collect();
-                format!(
-                    "{} and {} more",
-                    displayed_ids.join(", "),
-                    missing_input_ids.len() - n_ids
-                )
-            } else {
-                missing_input_ids
-                    .iter()
-                    .map(|id| id.to_string())
-                    .collect::<Vec<String>>()
-                    .join(", ")
-            };
-
-            return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
-                .with_title("Validation error")
-                .with_detail(format!(
-                    "Processor IDs not found: {:?}",
-                    missing_ids_display
-                )));
-        }
-
-        // insert sink inputs
-        let mut insert_inputs = DbQuery::insert();
-        insert_inputs
-            .into_table(SinkInputs::Table)
-            .columns([SinkInputs::SinkId, SinkInputs::InputId])
-            .on_conflict(
-                OnConflict::columns([SinkInputs::SinkId, SinkInputs::InputId])
-                    .do_nothing()
-                    .to_owned(),
-            );
-
-        for input_id in payload.inputs.iter() {
-            insert_inputs
-                .values([sink_id.into(), (*input_id).into()])
-                .ctx("build insert inputs query")?;
-        }
-
-        let (sql, values) = insert_inputs.build_postgres(PostgresQueryBuilder);
-        _ = tx
-            .execute(sql.as_str(), &values.as_params())
-            .await
-            .ctx("execute sink_inputs insert query")?;
-    }
-
     tx.commit().await.ctx("commit transaction")?;
 
     Ok(
@@ -259,7 +185,7 @@ pub async fn create_sink(
             adm_status: payload.adm_status,
             labels: payload.labels,
             worker_count: payload.worker_count,
-            inputs: payload.inputs,
+            inputs: vec![],
             config: Masked(payload.config),
             channel: payload.channel,
             batch: payload.batch,

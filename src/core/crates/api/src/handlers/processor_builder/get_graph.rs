@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::processor_builder::{
     EdgeData, Graph, ItemsNode, ItemsToProcessorEdge, ItemsToProcessorEdgeKey, Node, NodeData,
@@ -10,7 +11,8 @@ use crate::handlers::processor_builder::{
 use crate::processor_builder::GraphDto;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{extract::State, http::StatusCode};
+use axum::{Extension, extract::State, http::StatusCode};
+use patrolli::authz::{Action, Actor, Resource};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -25,6 +27,8 @@ use uuid::Uuid;
     path = "/processor_builder/graph",
     responses(
         (status = 200, description = "Full graph of all resources", body = ResponseData<Graph>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "processor_builder",
@@ -34,7 +38,9 @@ use uuid::Uuid;
 )]
 pub async fn get_graph(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
 ) -> Result<ResponseData<GraphDto>, ResponseError> {
+    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut graph = Graph::new();

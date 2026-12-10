@@ -2,29 +2,30 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, State},
 };
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
 use patrolli::config::sink::{Config, Sink, SinkKind};
 use patrolli::config::{Batch, Channel, Retry};
 use patrolli::db::models::serialize_utc_as_local;
-use patrolli::db::schema::{AdmStatus, Processors, SinkInputs, Sinks, default_adm_status};
-use sea_query::{Expr, ExprTrait, LockType, OnConflict, PostgresQueryBuilder, Query as DbQuery};
+use patrolli::db::schema::{AdmStatus, SinkInputs, Sinks, default_adm_status};
+use sea_query::{Expr, ExprTrait, LockType, PgFunc, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::Arc;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct UpdateSinkRequest {
     pub name: String,
     #[schema(default = default_adm_status, value_type = i16)]
@@ -32,10 +33,6 @@ pub struct UpdateSinkRequest {
     pub labels: serde_json::Value,
     #[serde(default)]
     pub worker_count: u32,
-    #[serde(default)]
-    /// List of processor IDs that are inputs to this sink.
-    /// If empty, the sink will have no inputs and will not receive any data.
-    pub inputs: Vec<Uuid>,
     pub config: Config,
     pub batch: Batch,
     pub channel: Channel,
@@ -51,7 +48,7 @@ impl UpdateSinkRequest {
             id: Uuid::now_v7(),
             name: self.name.clone(),
             worker_count: self.worker_count as usize,
-            inputs: self.inputs.clone(),
+            inputs: vec![],
             config: self.config.clone(),
             channel: self.channel,
             batch: self.batch,
@@ -91,7 +88,7 @@ pub struct UpdateSinkResponse {
     pub last_updated: DateTime<Utc>,
 }
 
-/// Update a sink
+/// Update a sink's configuration without changing its input connections.
 #[utoipa::path(
     put,
     path = "/sinks/{sink_id}",
@@ -100,7 +97,10 @@ pub struct UpdateSinkResponse {
     ),
     request_body = UpdateSinkRequest,
     responses(
-        (status = 200, description = "Sink updated", body = ResponseData<UpdateSinkResponse>),
+        (status = 200, description = "Sink updated; input connections preserved", body = ResponseData<UpdateSinkResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
+        (status = 422, description = "Invalid request body"),
         (status = 404, description = "Sink not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -111,18 +111,27 @@ pub struct UpdateSinkResponse {
 )]
 pub async fn update_sink(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(sink_id): Path<Uuid>,
     Json(mut payload): Json<UpdateSinkRequest>,
 ) -> Result<ResponseData<UpdateSinkResponse>, ResponseError> {
+    require(&actor, Action::ConfigEdit, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 
     let tx = client.transaction().await.ctx("start transaction")?;
 
+    let inputs: Expr = DbQuery::select()
+        .expr(PgFunc::array_agg(Expr::col(SinkInputs::InputId)))
+        .from(SinkInputs::Table)
+        .and_where(Expr::col(SinkInputs::SinkId).eq(sink_id))
+        .to_owned()
+        .into();
     let mut query = DbQuery::select();
     query
         .columns([(Sinks::Table, Sinks::Type), (Sinks::Table, Sinks::Config)])
+        .expr_as(inputs, "inputs")
         .from(Sinks::Table)
         .and_where(Expr::col((Sinks::Table, Sinks::SinkId)).eq(sink_id))
         .lock(LockType::Update);
@@ -138,6 +147,11 @@ pub async fn update_sink(
             .with_title("Sink not found")
             .with_detail(format!("Sink with id {} not found", sink_id)));
     };
+
+    let inputs = row
+        .try_get::<_, Option<Vec<Uuid>>>("inputs")
+        .ctx("get sink inputs")?
+        .unwrap_or_default();
 
     // keep stored secrets
     let stored_type: String = row.try_get(0).ctx("get sink type")?;
@@ -196,101 +210,7 @@ pub async fn update_sink(
             .with_detail(format!("No sink found for sink_id: {}", sink_id)));
     }
 
-    // delete existing sink inputs
-    let (sql, values) = DbQuery::delete()
-        .from_table(SinkInputs::Table)
-        .and_where(Expr::col((SinkInputs::Table, SinkInputs::SinkId)).eq(sink_id))
-        .build_postgres(PostgresQueryBuilder);
-
-    _ = tx
-        .execute(sql.as_str(), &values.as_params())
-        .await
-        .ctx("delete sink inputs")?;
-
-    if !payload.inputs.is_empty() {
-        // check missing input ids
-        let mut query = DbQuery::select();
-        query
-            .column((Processors::Table, Processors::ProcessorId))
-            .from(Processors::Table)
-            .and_where(Expr::col(Processors::ProcessorId).is_in(payload.inputs.clone()));
-
-        let (sql, values) = query.build_postgres(PostgresQueryBuilder);
-        let rows = tx
-            .query(sql.as_str(), &values.as_params())
-            .await
-            .ctx("execute inputs validation check query")?;
-
-        let existing_input_ids: HashSet<Uuid> =
-            rows.iter().map(|row| row.get::<_, Uuid>(0)).collect();
-        let missing_input_ids: Vec<Uuid> = payload
-            .inputs
-            .iter()
-            .filter(|id| !existing_input_ids.contains(id))
-            .cloned()
-            .collect();
-
-        if !missing_input_ids.is_empty() {
-            // truncate up to N ids, if more just say "and X more"
-            let n_ids = 3;
-            let missing_ids_display = if missing_input_ids.len() > n_ids {
-                let displayed_ids: Vec<String> = missing_input_ids
-                    .iter()
-                    .take(n_ids)
-                    .map(|id| id.to_string())
-                    .collect();
-                format!(
-                    "{} and {} more",
-                    displayed_ids.join(", "),
-                    missing_input_ids.len() - n_ids
-                )
-            } else {
-                missing_input_ids
-                    .iter()
-                    .map(|id| id.to_string())
-                    .collect::<Vec<String>>()
-                    .join(", ")
-            };
-
-            return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
-                .with_title("Validation error")
-                .with_detail(format!(
-                    "Processor IDs not found: {:?}",
-                    missing_ids_display
-                )));
-        }
-
-        let mut insert_inputs = DbQuery::insert();
-        insert_inputs
-            .into_table(SinkInputs::Table)
-            .columns([SinkInputs::SinkId, SinkInputs::InputId])
-            .on_conflict(
-                OnConflict::columns([SinkInputs::SinkId, SinkInputs::InputId])
-                    .do_nothing()
-                    .to_owned(),
-            );
-
-        for input_id in &payload.inputs {
-            insert_inputs
-                .values([sink_id.into(), (*input_id).into()])
-                .ctx("build insert inputs query")?;
-        }
-
-        let (sql, values) = insert_inputs.build_postgres(PostgresQueryBuilder);
-        _ = tx
-            .execute(sql.as_str(), &values.as_params())
-            .await
-            .ctx("execute sink_inputs insert query")?;
-    }
-
     tx.commit().await.ctx("commit transaction")?;
-
-    let unique_inputs: Vec<Uuid> = payload
-        .inputs
-        .into_iter()
-        .collect::<std::collections::HashSet<_>>()
-        .into_iter()
-        .collect();
 
     Ok(
         ResponseData::from_status(StatusCode::OK).with_data(UpdateSinkResponse {
@@ -299,7 +219,7 @@ pub async fn update_sink(
             adm_status: payload.adm_status,
             labels: payload.labels,
             worker_count: payload.worker_count,
-            inputs: unique_inputs,
+            inputs,
             config: Masked(payload.config),
             channel: payload.channel,
             batch: payload.batch,

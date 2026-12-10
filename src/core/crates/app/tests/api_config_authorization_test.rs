@@ -71,6 +71,14 @@ fn payload(resource: &str) -> Value {
     if resource == "listeners" {
         value["worker_count"] = json!(1);
         value["config"] = json!({"type": "dummy", "config": {}});
+    } else if resource == "processors" {
+        value.as_object_mut().unwrap().remove("labels");
+        value["config"] = json!({"type": "null"});
+    } else if resource == "sinks" {
+        value["worker_count"] = json!(1);
+        value["batch"] = json!({});
+        value["channel"] = json!({"type": "memory"});
+        value["config"] = json!({"type": "file", "config": {"path": "/tmp/test-sink"}});
     } else if resource == "items" {
         value["flags"] = json!(0);
         value["schedule"] = json!("60");
@@ -102,6 +110,8 @@ async fn config_actions_follow_current_grants_with_the_same_token() {
         ("endpoints", "endpoint_id"),
         ("templates", "template_id"),
         ("items", "item_id"),
+        ("sinks", "sink_id"),
+        ("processors", "processor_id"),
     ] {
         let payload = if resource == "endpoints" {
             endpoint_payload(endpoint_host(&h).await)
@@ -695,4 +705,158 @@ async fn compound_template_actions_are_checked_before_any_bulk_change() {
         .unwrap()
         .get(0);
     assert_eq!(inherited, 0);
+}
+
+#[tokio::test]
+async fn raw_configuration_requests_cannot_rewire_inputs() {
+    let h = Harness::start().await;
+    let user = h.user_with_role("operator", "operator").await;
+    let host = create(&h, &user, "hosts", "host_id").await;
+    let first_item = create_item(&h, &user, "host", host).await;
+    let second_item = create_item(&h, &user, "host", host).await;
+    let first = create(&h, &user, "processors", "processor_id").await;
+    let second = create(&h, &user, "processors", "processor_id").await;
+    let processor = create(&h, &user, "processors", "processor_id").await;
+    let sink = create(&h, &user, "sinks", "sink_id").await;
+    let client = h.pool.get().await.unwrap();
+    let empty: bool = client
+        .query_one(
+            "SELECT NOT EXISTS (SELECT 1 FROM processor_inputs)
+            AND NOT EXISTS (SELECT 1 FROM item_processors)
+            AND NOT EXISTS (SELECT 1 FROM sink_inputs)",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(empty, "raw creation must not create routing");
+    for input in [first, second] {
+        client
+            .execute(
+                "INSERT INTO processor_inputs (processor_id, input_id) VALUES ($1, $2)",
+                &[&processor, &input],
+            )
+            .await
+            .unwrap();
+        client
+            .execute(
+                "INSERT INTO sink_inputs (sink_id, input_id) VALUES ($1, $2)",
+                &[&sink, &input],
+            )
+            .await
+            .unwrap();
+    }
+    for input in [first_item, second_item] {
+        client
+            .execute(
+                "INSERT INTO item_processors (processor_id, item_id) VALUES ($1, $2)",
+                &[&processor, &input],
+            )
+            .await
+            .unwrap();
+    }
+    drop(client);
+
+    for (resource, id, fields) in [
+        (
+            "processors",
+            processor,
+            vec!["input_processors", "input_items"],
+        ),
+        ("sinks", sink, vec!["inputs"]),
+    ] {
+        let path = format!("/api/v1/{resource}/{id}");
+        for field in fields {
+            for value in [json!([]), Value::Null, json!([first])] {
+                let mut legacy = payload(resource);
+                legacy["name"] = json!("legacy-routing-ignored");
+                legacy[field] = value;
+                let (status, body) = send(
+                    h.request(Method::POST, &format!("/api/v1/{resource}"), &user)
+                        .json(&legacy),
+                )
+                .await;
+                assert_eq!(status, StatusCode::CREATED, "{field}: {body}");
+                let id_field = if resource == "sinks" {
+                    "sink_id"
+                } else {
+                    "processor_id"
+                };
+                let created = body["data"][id_field].as_str().unwrap();
+                let inputs = if resource == "sinks" {
+                    "inputs"
+                } else {
+                    "input_processors"
+                };
+                assert_eq!(body["data"][inputs], json!([]));
+                if resource == "processors" {
+                    assert_eq!(body["data"]["input_items"], json!([]));
+                }
+                let (status, body) = send(h.request(
+                    Method::DELETE,
+                    &format!("/api/v1/{resource}/{created}"),
+                    &user,
+                ))
+                .await;
+                assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+                let (status, body) = send(h.request(Method::PUT, &path, &user).json(&legacy)).await;
+                assert_eq!(status, StatusCode::OK, "{field}: {body}");
+                assert_eq!(body["data"]["name"], "legacy-routing-ignored");
+            }
+        }
+        let mut config = payload(resource);
+        config["name"] = json!("configuration-only");
+        let (status, body) = send(h.request(Method::PUT, &path, &user).json(&config)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["name"], "configuration-only");
+        let mut expected = vec![first, second];
+        expected.sort();
+        let field = if resource == "sinks" {
+            "inputs"
+        } else {
+            "input_processors"
+        };
+        let mut actual: Vec<Uuid> = serde_json::from_value(body["data"][field].clone()).unwrap();
+        actual.sort();
+        assert_eq!(actual, expected);
+        if resource == "processors" {
+            let mut actual: Vec<Uuid> =
+                serde_json::from_value(body["data"]["input_items"].clone()).unwrap();
+            actual.sort();
+            let mut expected = vec![first_item, second_item];
+            expected.sort();
+            assert_eq!(actual, expected);
+        }
+    }
+    let client = h.pool.get().await.unwrap();
+    let unchanged: bool = client.query_one(
+        "SELECT (SELECT count(*) FROM processors) = 3
+            AND (SELECT count(*) FROM sinks) = 1
+            AND (SELECT count(*) FROM processor_inputs WHERE processor_id = $1 AND input_id = ANY($2)) = 2
+            AND (SELECT count(*) FROM item_processors WHERE processor_id = $1 AND item_id = ANY($3)) = 2
+            AND (SELECT count(*) FROM sink_inputs WHERE sink_id = $4 AND input_id = ANY($2)) = 2",
+        &[&processor, &vec![first, second], &vec![first_item, second_item], &sink],
+    ).await.unwrap().get(0);
+    assert!(
+        unchanged,
+        "legacy routing fields must be ignored without changing connections"
+    );
+}
+
+#[tokio::test]
+async fn sink_detail_and_aggregate_graph_require_view_permission() {
+    let h = Harness::start().await;
+    let user = h.user_with_role("operator", "operator").await;
+    let sink = create(&h, &user, "sinks", "sink_id").await;
+    for path in [
+        format!("/api/v1/sinks/{sink}"),
+        "/api/v1/processor_builder/graph".to_string(),
+    ] {
+        operator_grant(&h, "config:view", false).await;
+        let (status, body) = send(h.request(Method::GET, &path, &user)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        operator_grant(&h, "config:view", true).await;
+        let (status, body) = send(h.request(Method::GET, &path, &user)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
 }

@@ -2,12 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::sensitive::Masked;
 use patrolli::config::sink::Config;
 use patrolli::config::{Batch, Channel, Retry};
@@ -49,6 +52,8 @@ pub struct GetSinkResponse {
     ),
     responses(
         (status = 200, description = "Sink found", body = ResponseData<GetSinkResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Sink not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -59,8 +64,10 @@ pub struct GetSinkResponse {
 )]
 pub async fn get_sink(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(sink_id): Path<Uuid>,
 ) -> Result<ResponseData<GetSinkResponse>, ResponseError> {
+    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut params = SinkParams::new();
