@@ -844,13 +844,18 @@ async fn raw_configuration_requests_cannot_rewire_inputs() {
 }
 
 #[tokio::test]
-async fn sink_detail_and_aggregate_graph_require_view_permission() {
+async fn config_detail_and_topology_reads_require_view_permission() {
     let h = Harness::start().await;
     let user = h.user_with_role("operator", "operator").await;
     let sink = create(&h, &user, "sinks", "sink_id").await;
+    let member = h.user("member").await;
+    let (status, body) = send(h.request(Method::GET, "/api/v1/nodes", &member)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["data"]["nodes"].is_array(), "{body}");
     for path in [
         format!("/api/v1/sinks/{sink}"),
         "/api/v1/processor_builder/graph".to_string(),
+        "/api/v1/nodes".to_string(),
     ] {
         operator_grant(&h, "config:view", false).await;
         let (status, body) = send(h.request(Method::GET, &path, &user)).await;

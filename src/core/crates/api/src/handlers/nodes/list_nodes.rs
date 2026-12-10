@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{extract::State, http::StatusCode};
+use axum::{Extension, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::cluster::NodeMetadata;
 use patrolli::db::models::serialize_utc_as_local;
 use serde::{Deserialize, Serialize};
@@ -50,6 +52,8 @@ pub struct ListNodesResponse {
     path = "/nodes",
     responses(
         (status = 200, description = "List of cluster nodes", body = ResponseData<ListNodesResponse>),
+        (status = 401, description = "Unauthorized", body = ResponseError),
+        (status = 403, description = "Forbidden", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "nodes",
@@ -59,7 +63,9 @@ pub struct ListNodesResponse {
 )]
 pub async fn list_nodes(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
 ) -> Result<ResponseData<ListNodesResponse>, ResponseError> {
+    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let rows = client
