@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{Extension, Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{AdmStatus, HostTemplates, Hosts, default_adm_status};
 use sea_query::{PostgresQueryBuilder, Query as DbQuery};
@@ -58,6 +60,8 @@ pub enum Monitoring {
     responses(
         (status = 201, description = "Host created", body = ResponseData<CreateHostResponse>),
         (status = 400, description = "Invalid input", body = ResponseError),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "hosts",
@@ -67,8 +71,10 @@ pub enum Monitoring {
 )]
 pub async fn create_host(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Json(payload): Json<CreateHostRequest>,
 ) -> Result<ResponseData<CreateHostResponse>, ResponseError> {
+    require(&actor, Action::ConfigCreate, Resource::Global)?;
     if payload.name.trim().is_empty() {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
             .with_title("Validation error")

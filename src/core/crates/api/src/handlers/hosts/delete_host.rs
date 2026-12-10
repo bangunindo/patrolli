@@ -2,13 +2,16 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{
+    Extension,
     extract::{Path, State},
     http::StatusCode,
 };
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{HostEndpoints, HostTemplates, Hosts};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -29,6 +32,8 @@ type DeleteHostResponse = ();
     ),
     responses(
         (status = 204, description = "Host deleted", body = ResponseData<DeleteHostResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Host not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -39,8 +44,10 @@ type DeleteHostResponse = ();
 )]
 pub async fn delete_host(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(id): Path<Uuid>,
 ) -> Result<ResponseData<DeleteHostResponse>, ResponseError> {
+    require(&actor, Action::ConfigDelete, Resource::Global)?;
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 
     let tx = client.transaction().await.ctx("start transaction")?;
@@ -94,9 +101,14 @@ pub async fn delete_host(
         WHERE items.endpoint_id = host_endpoints.endpoint_id
         AND host_endpoints.host_id = $1;";
 
-    tx.execute(statement, &[&id])
+    let detached = tx
+        .execute(statement, &[&id])
         .await
         .ctx("detach items from endpoints of host")?;
+    if detached > 0 {
+        // Denial rolls back the detach and the preceding host-item deletions.
+        require(&actor, Action::ConfigEdit, Resource::Global)?;
+    }
 
     // Delete endpoints owned by the host
     let mut query = DbQuery::delete();

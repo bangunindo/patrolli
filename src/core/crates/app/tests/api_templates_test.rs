@@ -68,7 +68,7 @@ async fn applied_templates(h: &Harness, host: Uuid) -> Vec<Uuid> {
 #[tokio::test]
 async fn rejects_selected_templates_connected_through_unselected_inheritance() {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     let host = create(&h, &user, "host", "fresh").await;
     let a = create(&h, &user, "template", "first branch").await;
     let b = create(&h, &user, "template", "second branch").await;
@@ -94,7 +94,7 @@ async fn rejects_selected_templates_connected_through_unselected_inheritance() {
 #[tokio::test]
 async fn rejects_direct_and_indirect_conflicts_without_applying_to_any_host() {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     let clean = create(&h, &user, "host", "clean host").await;
     let direct = create(&h, &user, "host", "host with direct link").await;
     let indirect = create(&h, &user, "host", "host with inherited link").await;
@@ -125,7 +125,7 @@ async fn rejects_direct_and_indirect_conflicts_without_applying_to_any_host() {
 #[tokio::test]
 async fn detects_conflicts_through_shared_hosts_in_a_graph_with_multiple_paths() {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     let first_bridge = create(&h, &user, "host", "first bridge").await;
     let second_bridge = create(&h, &user, "host", "second bridge").await;
     let host = create(&h, &user, "host", "target host").await;
@@ -213,7 +213,7 @@ async fn create_source_item(h: &Harness, template: Uuid) -> Uuid {
 
 async fn assert_apply_lock_timeout(lock_sql: &str, table: Option<&str>, detail: &str) {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     let host = create(&h, &user, "host", "new host").await;
     let template = create(&h, &user, "template", "selected template").await;
     create_source_item(&h, template).await;
@@ -287,7 +287,7 @@ async fn item(h: &Harness, user: &TestUser, id: Uuid) -> Value {
 #[tokio::test]
 async fn an_applied_item_inherits_the_template_item_retry() {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     let host = create(&h, &user, "host", "new host").await;
     let template = create(&h, &user, "template", "selected template").await;
     let template_item = |retry: Value| {

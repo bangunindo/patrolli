@@ -2,11 +2,14 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{Items, Listeners};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -24,6 +27,8 @@ type DeleteListenerResponse = ();
     ),
     responses(
         (status = 204, description = "Listener deleted", body = ResponseData<DeleteListenerResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Listener not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -34,8 +39,10 @@ type DeleteListenerResponse = ();
 )]
 pub async fn delete_listener(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(listener_id): Path<Uuid>,
 ) -> Result<ResponseData<DeleteListenerResponse>, ResponseError> {
+    require(&actor, Action::ConfigDelete, Resource::Global)?;
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 
     let tx = client.transaction().await.ctx("start transaction")?;
@@ -67,9 +74,14 @@ pub async fn delete_listener(
         .and_where(Expr::col((Items::Table, Items::ListenerId)).eq(listener_id));
 
     let (sql, values) = query.build_postgres(PostgresQueryBuilder);
-    tx.query(sql.as_str(), &values.as_params())
+    let detached = tx
+        .execute(sql.as_str(), &values.as_params())
         .await
         .ctx("update items")?;
+    if detached > 0 {
+        // A denied detach must roll back before the listener deletion can commit.
+        require(&actor, Action::ConfigEdit, Resource::Global)?;
+    }
 
     // delete listener
     let mut query = DbQuery::delete();

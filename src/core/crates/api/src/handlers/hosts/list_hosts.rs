@@ -3,13 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::OrderByDirection;
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::list_filters::LabelFilter;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{extract::State, http::StatusCode};
+use axum::{Extension, extract::State, http::StatusCode};
 use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{
     AdmStatus, ClusterNodes, HostTemplates, Hosts, Items, Templates, default_adm_status,
@@ -116,6 +118,8 @@ pub struct ListHostResponse {
     params(ListHostParams),
     responses(
         (status = 200, description = "List of hosts", body = ListHostResponse),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "hosts",
@@ -125,8 +129,10 @@ pub struct ListHostResponse {
 )]
 pub async fn list_hosts(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     ApiQuery(params): ApiQuery<ListHostParams>,
 ) -> Result<ResponseData<ListHostResponse>, ResponseError> {
+    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     const ITEM_COUNT_CTE: &str = "item_count";
