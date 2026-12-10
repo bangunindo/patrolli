@@ -5,7 +5,9 @@
 //! Runs a draft processor chain over a payload without writing internal
 //! metrics, lookup table counters or lookup tables.
 
-use crate::{attribute_filter, attribute_lookup, attribute_transform, dns_lookup, transform};
+use crate::{
+    attribute_filter, attribute_lookup, attribute_transform, dns_lookup, mask_attributes, transform,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use otel_arrow_dfe_config::SignalType;
 use otel_arrow_dfe_pdata::OtapArrowRecords;
@@ -59,6 +61,16 @@ impl Chain {
     ) -> Result<Payload> {
         match &processor.config {
             Config::Null => Ok(pl),
+            Config::MaskAttributes(config) => {
+                let (pl, errored) = mask_attributes::mask_attributes(pl, config);
+                if errored && skipped.is_none() {
+                    *skipped = Some(anyhow!(
+                        "processor {}: attribute masking skipped, see the server log",
+                        processor.name
+                    ));
+                }
+                Ok(pl)
+            }
             Config::AttributeFilter(filter) => attribute_filter::attribute_filter(pl, filter),
             Config::DropAttributes(DropAttributes { transforms, .. })
             | Config::AddAttributes(AddAttributes { transforms, .. })

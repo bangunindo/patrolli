@@ -150,6 +150,33 @@ fn filter(op: KeyValueOp, value: &str) -> Config {
 }
 
 #[tokio::test]
+async fn mask_attributes_reaches_the_sink_without_losing_records() {
+    let mut h = Harness::new();
+    let config = serde_json::from_value(serde_json::json!({
+        "type": "mask_attributes", "config": {
+            "table": "resource", "attribute_key": "host", "operation": "full",
+            "preserve_length": true, "mask_with": "*"
+        }
+    }))
+    .unwrap();
+    let p = h.processor(config, &[]);
+    let s = h.sink(&[p]).await;
+    for pl in signals() {
+        h.send(Some(p), pl);
+    }
+    let rx = h.topics.get(&s).unwrap();
+    let batches: Vec<_> = rx.try_iter().collect();
+    assert_eq!(batches.len(), 3);
+    for pl in batches {
+        assert_eq!(crate::test_payloads::attr_strs(&pl,
+            otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType::ResourceAttrs,
+            "host"), vec!["*"]);
+    }
+    assert_eq!(h.node(p), (6, 0, 0));
+    assert_eq!(h.metrics().total_records_sent, 6);
+}
+
+#[tokio::test]
 async fn fan_out_counts_input_once_and_sends_once_per_sink() {
     let mut h = Harness::new();
     let p = h.processor(Config::Null, &[]);

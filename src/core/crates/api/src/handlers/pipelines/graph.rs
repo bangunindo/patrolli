@@ -914,3 +914,45 @@ mod tests {
         assert!(find_cycle(&edges(&[(k, c)], &[(c, k)])).is_some());
     }
 }
+
+#[cfg(test)]
+mod masking_tests {
+    use super::*;
+    use crate::handlers::processors::create_processor::CreateProcessorRequest;
+    use crate::handlers::processors::update_processor::UpdateProcessorRequest;
+    use serde_json::json;
+
+    #[test]
+    fn masking_is_validated_on_processor_and_pipeline_saves() {
+        for (operation, preserve, replacement, valid) in [
+            ("full", false, json!(null), true),
+            ("full", false, json!(""), true),
+            ("full", true, json!("xx"), false),
+            ("partial", false, json!("*"), false),
+        ] {
+            let config = json!({"type": "mask_attributes", "config": {
+                "table": "record", "attribute_key": "email", "operation": operation,
+                "preserve_length": preserve, "mask_with": replacement
+            }});
+            let body = json!({"name": "mask", "adm_status": 1, "config": config});
+            let create: CreateProcessorRequest = serde_json::from_value(body.clone()).unwrap();
+            let update: UpdateProcessorRequest = serde_json::from_value(body).unwrap();
+            let group: GraphProcessorGroupContentInput = serde_json::from_value(json!({
+                "processors": [{"processor_id": Uuid::now_v7(), "name": "mask", "config": config}]
+            }))
+            .unwrap();
+            assert_eq!(create.validate().is_ok(), valid);
+            assert_eq!(update.validate().is_ok(), valid);
+            assert_eq!(group.validate().is_ok(), valid);
+        }
+        let bad_regex = json!({"type": "mask_attributes", "config": {
+            "table": "record", "attribute_key": "x", "operation": "partial",
+            "value_regex": "(", "mask_with": "*"
+        }});
+        let group: GraphProcessorGroupContentInput = serde_json::from_value(json!({
+            "processors": [{"processor_id": Uuid::now_v7(), "name": "mask", "config": bad_regex}]
+        }))
+        .unwrap();
+        assert!(format!("{:#}", group.validate().unwrap_err()).contains("regex"));
+    }
+}
