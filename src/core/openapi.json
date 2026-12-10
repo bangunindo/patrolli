@@ -10586,6 +10586,67 @@
           }
         }
       },
+      "MaskAttributes": {
+        "type": "object",
+        "description": "Mask one exact attribute key. Chain processors to mask additional keys.",
+        "required": [
+          "table",
+          "attribute_key",
+          "operation",
+          "mask_with"
+        ],
+        "properties": {
+          "attribute_key": {
+            "type": "string"
+          },
+          "mask_with": {
+            "$ref": "#/components/schemas/MaskValue",
+            "description": "A literal, typed replacement; strings are never interpreted as templates."
+          },
+          "operation": {
+            "$ref": "#/components/schemas/MaskOperation"
+          },
+          "preserve_length": {
+            "type": "boolean"
+          },
+          "table": {
+            "$ref": "#/components/schemas/AttributeTable"
+          },
+          "value_regex": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Partial masking replaces all capture groups, or the whole match when\nthere are no groups. Full masking does not use a regular expression."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MaskOperation": {
+        "type": "string",
+        "enum": [
+          "partial",
+          "full"
+        ]
+      },
+      "MaskValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer",
+            "format": "int64"
+          },
+          {
+            "type": "number",
+            "format": "double"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "MemoryChannel": {
         "type": "object",
         "properties": {
@@ -11534,6 +11595,24 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "config",
+              "type"
+            ],
+            "properties": {
+              "config": {
+                "$ref": "#/components/schemas/MaskAttributes"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mask_attributes"
+                ]
+              }
+            }
           }
         ]
       },
@@ -11549,7 +11628,8 @@
           "attribute_lookup",
           "attribute_collect",
           "transform",
-          "dns_lookup"
+          "dns_lookup",
+          "mask_attributes"
         ]
       },
       "ProcessorNode": {

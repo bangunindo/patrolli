@@ -18,10 +18,12 @@ use uuid::Uuid;
 pub mod attribute_collect;
 pub mod attribute_lookup;
 pub mod dns_lookup;
+pub mod mask_attributes;
 pub mod transform;
 pub use attribute_collect::AttributeCollect;
 pub use attribute_lookup::AttributeLookup;
 pub use dns_lookup::DnsLookup;
+pub use mask_attributes::MaskAttributes;
 pub use transform::Transform;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +66,7 @@ pub enum Config {
     AttributeCollect(AttributeCollect),
     Transform(Transform),
     DnsLookup(DnsLookup),
+    MaskAttributes(MaskAttributes),
 }
 
 impl Config {
@@ -78,6 +81,7 @@ impl Config {
             Config::AttributeCollect(processor) => processor.validate()?,
             Config::Transform(processor) => processor.validate()?,
             Config::DnsLookup(processor) => processor.validate()?,
+            Config::MaskAttributes(processor) => processor.validate()?,
         }
         Ok(())
     }
@@ -93,6 +97,7 @@ impl Config {
             Config::AttributeCollect(config) => Ok(serde_json::to_value(config)?),
             Config::Transform(config) => Ok(serde_json::to_value(config)?),
             Config::DnsLookup(config) => Ok(serde_json::to_value(config)?),
+            Config::MaskAttributes(config) => Ok(serde_json::to_value(config)?),
         }
     }
 }
