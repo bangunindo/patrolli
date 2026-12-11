@@ -2,73 +2,57 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::users::{
-    USER_COLUMNS, User, hash_password, not_found, protect_last_enabled_superadmin, row_to_user,
+    AccountWriteLock, USER_COLUMNS, User, UserResponse, deserialize_present, forbidden,
+    hash_password, lock_account_write, not_found, protect_last_enabled_superadmin, read_user,
+    row_to_user, user_authorization, user_responses,
 };
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::extract::{Path, State};
-use axum::{Json, http::StatusCode};
-use chrono::{DateTime, Utc};
-use patrolli::db::models::serialize_utc_as_local;
+use axum::{Extension, Json, http::StatusCode};
+use chrono::Utc;
+use patrolli::authz::{Action, Actor, Resource};
+use patrolli::db::authz::AuthorizationSnapshot;
 use patrolli::db::schema::{AdmStatus, RefreshTokens, Users};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tracing::info;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-/// Fields left out are kept as they are.
+/// Omitted and null fields keep their values. Supplied nulls still require field authorization.
 #[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateUserRequest {
     #[schema(example = "operator")]
-    pub username: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub username: Option<Option<String>>,
     #[schema(example = "new-password")]
-    pub password: Option<String>,
-    pub display_name: Option<String>,
-    pub email: Option<String>,
-    #[schema(value_type = i16)]
-    pub adm_status: Option<AdmStatus>,
-    pub allow_sso: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub password: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub display_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub email: Option<Option<String>>,
+    #[schema(value_type = Option<i16>)]
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub adm_status: Option<Option<AdmStatus>>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub allow_sso: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct UpdateUserResponse {
-    pub user_id: Uuid,
-    pub username: String,
-    pub display_name: Option<String>,
-    pub email: Option<String>,
-    #[schema(value_type = i16)]
-    pub adm_status: AdmStatus,
-    pub allow_sso: bool,
-    pub sso_linked: bool,
-    #[serde(serialize_with = "serialize_utc_as_local")]
-    pub last_updated: DateTime<Utc>,
-}
-
-impl From<User> for UpdateUserResponse {
-    fn from(user: User) -> Self {
-        Self {
-            user_id: user.user_id,
-            username: user.username,
-            display_name: user.display_name,
-            email: user.email,
-            adm_status: user.adm_status,
-            allow_sso: user.allow_sso,
-            sso_linked: user.sso_linked,
-            last_updated: user.last_updated,
-        }
-    }
-}
+#[serde(transparent)]
+pub struct UpdateUserResponse(pub UserResponse);
 
 /// Update a user
 ///
-/// Only the fields present in the body are changed. This is also where another
-/// user's password is changed, without their current password. It is meant for
-/// admins and will be protected by RBAC in the future.
+/// Only supplied fields change. Password resets require users:reset_password,
+/// even for the caller; self-service uses the change-password endpoint.
 #[utoipa::path(
     patch,
     path = "/users/{user_id}",
@@ -84,6 +68,7 @@ impl From<User> for UpdateUserResponse {
         (status = 200, description = "User updated", body = ResponseData<UpdateUserResponse>),
         (status = 400, description = "Validation error", body = ResponseError),
         (status = 404, description = "User not found", body = ResponseError),
+        (status = 403, description = "Forbidden", body = ResponseError),
         (status = 409, description = "Username already exists or user is the last enabled Superadmin", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -94,13 +79,26 @@ impl From<User> for UpdateUserResponse {
 )]
 pub async fn update_user(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(user_id): Path<Uuid>,
     Json(payload): Json<UpdateUserRequest>,
 ) -> Result<ResponseData<UpdateUserResponse>, ResponseError> {
+    if payload.username.is_none()
+        && payload.password.is_none()
+        && payload.display_name.is_none()
+        && payload.email.is_none()
+        && payload.adm_status.is_none()
+        && payload.allow_sso.is_none()
+    {
+        return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
+            .with_title("Validation error")
+            .with_detail("At least one field must be supplied"));
+    }
     // validate request
     if payload
         .username
         .as_ref()
+        .and_then(Option::as_ref)
         .is_some_and(|name| name.trim().is_empty())
     {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
@@ -110,6 +108,7 @@ pub async fn update_user(
     if payload
         .username
         .as_ref()
+        .and_then(Option::as_ref)
         .is_some_and(|name| name.trim() != name)
     {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
@@ -119,6 +118,7 @@ pub async fn update_user(
     if payload
         .password
         .as_ref()
+        .and_then(Option::as_ref)
         .is_some_and(|password| password.trim().is_empty())
     {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
@@ -127,14 +127,31 @@ pub async fn update_user(
     }
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
+    let connection: &tokio_postgres::Client = &client;
+    let target = read_user(connection, user_id).await?;
+    let snapshot = user_authorization(connection, actor.user_id(), &[target.role_id]).await?;
+    payload.authorize(&snapshot, &target)?;
+    let password_hash = match payload.password.as_ref().and_then(Option::as_ref) {
+        Some(password) => Some(hash_password(connection, password).await?),
+        None => None,
+    };
     let tx = client.transaction().await.ctx("start transaction")?;
+    let mode = if matches!(payload.adm_status, Some(Some(AdmStatus::Disabled))) {
+        AccountWriteLock::Removal
+    } else {
+        AccountWriteLock::Ordinary
+    };
+    lock_account_write(&tx, actor.user_id(), user_id, mode).await?;
+    let target = read_user(&*tx, user_id).await?;
+    let snapshot = user_authorization(&*tx, actor.user_id(), &[target.role_id]).await?;
+    payload.authorize(&snapshot, &target)?;
 
-    if matches!(payload.adm_status, Some(AdmStatus::Disabled)) {
+    if matches!(payload.adm_status, Some(Some(AdmStatus::Disabled))) {
         protect_last_enabled_superadmin(&tx, user_id).await?;
     }
 
     // check new username is not taken
-    if let Some(username) = &payload.username {
+    if let Some(username) = payload.username.as_ref().and_then(Option::as_ref) {
         let (sql, values) = DbQuery::select()
             .column(Users::UserId)
             .from(Users::Table)
@@ -152,9 +169,8 @@ pub async fn update_user(
         }
     }
 
-    let password_changed = payload.password.is_some();
-    let adm_status_changed = payload.adm_status.is_some();
-    let disabled = matches!(payload.adm_status, Some(AdmStatus::Disabled));
+    let password_changed = payload.password.as_ref().is_some_and(Option::is_some);
+    let disabled = matches!(payload.adm_status, Some(Some(AdmStatus::Disabled)));
 
     // update only the fields that were sent
     let mut query = DbQuery::update();
@@ -163,22 +179,22 @@ pub async fn update_user(
         .value(Users::LastUpdated, Utc::now())
         .and_where(Expr::col(Users::UserId).eq(user_id))
         .returning(DbQuery::returning().columns(USER_COLUMNS));
-    if let Some(username) = payload.username {
+    if let Some(username) = payload.username.flatten() {
         query.value(Users::Username, username);
     }
-    if let Some(password) = payload.password {
-        query.value(Users::PasswordHash, hash_password(password));
+    if let Some(password_hash) = password_hash {
+        query.value(Users::PasswordHash, password_hash);
     }
-    if let Some(display_name) = payload.display_name {
+    if let Some(display_name) = payload.display_name.flatten() {
         query.value(Users::DisplayName, display_name);
     }
-    if let Some(email) = payload.email {
+    if let Some(email) = payload.email.flatten() {
         query.value(Users::Email, email);
     }
-    if let Some(adm_status) = payload.adm_status {
+    if let Some(adm_status) = payload.adm_status.flatten() {
         query.value(Users::AdmStatus, adm_status as i16);
     }
-    if let Some(allow_sso) = payload.allow_sso {
+    if let Some(allow_sso) = payload.allow_sso.flatten() {
         query.value(Users::AllowSso, allow_sso);
     }
     let (sql, values) = query.build_postgres(PostgresQueryBuilder);
@@ -200,16 +216,37 @@ pub async fn update_user(
             .await
             .ctx("revoke refresh tokens")?;
     }
+    let response = user_responses(&*tx, &snapshot, vec![updated])
+        .await?
+        .remove(0);
     tx.commit().await.ctx("commit transaction")?;
-    info!(
-        target_user_id = %updated.user_id,
-        target_user = %updated.username,
-        password_changed,
-        adm_status_changed,
-        adm_status = ?updated.adm_status,
-        allow_sso = updated.allow_sso,
-        "user updated"
-    );
+    Ok(ResponseData::from_status(StatusCode::OK).with_data(UpdateUserResponse(response)))
+}
 
-    Ok(ResponseData::from_status(StatusCode::OK).with_data(updated.into()))
+impl UpdateUserRequest {
+    fn authorize(
+        &self,
+        snapshot: &AuthorizationSnapshot,
+        target: &User,
+    ) -> Result<(), ResponseError> {
+        let resource = Resource::User(target.target(snapshot)?);
+        let actor = snapshot.actor();
+        if (self.display_name.is_some() || self.email.is_some())
+            && !actor.allows(Action::UsersEditSelf, resource)
+            && !actor.allows(Action::UsersEdit, resource)
+        {
+            return Err(forbidden());
+        }
+        for (supplied, action) in [
+            (self.username.is_some(), Action::UsersEdit),
+            (self.password.is_some(), Action::UsersResetPassword),
+            (self.adm_status.is_some(), Action::UsersSetStatus),
+            (self.allow_sso.is_some(), Action::UsersManageSso),
+        ] {
+            if supplied {
+                require(actor, action, resource)?;
+            }
+        }
+        Ok(())
+    }
 }

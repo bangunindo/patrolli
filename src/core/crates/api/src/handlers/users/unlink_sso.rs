@@ -2,19 +2,26 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::users::update_user::UpdateUserResponse;
-use crate::handlers::users::{USER_COLUMNS, not_found, row_to_user};
+use crate::handlers::users::{
+    AccountWriteLock, USER_COLUMNS, lock_account_write, not_found, read_user, row_to_user,
+    user_authorization, user_responses,
+};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::{
+    Extension,
+    extract::{Path, State},
+    http::StatusCode,
+};
 use chrono::Utc;
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::Users;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
-use tracing::info;
 use uuid::Uuid;
 
 /// Unlink a user's SSO account
@@ -29,6 +36,7 @@ use uuid::Uuid;
     ),
     responses(
         (status = 200, description = "User unlinked", body = ResponseData<UpdateUserResponse>),
+        (status = 403, description = "Forbidden", body = ResponseError),
         (status = 404, description = "User not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -39,6 +47,7 @@ use uuid::Uuid;
 )]
 pub async fn unlink_sso(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(user_id): Path<Uuid>,
 ) -> Result<ResponseData<UpdateUserResponse>, ResponseError> {
     let (sql, values) = DbQuery::update()
@@ -49,18 +58,25 @@ pub async fn unlink_sso(
         .returning(DbQuery::returning().columns(USER_COLUMNS))
         .build_postgres(PostgresQueryBuilder);
 
-    let client = state.db_pool.get().await.ctx("get database connection")?;
-    let row = client
+    let mut client = state.db_pool.get().await.ctx("get database connection")?;
+    let tx = client.transaction().await.ctx("start transaction")?;
+    lock_account_write(&tx, actor.user_id(), user_id, AccountWriteLock::Ordinary).await?;
+    let target = read_user(&*tx, user_id).await?;
+    let snapshot = user_authorization(&*tx, actor.user_id(), &[target.role_id]).await?;
+    require(
+        snapshot.actor(),
+        Action::UsersManageSso,
+        Resource::User(target.target(&snapshot)?),
+    )?;
+    let row = tx
         .query_opt(sql.as_str(), &values.as_params())
         .await
         .ctx("unlink sso")?
         .ok_or_else(|| not_found(user_id))?;
     let unlinked = row_to_user(&row).ctx("parse user")?;
-    info!(
-        target_user_id = %unlinked.user_id,
-        target_user = %unlinked.username,
-        "user sso unlinked"
-    );
-
-    Ok(ResponseData::from_status(StatusCode::OK).with_data(unlinked.into()))
+    let response = user_responses(&*tx, &snapshot, vec![unlinked])
+        .await?
+        .remove(0);
+    tx.commit().await.ctx("commit transaction")?;
+    Ok(ResponseData::from_status(StatusCode::OK).with_data(UpdateUserResponse(response)))
 }

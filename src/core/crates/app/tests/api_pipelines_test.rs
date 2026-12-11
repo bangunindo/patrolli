@@ -303,13 +303,14 @@ async fn deleting_the_owner_makes_the_pipeline_public_and_deletable_by_anyone() 
     let h = Harness::start().await;
     let alice = h.user("alice").await;
     let bob = h.user("bob").await;
+    let admin = h.user_with_role("admin", "admin").await;
     let private = create(&h, &alice, json!({ "name": "alice private" })).await;
     let id = private["pipeline_id"].as_str().unwrap();
 
     let (status, _) = send(h.request(
         Method::DELETE,
         &format!("/api/v1/users/{}", alice.user_id),
-        &bob,
+        &admin,
     ))
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);

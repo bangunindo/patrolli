@@ -4,12 +4,16 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
-use crate::handlers::users::{USER_COLUMNS, User, row_to_user};
+use crate::handlers::users::{
+    USER_COLUMNS, User, UserResponse, require_users_view, row_to_user, user_authorization,
+    user_responses,
+};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{Extension, extract::State};
 use axum_extra::extract::Query as ApiQuery;
+use patrolli::authz::Actor;
 use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::Users;
 use sea_query::extension::postgres::PgExpr;
@@ -64,7 +68,9 @@ impl From<UserOrderBy> for ColumnRef {
     }
 }
 
-pub type ListUserResponseInner = super::UserResponse;
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(transparent)]
+pub struct ListUserResponseInner(pub UserResponse);
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ListUserResponse {
@@ -90,10 +96,10 @@ pub struct ListUserResponse {
 )]
 pub async fn list_users(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<patrolli::authz::Actor>,
+    Extension(actor): Extension<Actor>,
     ApiQuery(params): ApiQuery<ListUserRequest>,
 ) -> Result<ResponseData<ListUserResponse>, ResponseError> {
-    super::require_users_view(&actor)?;
+    require_users_view(&actor)?;
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client
         .build_transaction()
@@ -132,9 +138,13 @@ pub async fn list_users(
         .collect::<Result<Vec<User>, _>>()
         .ctx("parse users")?;
     let role_ids: Vec<_> = users.iter().map(|user| user.role_id).collect();
-    let snapshot = super::user_authorization(&*tx, actor.user_id(), &role_ids).await?;
-    super::require_users_view(snapshot.actor())?;
-    let users = super::user_responses(&*tx, &snapshot, users).await?;
+    let snapshot = user_authorization(&*tx, actor.user_id(), &role_ids).await?;
+    require_users_view(snapshot.actor())?;
+    let users = user_responses(&*tx, &snapshot, users)
+        .await?
+        .into_iter()
+        .map(ListUserResponseInner)
+        .collect();
 
     // count all matches, ignoring limit and offset
     let (sql, values) = total_query.build_postgres(PostgresQueryBuilder);

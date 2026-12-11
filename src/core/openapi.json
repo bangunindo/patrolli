@@ -5345,6 +5345,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Username already exists",
             "content": {
@@ -5444,7 +5454,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResponseData_UserResponse"
+                  "$ref": "#/components/schemas/ResponseData_GetUserResponse"
                 }
               }
             }
@@ -5515,6 +5525,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "User not found",
             "content": {
@@ -5557,7 +5577,7 @@
           "users"
         ],
         "summary": "Update a user",
-        "description": "Only the fields present in the body are changed. This is also where another\nuser's password is changed, without their current password. It is meant for\nadmins and will be protected by RBAC in the future.",
+        "description": "Only supplied fields change. Password resets require users:reset_password,\neven for the caller; self-service uses the change-password endpoint.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -5595,6 +5615,16 @@
           },
           "400": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -5668,6 +5698,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_UpdateUserResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -6636,7 +6676,8 @@
             "type": "string",
             "example": "new-password"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "Channel": {
         "oneOf": [
@@ -7690,53 +7731,11 @@
             "type": "string",
             "example": "operator"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateUserResponse": {
-        "type": "object",
-        "required": [
-          "user_id",
-          "username",
-          "adm_status",
-          "allow_sso",
-          "sso_linked",
-          "last_updated"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "allow_sso": {
-            "type": "boolean"
-          },
-          "display_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "last_updated": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "sso_linked": {
-            "type": "boolean"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "username": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/components/schemas/UserResponse"
       },
       "DiskChannel": {
         "type": "object",
@@ -8397,6 +8396,9 @@
             "format": "uuid"
           }
         }
+      },
+      "GetUserResponse": {
+        "$ref": "#/components/schemas/UserResponse"
       },
       "Graph": {
         "type": "object",
@@ -10824,10 +10826,13 @@
           "users": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/UserResponse"
+              "$ref": "#/components/schemas/ListUserResponseInner"
             }
           }
         }
+      },
+      "ListUserResponseInner": {
+        "$ref": "#/components/schemas/UserResponse"
       },
       "Listener": {
         "type": "object",
@@ -13016,50 +13021,7 @@
         ],
         "properties": {
           "data": {
-            "type": "object",
-            "required": [
-              "user_id",
-              "username",
-              "adm_status",
-              "allow_sso",
-              "sso_linked",
-              "last_updated"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "allow_sso": {
-                "type": "boolean"
-              },
-              "display_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "email": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "last_updated": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "sso_linked": {
-                "type": "boolean"
-              },
-              "user_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "username": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/UserResponse"
           },
           "status_code": {
             "type": "integer",
@@ -13323,6 +13285,28 @@
                 "format": "uuid"
               }
             }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResponseData_GetUserResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/UserResponse"
           },
           "status_code": {
             "type": "integer",
@@ -14064,7 +14048,7 @@
               "users": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/UserResponse"
+                  "$ref": "#/components/schemas/ListUserResponseInner"
                 }
               }
             }
@@ -14971,123 +14955,7 @@
         ],
         "properties": {
           "data": {
-            "type": "object",
-            "required": [
-              "user_id",
-              "username",
-              "adm_status",
-              "allow_sso",
-              "sso_linked",
-              "last_updated"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "allow_sso": {
-                "type": "boolean"
-              },
-              "display_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "email": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "last_updated": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "sso_linked": {
-                "type": "boolean"
-              },
-              "user_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "username": {
-                "type": "string"
-              }
-            }
-          },
-          "status_code": {
-            "type": "integer",
-            "format": "int32",
-            "example": 200,
-            "minimum": 0
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
-      "ResponseData_UserResponse": {
-        "type": "object",
-        "description": "Successful response",
-        "required": [
-          "status_code",
-          "success"
-        ],
-        "properties": {
-          "data": {
-            "type": "object",
-            "description": "The outer email option distinguishes a hidden key from an authorized SQL NULL.",
-            "required": [
-              "user_id",
-              "username",
-              "role_id",
-              "role_name",
-              "adm_status",
-              "last_updated"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "allow_sso": {
-                "type": "boolean"
-              },
-              "display_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "email": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "last_updated": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "role_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "role_name": {
-                "type": "string"
-              },
-              "sso_linked": {
-                "type": "boolean"
-              },
-              "user_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "username": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/UserResponse"
           },
           "status_code": {
             "type": "integer",
@@ -16948,13 +16816,13 @@
       },
       "UpdateUserRequest": {
         "type": "object",
-        "description": "Fields left out are kept as they are.",
-        "required": [
-          "adm_status"
-        ],
+        "description": "Omitted and null fields keep their values. Supplied nulls still require field authorization.",
         "properties": {
           "adm_status": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32"
           },
           "allow_sso": {
@@ -16989,53 +16857,11 @@
             ],
             "example": "operator"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UpdateUserResponse": {
-        "type": "object",
-        "required": [
-          "user_id",
-          "username",
-          "adm_status",
-          "allow_sso",
-          "sso_linked",
-          "last_updated"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "allow_sso": {
-            "type": "boolean"
-          },
-          "display_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "last_updated": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "sso_linked": {
-            "type": "boolean"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "username": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/components/schemas/UserResponse"
       },
       "UserOrderBy": {
         "type": "string",

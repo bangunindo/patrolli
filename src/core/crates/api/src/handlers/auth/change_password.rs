@@ -2,22 +2,28 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::auth::TokenResponse;
+use crate::handlers::users::{
+    AccountWriteLock, hash_password, lock_account_write, user_authorization,
+};
 use crate::jwt::{AuthUser, issue_pair};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use chrono::Utc;
-use patrolli::db::schema::{AdmStatus, RefreshTokens, Users};
+use patrolli::authz::{Action, Resource, UserTarget};
+use patrolli::db::authz::AuthorizationSnapshot;
+use patrolli::db::schema::{RefreshTokens, Users};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use serde::Deserialize;
 use std::sync::Arc;
-use tracing::{info, warn};
 use utoipa::ToSchema;
 
 #[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ChangePasswordRequest {
     #[schema(example = "password")]
     pub current_password: String,
@@ -51,7 +57,7 @@ pub async fn change_password(
     Extension(auth_user): Extension<AuthUser>,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<ResponseData<TokenResponse>, ResponseError> {
-    let AuthUser { user_id, username } = auth_user;
+    let user_id = auth_user.user_id;
 
     if payload.new_password.trim().is_empty() {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
@@ -67,58 +73,68 @@ pub async fn change_password(
 
     let mut conn = state.db_pool.get().await.ctx("get database connection")?;
 
-    let tx = conn.transaction().await.ctx("start transaction")?;
-
-    // reject users without a password and disabled users, whose access token can
-    // still be valid for a while and must not get them new tokens
+    let connection: &tokio_postgres::Client = &conn;
+    let snapshot = user_authorization(connection, user_id, &[]).await?;
+    let authorize = |snapshot: &AuthorizationSnapshot| {
+        require(
+            snapshot.actor(),
+            Action::UsersChangeOwnPassword,
+            Resource::User(UserTarget {
+                user_id,
+                role: snapshot.actor().role(),
+            }),
+        )
+    };
+    authorize(&snapshot)?;
     let (sql, values) = DbQuery::select()
-        .expr(Expr::col(Users::PasswordHash).is_null())
-        .column(Users::AdmStatus)
+        .column(Users::PasswordHash)
         .from(Users::Table)
         .and_where(Expr::col(Users::UserId).eq(user_id))
         .build_postgres(PostgresQueryBuilder);
-    let row = tx
-        .query_opt(sql.as_str(), &values.as_params())
+    let row = conn
+        .query_opt(&sql, &values.as_params())
         .await
-        .ctx("query password")?;
-    if row.as_ref().is_some_and(|row| row.get::<_, bool>(0)) {
-        return Err(ResponseError::from_status(StatusCode::FORBIDDEN)
+        .ctx("query password")?
+        .ok_or_else(invalid_credentials)?;
+    let stored_hash: Option<String> = row.get(0);
+    let stored_hash = stored_hash.ok_or_else(|| {
+        ResponseError::from_status(StatusCode::FORBIDDEN)
             .with_title("Not permitted")
-            .with_detail("This account has no password to change."));
+            .with_detail("This account has no password to change.")
+    })?;
+    let (sql, values) = DbQuery::select()
+        .expr(Expr::cust_with_values(
+            "crypt($1, $2) = $2",
+            [&payload.current_password, &stored_hash],
+        ))
+        .build_postgres(PostgresQueryBuilder);
+    let valid: bool = conn
+        .query_one(&sql, &values.as_params())
+        .await
+        .ctx("verify current password")?
+        .get(0);
+    if !valid {
+        return Err(invalid_credentials());
     }
-    if row.is_some_and(|row| row.get::<_, i16>(1) != AdmStatus::Enabled as i16) {
-        return Err(ResponseError::from_status(StatusCode::FORBIDDEN)
-            .with_title("Account is not active")
-            .with_detail("Contact an administrator to re-enable this account"));
-    }
+    let new_hash = hash_password(connection, &payload.new_password).await?;
 
-    // set the new password only if the current one matches
+    let tx = conn.transaction().await.ctx("start transaction")?;
+    lock_account_write(&tx, user_id, user_id, AccountWriteLock::Ordinary).await?;
+    let snapshot = user_authorization(&*tx, user_id, &[]).await?;
+    authorize(&snapshot)?;
     let (sql, values) = DbQuery::update()
         .table(Users::Table)
-        .value(
-            Users::PasswordHash,
-            Expr::cust_with_values(
-                "crypt($1, gen_salt('bf', 12))",
-                [payload.new_password.clone()],
-            ),
-        )
+        .value(Users::PasswordHash, new_hash)
         .value(Users::LastUpdated, Utc::now())
         .and_where(Expr::col(Users::UserId).eq(user_id))
-        .and_where(Expr::col(Users::PasswordHash).eq(Expr::cust_with_values(
-            "crypt($1, password_hash)",
-            [payload.current_password.clone()],
-        )))
+        .and_where(Expr::col(Users::PasswordHash).eq(stored_hash))
         .build_postgres(PostgresQueryBuilder);
     let updated = tx
-        .execute(sql.as_str(), &values.as_params())
+        .execute(&sql, &values.as_params())
         .await
         .ctx("update password")?;
-
     if updated == 0 {
-        warn!("password change rejected, current password incorrect");
-        return Err(ResponseError::from_status(StatusCode::UNAUTHORIZED)
-            .with_title("Invalid credentials")
-            .with_detail("Current password is incorrect"));
+        return Err(invalid_credentials());
     }
 
     // Log every session out, including this one. Access tokens already handed
@@ -132,12 +148,11 @@ pub async fn change_password(
         .ctx("revoke refresh tokens")?;
 
     // Re-issue for the caller, so changing your own password is not a logout.
-    let (access_token, refresh_token) = issue_pair(&tx, &state.jwt, user_id, &username)
+    let (access_token, refresh_token) = issue_pair(&tx, &state.jwt, user_id, &snapshot.username)
         .await
         .ctx("issue tokens")?;
 
     tx.commit().await.ctx("commit transaction")?;
-    info!("password changed, sessions revoked");
 
     Ok(
         ResponseData::from_status(StatusCode::OK).with_data(TokenResponse {
@@ -146,4 +161,10 @@ pub async fn change_password(
             expires_in: state.jwt.access_ttl_secs(),
         }),
     )
+}
+
+fn invalid_credentials() -> ResponseError {
+    ResponseError::from_status(StatusCode::UNAUTHORIZED)
+        .with_title("Invalid credentials")
+        .with_detail("Current password is incorrect or has changed")
 }

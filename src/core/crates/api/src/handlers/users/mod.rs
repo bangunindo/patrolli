@@ -18,14 +18,22 @@ pub use list_users::{UserOrderBy, list_users};
 pub use unlink_sso::unlink_sso;
 pub use update_user::update_user;
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::ResponseError;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource, UserTarget};
+use patrolli::db::authz::{AccountAuthorization, AuthorizationSnapshot, load_authorization};
+use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{AdmStatus, Roles, Users};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query};
 use sea_query_postgres::PostgresBinder;
-use utoipa::OpenApi;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
+use utoipa::{OpenApi, ToSchema};
+
+const DEFAULT_USER_ROLE_BUILTIN_KEY: &str = "member";
 
 /// `OidcSubject` is read only to fill `sso_linked`; the value itself is never returned.
 const USER_COLUMNS: [Users; 9] = [
@@ -86,14 +94,11 @@ fn row_to_user(row: &tokio_postgres::Row) -> anyhow::Result<User> {
     })
 }
 
-// Call before any other transaction SQL and keep the lock through deletion, disabling, or demotion.
+// Requires AccountWriteLock::Removal, held until commit; check only after authorization.
 async fn protect_last_enabled_superadmin(
     tx: &tokio_postgres::Transaction<'_>,
     user_id: uuid::Uuid,
 ) -> Result<(), ResponseError> {
-    tx.batch_execute("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
-        .await
-        .ctx("lock users")?;
     let (sql, values) = Query::select()
         .column((Users::Table, Users::UserId))
         .from(Users::Table)
@@ -119,8 +124,21 @@ async fn protect_last_enabled_superadmin(
     Ok(())
 }
 
-fn hash_password(password: String) -> Expr {
-    Expr::cust_with_values("crypt($1, gen_salt('bf', 12))", [password])
+pub(crate) async fn hash_password(
+    client: &impl tokio_postgres::GenericClient,
+    password: &str,
+) -> Result<String, ResponseError> {
+    let (sql, values) = Query::select()
+        .expr(Expr::cust_with_values(
+            "crypt($1, gen_salt('bf', 12))",
+            [password],
+        ))
+        .build_postgres(PostgresQueryBuilder);
+    Ok(client
+        .query_one(&sql, &values.as_params())
+        .await
+        .ctx("hash password")?
+        .get(0))
 }
 
 fn not_found(user_id: uuid::Uuid) -> ResponseError {
@@ -130,7 +148,7 @@ fn not_found(user_id: uuid::Uuid) -> ResponseError {
 }
 
 /// The outer email option distinguishes a hidden key from an authorized SQL NULL.
-#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct UserResponse {
     pub user_id: uuid::Uuid,
     pub username: String,
@@ -147,27 +165,26 @@ pub struct UserResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub sso_linked: Option<bool>,
-    #[serde(serialize_with = "patrolli::db::models::serialize_utc_as_local")]
+    #[serde(serialize_with = "serialize_utc_as_local")]
     pub last_updated: DateTime<Utc>,
 }
 
-fn require_users_view(actor: &patrolli::authz::Actor) -> Result<(), ResponseError> {
-    crate::authorization::require(
+fn require_users_view(actor: &Actor) -> Result<(), ResponseError> {
+    require(
         actor,
-        patrolli::authz::Action::UsersView,
-        patrolli::authz::Resource::User(patrolli::authz::UserTarget {
+        Action::UsersView,
+        Resource::User(UserTarget {
             user_id: actor.user_id(),
             role: actor.role(),
         }),
     )
 }
 
-async fn user_authorization(
+pub(crate) async fn user_authorization(
     client: &impl tokio_postgres::GenericClient,
     actor_id: uuid::Uuid,
     role_ids: &[uuid::Uuid],
-) -> Result<Box<patrolli::db::authz::AuthorizationSnapshot>, ResponseError> {
-    use patrolli::db::authz::{AccountAuthorization, load_authorization};
+) -> Result<Box<AuthorizationSnapshot>, ResponseError> {
     match load_authorization(client, actor_id, role_ids)
         .await
         .ctx("load user permissions")?
@@ -181,17 +198,16 @@ async fn user_authorization(
 
 async fn user_responses(
     client: &impl tokio_postgres::GenericClient,
-    snapshot: &patrolli::db::authz::AuthorizationSnapshot,
+    snapshot: &AuthorizationSnapshot,
     users: Vec<User>,
 ) -> Result<Vec<UserResponse>, ResponseError> {
-    use patrolli::authz::{Action, Resource, UserTarget};
     let role_ids: Vec<_> = users.iter().map(|user| user.role_id).collect();
     let (sql, values) = Query::select()
         .columns([Roles::RoleId, Roles::Name])
         .from(Roles::Table)
         .and_where(Expr::col(Roles::RoleId).is_in(role_ids))
         .build_postgres(PostgresQueryBuilder);
-    let names: std::collections::BTreeMap<uuid::Uuid, String> = client
+    let names: BTreeMap<uuid::Uuid, String> = client
         .query(&sql, &values.as_params())
         .await
         .ctx("query user role labels")?
@@ -230,4 +246,115 @@ async fn user_responses(
             })
         })
         .collect()
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum AccountWriteLock {
+    Ordinary,
+    Removal,
+}
+
+/// First transaction SQL. Never upgrade the table mode. All account and future
+/// role-definition writers must follow users table -> UUID rows -> definitions.
+pub(crate) async fn lock_account_write(
+    tx: &tokio_postgres::Transaction<'_>,
+    actor_id: uuid::Uuid,
+    target_id: uuid::Uuid,
+    mode: AccountWriteLock,
+) -> Result<(), ResponseError> {
+    tx.batch_execute(match mode {
+        AccountWriteLock::Ordinary => "LOCK TABLE users IN ROW EXCLUSIVE MODE",
+        AccountWriteLock::Removal => "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE",
+    })
+    .await
+    .ctx("lock account table")?;
+    let (sql, values) = Query::select()
+        .column(Users::UserId)
+        .from(Users::Table)
+        .and_where(Expr::col(Users::UserId).is_in([actor_id, target_id]))
+        .order_by(Users::UserId, sea_query::Order::Asc)
+        .lock(sea_query::LockType::Update)
+        .build_postgres(PostgresQueryBuilder);
+    tx.query(&sql, &values.as_params())
+        .await
+        .ctx("lock account rows")?;
+    tx.batch_execute("LOCK TABLE administration_levels IN SHARE MODE; LOCK TABLE roles IN SHARE MODE; LOCK TABLE role_permissions IN SHARE MODE")
+        .await.ctx("lock authorization definitions")?;
+    Ok(())
+}
+
+pub(crate) async fn read_user(
+    client: &impl tokio_postgres::GenericClient,
+    user_id: uuid::Uuid,
+) -> Result<User, ResponseError> {
+    let (sql, values) = Query::select()
+        .columns(USER_COLUMNS)
+        .from(Users::Table)
+        .and_where(Expr::col(Users::UserId).eq(user_id))
+        .build_postgres(PostgresQueryBuilder);
+    let row = client
+        .query_opt(&sql, &values.as_params())
+        .await
+        .ctx("query user")?
+        .ok_or_else(|| not_found(user_id))?;
+    row_to_user(&row).ctx("parse user")
+}
+
+impl User {
+    pub(crate) fn target<'a>(
+        &self,
+        snapshot: &'a AuthorizationSnapshot,
+    ) -> Result<UserTarget<'a>, ResponseError> {
+        Ok(UserTarget {
+            user_id: self.user_id,
+            role: snapshot
+                .role(self.role_id)
+                .ok_or_else(|| anyhow::anyhow!("user role is missing"))
+                .ctx("resolve user role")?,
+        })
+    }
+}
+
+fn forbidden() -> ResponseError {
+    ResponseError::from_status(StatusCode::FORBIDDEN)
+        .with_title("Forbidden")
+        .with_detail("You do not have permission to perform this action.")
+}
+
+fn require_create(
+    snapshot: &AuthorizationSnapshot,
+    role_id: uuid::Uuid,
+) -> Result<(), ResponseError> {
+    let role = snapshot
+        .role(role_id)
+        .ok_or_else(|| anyhow::anyhow!("destination role is missing"))
+        .ctx("resolve destination role")?;
+    if snapshot.actor().can_create_user(role) {
+        Ok(())
+    } else {
+        Err(forbidden())
+    }
+}
+
+async fn default_role_id(
+    client: &impl tokio_postgres::GenericClient,
+) -> Result<uuid::Uuid, ResponseError> {
+    let (sql, values) = Query::select()
+        .column(Roles::RoleId)
+        .from(Roles::Table)
+        .and_where(Expr::col(Roles::BuiltinKey).eq(DEFAULT_USER_ROLE_BUILTIN_KEY))
+        .build_postgres(PostgresQueryBuilder);
+    Ok(client
+        .query_one(&sql, &values.as_params())
+        .await
+        .ctx("query default user role")?
+        .get(0))
+}
+
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }

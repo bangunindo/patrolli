@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::handlers::users::{require_users_view, user_authorization};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{Extension, extract::State};
+use patrolli::authz::{Action, Actor, Scope};
 use patrolli::db::schema::{AdmStatus, Users};
 use sea_query::{Asterisk, Expr, ExprTrait, Func, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -39,9 +41,9 @@ pub struct UserSummaryResponse {
 )]
 pub async fn get_user_summary(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<patrolli::authz::Actor>,
+    Extension(actor): Extension<Actor>,
 ) -> Result<ResponseData<UserSummaryResponse>, ResponseError> {
-    super::require_users_view(&actor)?;
+    require_users_view(&actor)?;
     // count users, sso users and disabled users
     let (sql, values) = DbQuery::select()
         .expr(Func::count(Expr::col(Asterisk)))
@@ -64,8 +66,8 @@ pub async fn get_user_summary(
         .start()
         .await
         .ctx("start user read snapshot")?;
-    let snapshot = super::user_authorization(&*tx, actor.user_id(), &[]).await?;
-    super::require_users_view(snapshot.actor())?;
+    let snapshot = user_authorization(&*tx, actor.user_id(), &[]).await?;
+    require_users_view(snapshot.actor())?;
     // Only an explicit all-population grant can disclose the aggregate.
     let all_sso = snapshot
         .actor()
@@ -73,10 +75,7 @@ pub async fn get_user_summary(
         .definition()
         .permissions
         .iter()
-        .any(|grant| {
-            grant.action == patrolli::authz::Action::UsersViewSso
-                && grant.scope == patrolli::authz::Scope::All
-        });
+        .any(|grant| grant.action == Action::UsersViewSso && grant.scope == Scope::All);
     let row = tx
         .query_one(sql.as_str(), &values.as_params())
         .await

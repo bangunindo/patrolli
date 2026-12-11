@@ -2,17 +2,24 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
-use crate::handlers::users::{not_found, protect_last_enabled_superadmin};
+use crate::handlers::users::{
+    AccountWriteLock, lock_account_write, not_found, protect_last_enabled_superadmin, read_user,
+    user_authorization,
+};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::{
+    Extension,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::Users;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
-use tracing::info;
 use uuid::Uuid;
 
 type DeleteUserResponse = ();
@@ -26,6 +33,7 @@ type DeleteUserResponse = ();
     ),
     responses(
         (status = 204, description = "User deleted", body = ResponseData<DeleteUserResponse>),
+        (status = 403, description = "Forbidden", body = ResponseError),
         (status = 404, description = "User not found", body = ResponseError),
         (status = 409, description = "Cannot delete the last enabled Superadmin", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -37,6 +45,7 @@ type DeleteUserResponse = ();
 )]
 pub async fn delete_user(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(user_id): Path<Uuid>,
 ) -> Result<ResponseData<DeleteUserResponse>, ResponseError> {
     // delete user, its refresh tokens go with it
@@ -47,6 +56,14 @@ pub async fn delete_user(
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start transaction")?;
+    lock_account_write(&tx, actor.user_id(), user_id, AccountWriteLock::Removal).await?;
+    let target = read_user(&*tx, user_id).await?;
+    let snapshot = user_authorization(&*tx, actor.user_id(), &[target.role_id]).await?;
+    require(
+        snapshot.actor(),
+        Action::UsersDelete,
+        Resource::User(target.target(&snapshot)?),
+    )?;
     protect_last_enabled_superadmin(&tx, user_id).await?;
     let deleted = tx
         .execute(sql.as_str(), &values.as_params())
@@ -56,7 +73,6 @@ pub async fn delete_user(
         return Err(not_found(user_id));
     }
     tx.commit().await.ctx("commit transaction")?;
-    info!(target_user_id = %user_id, "user deleted");
 
     Ok(ResponseData::from_status(StatusCode::NO_CONTENT))
 }

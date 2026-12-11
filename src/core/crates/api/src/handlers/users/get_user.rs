@@ -3,7 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
-use crate::handlers::users::{USER_COLUMNS, not_found, row_to_user};
+use crate::handlers::users::{
+    USER_COLUMNS, UserResponse, not_found, require_users_view, row_to_user, user_authorization,
+    user_responses,
+};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
@@ -11,13 +14,18 @@ use axum::{
     Extension,
     extract::{Path, State},
 };
+use patrolli::authz::Actor;
 use patrolli::db::schema::Users;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
+use serde::Serialize;
 use std::sync::Arc;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
-pub type GetUserResponse = super::UserResponse;
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(transparent)]
+pub struct GetUserResponse(pub UserResponse);
 
 /// Get a user by ID
 #[utoipa::path(
@@ -39,10 +47,10 @@ pub type GetUserResponse = super::UserResponse;
 )]
 pub async fn get_user(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<patrolli::authz::Actor>,
+    Extension(actor): Extension<Actor>,
     Path(user_id): Path<Uuid>,
 ) -> Result<ResponseData<GetUserResponse>, ResponseError> {
-    super::require_users_view(&actor)?;
+    require_users_view(&actor)?;
     let (sql, values) = DbQuery::select()
         .columns(USER_COLUMNS)
         .from(Users::Table)
@@ -64,11 +72,9 @@ pub async fn get_user(
         .ok_or_else(|| not_found(user_id))?;
     let user = row_to_user(&row).ctx("parse user")?;
 
-    let snapshot = super::user_authorization(&*tx, actor.user_id(), &[user.role_id]).await?;
-    super::require_users_view(snapshot.actor())?;
-    let response = super::user_responses(&*tx, &snapshot, vec![user])
-        .await?
-        .remove(0);
+    let snapshot = user_authorization(&*tx, actor.user_id(), &[user.role_id]).await?;
+    require_users_view(snapshot.actor())?;
+    let response = user_responses(&*tx, &snapshot, vec![user]).await?.remove(0);
     tx.commit().await.ctx("finish user read snapshot")?;
-    Ok(ResponseData::from_status(StatusCode::OK).with_data(response))
+    Ok(ResponseData::from_status(StatusCode::OK).with_data(GetUserResponse(response)))
 }
