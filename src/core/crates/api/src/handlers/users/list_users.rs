@@ -7,13 +7,11 @@ use crate::error::ApiResultExt;
 use crate::handlers::users::{USER_COLUMNS, User, row_to_user};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::State;
 use axum::http::StatusCode;
+use axum::{Extension, extract::State};
 use axum_extra::extract::Query as ApiQuery;
-use chrono::{DateTime, Utc};
-use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::generate_count_query;
-use patrolli::db::schema::{AdmStatus, Users};
+use patrolli::db::schema::Users;
 use sea_query::extension::postgres::PgExpr;
 use sea_query::{
     ColumnRef, Expr, ExprTrait, IntoColumnRef, PostgresQueryBuilder, Query as DbQuery,
@@ -26,6 +24,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
 pub struct ListUserRequest {
     pub user_ids: Option<Vec<Uuid>>,
     pub username: Option<String>,
@@ -65,34 +64,7 @@ impl From<UserOrderBy> for ColumnRef {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct ListUserResponseInner {
-    pub user_id: Uuid,
-    pub username: String,
-    pub display_name: Option<String>,
-    pub email: Option<String>,
-    #[schema(value_type = i16)]
-    pub adm_status: AdmStatus,
-    pub allow_sso: bool,
-    pub sso_linked: bool,
-    #[serde(serialize_with = "serialize_utc_as_local")]
-    pub last_updated: DateTime<Utc>,
-}
-
-impl From<User> for ListUserResponseInner {
-    fn from(user: User) -> Self {
-        Self {
-            user_id: user.user_id,
-            username: user.username,
-            display_name: user.display_name,
-            email: user.email,
-            adm_status: user.adm_status,
-            allow_sso: user.allow_sso,
-            sso_linked: user.sso_linked,
-            last_updated: user.last_updated,
-        }
-    }
-}
+pub type ListUserResponseInner = super::UserResponse;
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ListUserResponse {
@@ -107,6 +79,8 @@ pub struct ListUserResponse {
     params(ListUserRequest),
     responses(
         (status = 200, description = "List of users", body = ResponseData<ListUserResponse>),
+        (status = 400, description = "Unsupported query or invalid input", body = ResponseError),
+        (status = 403, description = "Forbidden", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "users",
@@ -116,9 +90,18 @@ pub struct ListUserResponse {
 )]
 pub async fn list_users(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<patrolli::authz::Actor>,
     ApiQuery(params): ApiQuery<ListUserRequest>,
 ) -> Result<ResponseData<ListUserResponse>, ResponseError> {
-    let client = state.db_pool.get().await.ctx("get database connection")?;
+    super::require_users_view(&actor)?;
+    let mut client = state.db_pool.get().await.ctx("get database connection")?;
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .ctx("start user read snapshot")?;
 
     // list users, filtered
     let mut query = DbQuery::select();
@@ -138,7 +121,7 @@ pub async fn list_users(
     query.limit(params.limit).offset(params.offset);
 
     let (sql, values) = query.build_postgres(PostgresQueryBuilder);
-    let rows = client
+    let rows = tx
         .query(sql.as_str(), &values.as_params())
         .await
         .ctx("execute query")?;
@@ -147,18 +130,21 @@ pub async fn list_users(
         .iter()
         .map(row_to_user)
         .collect::<Result<Vec<User>, _>>()
-        .ctx("parse users")?
-        .into_iter()
-        .map(ListUserResponseInner::from)
-        .collect();
+        .ctx("parse users")?;
+    let role_ids: Vec<_> = users.iter().map(|user| user.role_id).collect();
+    let snapshot = super::user_authorization(&*tx, actor.user_id(), &role_ids).await?;
+    super::require_users_view(snapshot.actor())?;
+    let users = super::user_responses(&*tx, &snapshot, users).await?;
 
     // count all matches, ignoring limit and offset
     let (sql, values) = total_query.build_postgres(PostgresQueryBuilder);
-    let total: i64 = client
-        .query_one_scalar(sql.as_str(), &values.as_params())
+    let total: i64 = tx
+        .query_one(sql.as_str(), &values.as_params())
         .await
-        .ctx("execute total count query")?;
+        .ctx("execute total count query")?
+        .get(0);
 
+    tx.commit().await.ctx("finish user read snapshot")?;
     Ok(
         ResponseData::from_status(StatusCode::OK).with_data(ListUserResponse {
             users,

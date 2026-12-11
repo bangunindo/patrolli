@@ -42,6 +42,7 @@ actions! {
     PipelinesCapture => "pipelines:capture",
     UsersView => "users:view",
     UsersViewEmail => "users:view_email",
+    UsersViewSso => "users:view_sso",
     UsersEditSelf => "users:edit_self",
     UsersChangeOwnPassword => "users:change_own_password",
     UsersCreate => "users:create",
@@ -73,6 +74,7 @@ impl Action {
         match self {
             UsersView
             | UsersViewEmail
+            | UsersViewSso
             | UsersEditSelf
             | UsersChangeOwnPassword
             | UsersEdit
@@ -102,7 +104,7 @@ impl Action {
         use Scope::*;
         match self {
             UsersEditSelf | UsersChangeOwnPassword => matches!(scope, SelfOnly),
-            UsersViewEmail => matches!(scope, All | SelfOnly),
+            UsersViewEmail | UsersViewSso => matches!(scope, All | SelfOnly),
             UsersEdit | UsersResetPassword | UsersSetStatus | UsersManageSso | UsersDelete
             | RolesCreate | RolesEdit | RolesDelete => {
                 matches!(scope, All | BelowActor | AtOrBelowActor)

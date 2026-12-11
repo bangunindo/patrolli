@@ -76,6 +76,8 @@ JOIN (VALUES
     ('users:view', 'all', ARRAY['member', 'operator', 'admin', 'superadmin']),
     ('users:view_email', 'self', ARRAY['member', 'operator']),
     ('users:view_email', 'all', ARRAY['admin', 'superadmin']),
+    ('users:view_sso', 'self', ARRAY['member', 'operator']),
+    ('users:view_sso', 'all', ARRAY['admin', 'superadmin']),
     ('users:edit_self', 'self', ARRAY['member', 'operator', 'admin', 'superadmin']),
     ('users:change_own_password', 'self', ARRAY['member', 'operator', 'admin', 'superadmin']),
     ('users:create', 'all', ARRAY['admin', 'superadmin']),

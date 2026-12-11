@@ -74,6 +74,7 @@ fn definitions_reject_unknown_fixed_and_incompatible_scopes() {
     for (action, scope) in [
         (Action::ConfigEdit, Scope::SelfOnly),
         (Action::UsersViewEmail, Scope::BelowActor),
+        (Action::UsersViewSso, Scope::BelowActor),
     ] {
         assert!(matches!(
             Role::validate(definition(STANDARD, [(action, scope)]), &levels()),
@@ -349,11 +350,12 @@ fn pipeline_access_is_independent_of_cluster_role_and_has_no_public_fallback() {
 }
 
 #[test]
-fn email_self_service_and_management_are_separate_scopes() {
+fn private_fields_and_management_have_separate_scopes() {
     let member_role = role(
         STANDARD,
         [
             (Action::UsersViewEmail, Scope::SelfOnly),
+            (Action::UsersViewSso, Scope::SelfOnly),
             (Action::UsersEditSelf, Scope::SelfOnly),
         ],
     );
@@ -368,9 +370,20 @@ fn email_self_service_and_management_are_separate_scopes() {
     });
     assert!(member.allows(Action::UsersViewEmail, own));
     assert!(!member.allows(Action::UsersViewEmail, other));
+    assert!(member.allows(Action::UsersViewSso, own));
+    assert!(!member.allows(Action::UsersViewSso, other));
+    assert!(!member.allows(Action::UsersManageSso, own));
     assert!(member.allows(Action::UsersEditSelf, own));
     assert!(!member.allows(Action::UsersEdit, own));
-    let reader = actor(role(ADMIN, [(Action::UsersViewEmail, Scope::All)]));
+    let reader = actor(role(
+        ADMIN,
+        [
+            (Action::UsersViewEmail, Scope::All),
+            (Action::UsersViewSso, Scope::All),
+        ],
+    ));
     assert!(reader.allows(Action::UsersViewEmail, other));
     assert!(!reader.allows(Action::UsersEdit, other));
+    assert!(reader.allows(Action::UsersViewSso, other));
+    assert!(!reader.allows(Action::UsersManageSso, other));
 }

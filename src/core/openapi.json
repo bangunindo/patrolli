@@ -5270,6 +5270,26 @@
               }
             }
           },
+          "400": {
+            "description": "Unsupported query or invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -5371,6 +5391,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -5414,7 +5444,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResponseData_GetUserResponse"
+                  "$ref": "#/components/schemas/ResponseData_UserResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -8358,52 +8398,6 @@
           }
         }
       },
-      "GetUserResponse": {
-        "type": "object",
-        "required": [
-          "user_id",
-          "username",
-          "adm_status",
-          "allow_sso",
-          "sso_linked",
-          "last_updated"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "allow_sso": {
-            "type": "boolean"
-          },
-          "display_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "last_updated": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "sso_linked": {
-            "type": "boolean"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "username": {
-            "type": "string"
-          }
-        }
-      },
       "Graph": {
         "type": "object",
         "required": [
@@ -10830,54 +10824,8 @@
           "users": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ListUserResponseInner"
+              "$ref": "#/components/schemas/UserResponse"
             }
-          }
-        }
-      },
-      "ListUserResponseInner": {
-        "type": "object",
-        "required": [
-          "user_id",
-          "username",
-          "adm_status",
-          "allow_sso",
-          "sso_linked",
-          "last_updated"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "allow_sso": {
-            "type": "boolean"
-          },
-          "display_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "last_updated": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "sso_linked": {
-            "type": "boolean"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "username": {
-            "type": "string"
           }
         }
       },
@@ -13387,71 +13335,6 @@
           }
         }
       },
-      "ResponseData_GetUserResponse": {
-        "type": "object",
-        "description": "Successful response",
-        "required": [
-          "status_code",
-          "success"
-        ],
-        "properties": {
-          "data": {
-            "type": "object",
-            "required": [
-              "user_id",
-              "username",
-              "adm_status",
-              "allow_sso",
-              "sso_linked",
-              "last_updated"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "allow_sso": {
-                "type": "boolean"
-              },
-              "display_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "email": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "last_updated": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "sso_linked": {
-                "type": "boolean"
-              },
-              "user_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "username": {
-                "type": "string"
-              }
-            }
-          },
-          "status_code": {
-            "type": "integer",
-            "format": "int32",
-            "example": 200,
-            "minimum": 0
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
       "ResponseData_Graph": {
         "type": "object",
         "description": "Successful response",
@@ -14181,7 +14064,7 @@
               "users": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/ListUserResponseInner"
+                  "$ref": "#/components/schemas/UserResponse"
                 }
               }
             }
@@ -15144,6 +15027,79 @@
           }
         }
       },
+      "ResponseData_UserResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "The outer email option distinguishes a hidden key from an authorized SQL NULL.",
+            "required": [
+              "user_id",
+              "username",
+              "role_id",
+              "role_name",
+              "adm_status",
+              "last_updated"
+            ],
+            "properties": {
+              "adm_status": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "allow_sso": {
+                "type": "boolean"
+              },
+              "display_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_updated": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "role_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "role_name": {
+                "type": "string"
+              },
+              "sso_linked": {
+                "type": "boolean"
+              },
+              "user_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "username": {
+                "type": "string"
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ResponseData_UserSummaryResponse": {
         "type": "object",
         "description": "Successful response",
@@ -15156,7 +15112,6 @@
             "type": "object",
             "required": [
               "total",
-              "allow_sso",
               "disabled"
             ],
             "properties": {
@@ -17089,11 +17044,64 @@
           "last_updated"
         ]
       },
+      "UserResponse": {
+        "type": "object",
+        "description": "The outer email option distinguishes a hidden key from an authorized SQL NULL.",
+        "required": [
+          "user_id",
+          "username",
+          "role_id",
+          "role_name",
+          "adm_status",
+          "last_updated"
+        ],
+        "properties": {
+          "adm_status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "allow_sso": {
+            "type": "boolean"
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_updated": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "sso_linked": {
+            "type": "boolean"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "UserSummaryResponse": {
         "type": "object",
         "required": [
           "total",
-          "allow_sso",
           "disabled"
         ],
         "properties": {
