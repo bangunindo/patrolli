@@ -10599,6 +10599,15 @@
           "attribute_key": {
             "type": "string"
           },
+          "length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Maximum matched Unicode characters to mask when preserve_length is enabled.\nOmit to mask the entire match; any remaining characters are kept.",
+            "minimum": 1
+          },
           "mask_with": {
             "$ref": "#/components/schemas/MaskValue",
             "description": "A literal, typed replacement; strings are never interpreted as templates."

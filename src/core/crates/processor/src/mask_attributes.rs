@@ -85,7 +85,15 @@ fn mask_text(value: &str, config: &MaskAttributes) -> Option<String> {
     };
     let render = |text: &str| {
         if config.preserve_length {
-            replacement.repeat(text.chars().count())
+            let end = text
+                .char_indices()
+                .nth(config.length.unwrap_or(usize::MAX))
+                .map_or(text.len(), |(index, _)| index);
+            format!(
+                "{}{}",
+                replacement.repeat(text[..end].chars().count()),
+                &text[end..]
+            )
         } else {
             replacement.clone()
         }
@@ -188,6 +196,32 @@ mod tests {
             let config = config(json!({"operation": "partial", "value_regex": pattern}));
             assert!(mask_text(input, &config).is_none());
         }
+    }
+
+    #[test]
+    fn length_limits_masked_characters_and_keeps_the_remainder() {
+        for (input, length, expected) in [
+            ("john", 3, "j***"),
+            ("john", 2, "j**n"),
+            ("john", 1, "j*hn"),
+            ("john", 10, "j***"),
+            ("j秘密🔒n", 2, "j**🔒n"),
+        ] {
+            let config = config(json!({"operation": "partial", "value_regex": "^.(.*)$",
+                "preserve_length": true, "length": length}));
+            assert_eq!(mask_text(input, &config).as_deref(), Some(expected));
+        }
+        let full = config(json!({"preserve_length": true, "length": 2}));
+        assert_eq!(mask_text("john", &full).as_deref(), Some("**hn"));
+        let literal = config(json!({"operation": "partial", "value_regex": "^.(.*)$",
+            "preserve_length": false, "length": 2, "mask_with": "[REDACTED]"}));
+        assert_eq!(mask_text("john", &literal).as_deref(), Some("j[REDACTED]"));
+        let repeated = config(json!({"operation": "partial", "value_regex": "x=(\\w+)",
+            "preserve_length": true, "length": 2}));
+        assert_eq!(
+            mask_text("x=abc x=de", &repeated).as_deref(),
+            Some("x=**c x=**")
+        );
     }
 
     #[test]

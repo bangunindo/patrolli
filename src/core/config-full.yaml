@@ -1037,6 +1037,7 @@ processors:
   #     operation: partial             # partial | full
   #     value_regex: '^[^@\s]([^@\s]*)@' # partial only: mask capture groups
   #     preserve_length: true          # repeat one Unicode character per input character
+  #     length: 2                      # optional: mask at most 2 characters per match; keep the rest
   #     mask_with: '*'                 # full without preserve_length also accepts null, 2, ''
 
   # BEGIN attribute_collect example
