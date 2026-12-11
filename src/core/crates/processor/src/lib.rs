@@ -9,6 +9,7 @@ mod attribute_filter;
 mod attribute_lookup;
 mod attribute_transform;
 mod dns_lookup;
+mod mask_attributes;
 pub mod preview;
 #[cfg(test)]
 mod test_alloc;
@@ -263,6 +264,11 @@ impl Worker {
         let pl_len = pl.num_items() as u64;
         match &processor.config {
             Config::Null => {
+                self.log_node(step, n.elapsed(), pl_len, None, None);
+                Some(pl)
+            }
+            Config::MaskAttributes(config) => {
+                let (pl, _skipped) = mask_attributes::mask_attributes(pl, config);
                 self.log_node(step, n.elapsed(), pl_len, None, None);
                 Some(pl)
             }
