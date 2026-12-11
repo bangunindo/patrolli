@@ -18,6 +18,11 @@ pub struct MaskAttributes {
     pub operation: MaskOperation,
     #[serde(default)]
     pub preserve_length: bool,
+    /// Maximum matched Unicode characters to mask when preserve_length is enabled.
+    /// Omit to mask the entire match; any remaining characters are kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 1)]
+    pub length: Option<usize>,
     /// A literal, typed replacement; strings are never interpreted as templates.
     pub mask_with: MaskValue,
     /// Partial masking replaces all capture groups, or the whole match when
@@ -102,6 +107,9 @@ impl MaskAttributes {
         {
             bail!("mask_with must contain exactly one character when preserve_length is enabled");
         }
+        if self.length == Some(0) {
+            bail!("length must be greater than zero");
+        }
         if matches!(self.mask_with, MaskValue::Double(v) if !v.is_finite()) {
             bail!("mask_with must be a finite number");
         }
@@ -151,6 +159,16 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&json!("mask_with"))
+        );
+        assert_eq!(
+            config["properties"]["length"]["minimum"].as_f64(),
+            Some(1.0)
+        );
+        assert!(
+            !config["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("length"))
         );
     }
 
@@ -212,10 +230,14 @@ mod tests {
             ),
             (json!({"mask_with": {"x": 1}}), "string, number, or null"),
             (json!({"mask_with": true}), "string, number, or null"),
+            (json!({"preserve_length": true, "length": 0}), "length"),
+            (json!({"preserve_length": true, "length": -1}), "usize"),
         ] {
             let error = config(extra).unwrap_err().to_string();
             assert!(error.contains(message), "{error}");
         }
         config(json!({"preserve_length": true, "mask_with": "🔒"})).unwrap();
+        let bounded = config(json!({"preserve_length": true, "length": 2})).unwrap();
+        assert_eq!(bounded.to_json_value().unwrap()["length"], 2);
     }
 }
