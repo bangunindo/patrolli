@@ -16,7 +16,6 @@ interface Props {
 	multiple?: boolean
 	required?: boolean
 	disabled?: boolean
-	clearable?: boolean
 	error?: string | string[]
 	rules?: string[]
 }
@@ -28,7 +27,6 @@ const props = withDefaults(defineProps<Props>(), {
 	multiple: false,
 	required: false,
 	disabled: false,
-	clearable: false,
 	error: '',
 	rules: () => []
 })
@@ -74,7 +72,6 @@ watch(
 		:multiple="props.multiple"
 		:required="props.required"
 		:disabled="props.disabled"
-		:clearable="props.clearable"
 		:error="props.error"
 		:rules="props.rules"
 		label-key="label"

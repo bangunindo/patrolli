@@ -2,6 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {
+	findClusterInList,
+	normalizeClusterParam,
+	type RawClusterParam,
+	resolveClusterFromList,
+	resolveValidCluster
+} from '@/app/helpers/cluster.helper'
 import { useAppStore } from '@/stores/app.store'
 import { getActivePinia } from 'pinia'
 import { formatClusterOptions } from '@/app/api/clusters.api'
@@ -52,9 +59,6 @@ export default {
 
 	getDefaultClusterValue() {
 		const clusters = this.getBaseURLs()
-		if (clusters.length === 1 && clusters[0]?.value) {
-			return clusters[0].value
-		}
 		let globalClusterURL: string | null | undefined = undefined
 		if (getActivePinia()) {
 			try {
@@ -64,67 +68,40 @@ export default {
 				// Pinia store not initialized yet
 			}
 		}
-		const defaultURLs = globalClusterURL ?? clusters[0]?.value
-
-		return defaultURLs
-	},
-
-	normalizeClusterParam(value?: string | (string | null)[] | null): string | undefined {
-		if (value === undefined || value === null) return undefined
-		if (Array.isArray(value)) {
-			const first = value.find(
-				(item): item is string => typeof item === 'string' && item.trim() !== ''
-			)
-			return first?.trim()
+		if (clusters.length > 0) {
+			return resolveValidCluster(globalClusterURL, clusters) ?? undefined
 		}
-		if (typeof value !== 'string') return undefined
-		const trimmed = value.trim()
-		return trimmed || undefined
+		return globalClusterURL ?? undefined
 	},
 
-	getClusterName(clusterURL?: string | (string | null)[] | null) {
+	getDefaultClusterDisplay(fallback = '-'): string {
+		const activeUrl = this.getDefaultClusterValue()
+		return activeUrl ? this.getClusterName(activeUrl) || activeUrl : fallback
+	},
+
+	normalizeClusterParam(value?: RawClusterParam): string | undefined {
+		return normalizeClusterParam(value)
+	},
+
+	getClusterName(clusterURL?: RawClusterParam) {
 		const normalized = this.normalizeClusterParam(clusterURL)
 		if (!normalized) return ''
-		const clusters = this.getBaseURLs()
 		const cleanKey = normalized.replace(/^\//, '')
-		const matched = clusters.find(
-			(c) =>
-				c.value === normalized ||
-				c.value === cleanKey ||
-				c.name === normalized ||
-				c.name === cleanKey ||
-				c.alias === normalized ||
-				c.alias === cleanKey
-		)
+		const matched = findClusterInList(normalized, this.getBaseURLs())
 		return matched?.name ?? matched?.label ?? cleanKey
 	},
 
-	resolveClusterValue(clusterName?: string | (string | null)[] | null): string | null {
-		const normalized = this.normalizeClusterParam(clusterName)
-		if (!normalized) return null
-		const clusters = this.getBaseURLs()
-		const cleanKey = normalized.replace(/^\//, '')
-		const matched = clusters.find(
-			(c) =>
-				c.name === normalized ||
-				c.name === cleanKey ||
-				c.alias === normalized ||
-				c.alias === cleanKey ||
-				c.label === normalized ||
-				c.label === cleanKey ||
-				c.value === normalized ||
-				c.value === cleanKey
-		)
-		return matched?.value ?? null
+	resolveClusterValue(clusterName?: RawClusterParam): string | null {
+		return resolveClusterFromList(clusterName, this.getBaseURLs())
 	},
 
-	getClusterValue(clusterName?: string | (string | null)[] | null) {
+	getClusterValue(clusterName?: RawClusterParam) {
 		const normalized = this.normalizeClusterParam(clusterName)
 		if (!normalized) return ''
 		return this.resolveClusterValue(normalized) ?? normalized
 	},
 
-	getClusterUrls(clusterName?: string | (string | null)[] | null): string[] | undefined {
+	getClusterUrls(clusterName?: RawClusterParam): string[] | undefined {
 		const available = this.getBaseURLs()
 		if (available.length > 0) {
 			const resolved = this.resolveClusterValue(clusterName)
@@ -134,10 +111,9 @@ export default {
 		return clusterUrl ? [clusterUrl] : undefined
 	},
 
-	resolveClusterBffPrefix(rawCluster?: string | (string | null)[] | null): string {
+	resolveClusterBffPrefix(rawCluster?: RawClusterParam): string {
 		const normalized = this.normalizeClusterParam(rawCluster)
-		const fallback =
-			normalized || this.getDefaultClusterValue() || this.getBaseURLs()[0]?.value || ''
+		const fallback = normalized || this.getDefaultClusterValue() || ''
 		const trimmed = String(fallback).trim()
 		if (!trimmed) return ''
 

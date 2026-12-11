@@ -6,7 +6,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { storeToRefs } from 'pinia'
 import {
 	getProcessorModuleBadgeClass,
 	mapProcessorsForPreviewDraft,
@@ -31,7 +30,6 @@ interface ICapturedRecord {
 
 const store = usePipelineBuildStore()
 const appStore = useAppStore()
-const { activeClusterURL } = storeToRefs(appStore)
 
 const modalState = computed(() => store.previewDataModal)
 const isOpen = computed(() => modalState.value.isOpen)
@@ -136,8 +134,6 @@ function handleWebSocketError(data: any) {
 function resolveClusterBffPrefix(): string {
 	const detailData = store.pipelineDetail as any
 	const graphData = store.canvasGraph as any
-	const baseClusters = appHelper.getBaseURLs()
-	const firstCluster = baseClusters[0]?.value || baseClusters[0]?.name || ''
 
 	const rawCluster = String(
 		store.clusterUrl ||
@@ -147,9 +143,7 @@ function resolveClusterBffPrefix(): string {
 			detailData?.canvases?.[0]?.cluster_name ||
 			graphData?.cluster_url ||
 			graphData?.cluster_name ||
-			activeClusterURL.value ||
 			appHelper.getDefaultClusterValue() ||
-			firstCluster ||
 			''
 	).trim()
 
@@ -529,11 +523,9 @@ function getStatusBadgeClass(statusType: string) {
 			class="w-full max-w-[1240px] h-[85vh] bg-white dark:bg-slate-900 rounded-[16px] border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
 			@click="activeMenuProcessorId = null"
 		>
-			<!-- Modal Header -->
 			<div
 				class="flex items-center justify-between px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0"
 			>
-				<!-- Left: Title & Status Badge -->
 				<div class="flex items-center gap-3">
 					<div class="flex items-center gap-2">
 						<svg
@@ -581,7 +573,6 @@ function getStatusBadgeClass(statusType: string) {
 						</span>
 					</div>
 
-					<!-- Pooling Status Badge matching Figma -->
 					<div
 						:class="[
 							'px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 transition-colors',
@@ -604,7 +595,6 @@ function getStatusBadgeClass(statusType: string) {
 					</div>
 				</div>
 
-				<!-- Right: Stop After Config & Controls -->
 				<div class="flex items-center gap-3">
 					<div
 						class="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300"
@@ -621,7 +611,6 @@ function getStatusBadgeClass(statusType: string) {
 						<span>Seconds</span>
 					</div>
 
-					<!-- Stop Button -->
 					<button
 						type="button"
 						class="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
@@ -650,7 +639,6 @@ function getStatusBadgeClass(statusType: string) {
 						</svg>
 					</button>
 
-					<!-- Refresh Button -->
 					<button
 						type="button"
 						class="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
@@ -676,7 +664,6 @@ function getStatusBadgeClass(statusType: string) {
 
 					<div class="w-px h-5 bg-slate-200 dark:bg-slate-700" />
 
-					<!-- Close Modal -->
 					<button
 						type="button"
 						class="w-7 h-7 flex items-center justify-center rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
@@ -688,9 +675,7 @@ function getStatusBadgeClass(statusType: string) {
 				</div>
 			</div>
 
-			<!-- Modal Body: 3-Column Layout -->
 			<div class="flex-1 flex overflow-hidden">
-				<!-- Column 1: Record Before -->
 				<div
 					class="w-1/3 flex flex-col border-r border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900"
 				>
@@ -717,9 +702,7 @@ function getStatusBadgeClass(statusType: string) {
 						</span>
 					</div>
 
-					<!-- Column 1 Content -->
 					<div class="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
-						<!-- 1. Loading State -->
 						<div
 							v-if="isPooling && capturedRecords.length === 0"
 							class="h-full flex flex-col items-center justify-center p-6 text-center text-slate-400"
@@ -735,7 +718,6 @@ function getStatusBadgeClass(statusType: string) {
 							</div>
 						</div>
 
-						<!-- 2. Data Not Found State matching Figma -->
 						<div
 							v-else-if="!isPooling && capturedRecords.length === 0"
 							class="h-full flex flex-col items-center justify-center p-6 text-center"
@@ -766,7 +748,6 @@ function getStatusBadgeClass(statusType: string) {
 							</div>
 						</div>
 
-						<!-- 3. List View Mode matching Figma #2778:140500 -->
 						<template v-else-if="viewMode === 'list'">
 							<div
 								v-for="(rec, idx) in capturedRecords"
@@ -805,7 +786,6 @@ function getStatusBadgeClass(statusType: string) {
 							</div>
 						</template>
 
-						<!-- 4. Detail View Mode matching Figma #2778:140755 -->
 						<div
 							v-else
 							class="h-full bg-slate-50 dark:bg-slate-950 rounded-lg p-3 text-xs font-mono text-[#0284C7] dark:text-sky-300 overflow-auto border border-slate-200 dark:border-slate-800"
@@ -817,7 +797,6 @@ function getStatusBadgeClass(statusType: string) {
 					</div>
 				</div>
 
-				<!-- Column 2: Processors in Sequence matching Figma -->
 				<div
 					class="w-1/3 flex flex-col border-r border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-50/30 dark:bg-slate-950/20"
 				>
@@ -831,7 +810,6 @@ function getStatusBadgeClass(statusType: string) {
 					</div>
 
 					<div class="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
-						<!-- Back to List button in detail view matching Figma #2778:140547 -->
 						<div
 							v-if="viewMode === 'detail'"
 							class="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800"
@@ -858,7 +836,6 @@ function getStatusBadgeClass(statusType: string) {
 							</span>
 						</div>
 
-						<!-- Add Processor Button matching Figma #2778:123243 -->
 						<button
 							type="button"
 							class="w-full py-2 px-3 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer"
@@ -878,7 +855,6 @@ function getStatusBadgeClass(statusType: string) {
 							Add Processor
 						</button>
 
-						<!-- Bulk Action Toolbar matching Figma #2778:123244 -->
 						<div
 							class="flex items-center justify-between text-xs py-1 border-b border-slate-200 dark:border-slate-800"
 						>
@@ -918,7 +894,6 @@ function getStatusBadgeClass(statusType: string) {
 							</div>
 						</div>
 
-						<!-- Processor Sequence List with Connectors -->
 						<div class="flex flex-col items-center gap-2">
 							<template v-if="processorsList.length === 0">
 								<div class="text-xs text-slate-400 py-8 text-center">
@@ -992,7 +967,6 @@ function getStatusBadgeClass(statusType: string) {
 									</div>
 
 									<div class="flex items-center gap-2 shrink-0">
-										<!-- Module Badge -->
 										<span
 											:class="[
 												'text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider',
@@ -1002,7 +976,6 @@ function getStatusBadgeClass(statusType: string) {
 											{{ (proc.module || 'null').replace(/_/g, ' ') }}
 										</span>
 
-										<!-- 3-Dots Action Menu matching Figma -->
 										<button
 											type="button"
 											class="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -1022,7 +995,6 @@ function getStatusBadgeClass(statusType: string) {
 										</button>
 									</div>
 
-									<!-- Action Menu Dropdown -->
 									<div
 										v-if="activeMenuProcessorId === proc.processor_id"
 										class="absolute right-2 top-9 z-30 w-36 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl py-1 text-xs animate-in fade-in zoom-in-95 duration-100"
@@ -1053,7 +1025,6 @@ function getStatusBadgeClass(statusType: string) {
 									</div>
 								</div>
 
-								<!-- Connector Arrow Down matching Figma #2778:123255 -->
 								<div
 									v-if="pIdx < processorsList.length - 1"
 									class="text-[#0284C7] py-0.5"
@@ -1077,7 +1048,6 @@ function getStatusBadgeClass(statusType: string) {
 					</div>
 				</div>
 
-				<!-- Column 3: Record After matching Figma -->
 				<div class="w-1/3 flex flex-col overflow-hidden bg-white dark:bg-slate-900">
 					<div
 						class="px-4 py-2.5 bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0"
@@ -1094,7 +1064,6 @@ function getStatusBadgeClass(statusType: string) {
 					</div>
 
 					<div class="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
-						<!-- 1. Loading State -->
 						<div
 							v-if="isPooling && capturedRecords.length === 0"
 							class="h-full flex flex-col items-center justify-center p-6 text-center text-slate-400"
@@ -1110,7 +1079,6 @@ function getStatusBadgeClass(statusType: string) {
 							</div>
 						</div>
 
-						<!-- 2. Data Not Found State matching Figma -->
 						<div
 							v-else-if="!isPooling && capturedRecords.length === 0"
 							class="h-full flex flex-col items-center justify-center p-6 text-center"
@@ -1141,7 +1109,6 @@ function getStatusBadgeClass(statusType: string) {
 							</div>
 						</div>
 
-						<!-- 3. List View mode waiting placeholder -->
 						<div
 							v-else-if="viewMode === 'list'"
 							class="h-full flex flex-col items-center justify-center p-6 text-center text-slate-400"
@@ -1171,7 +1138,6 @@ function getStatusBadgeClass(statusType: string) {
 							</span>
 						</div>
 
-						<!-- 4. Detail View Mode matching Figma #2778:140814 -->
 						<div
 							v-else
 							class="h-full bg-slate-50 dark:bg-slate-950 rounded-lg p-3 text-xs font-mono text-[#0284C7] dark:text-sky-300 overflow-auto border border-slate-200 dark:border-slate-800"

@@ -242,12 +242,12 @@ export function getClustersConfig(_event?: H3Event, configPath?: string): IClust
 	return parseClustersConfig(parsed)
 }
 
-export function resolveClusterTargets(
+export function matchClusterTargets(
 	clusterHeader: string | null | undefined,
 	allClusters: ICluster[]
 ): ICluster[] {
 	if (!clusterHeader || clusterHeader.trim() === '' || clusterHeader === 'all') {
-		return allClusters
+		return []
 	}
 
 	const requestedKeys = clusterHeader
@@ -268,11 +268,19 @@ export function resolveClusterTargets(
 				c.clientPath === req ||
 				c.clientPath === `/${cleanKey}`
 		)
-		if (matched) {
+		if (matched && !matchedClusters.includes(matched)) {
 			matchedClusters.push(matched)
 		}
 	}
 
+	return matchedClusters
+}
+
+export function resolveClusterTargets(
+	clusterHeader: string | null | undefined,
+	allClusters: ICluster[]
+): ICluster[] {
+	const matchedClusters = matchClusterTargets(clusterHeader, allClusters)
 	return matchedClusters.length > 0 ? matchedClusters : allClusters
 }
 
@@ -341,7 +349,6 @@ export async function forwardToCluster(
 		})
 		const durationMs = Date.now() - startTime
 
-		// Map Axios response headers into standard Headers instance
 		const resHeaders = new Headers()
 		if (axiosRes.headers) {
 			for (const [key, val] of Object.entries(axiosRes.headers)) {

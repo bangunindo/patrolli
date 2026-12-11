@@ -7,7 +7,6 @@ import { defineStore } from 'pinia'
 import { FormMode } from '@@/shared/types/app.type'
 import type {
 	CreateUserRequest,
-	IClusterRoleAssignment,
 	IListUsersQueryParams,
 	IUserRecord,
 	IUserStats,
@@ -15,13 +14,11 @@ import type {
 	UpdateUserRequest
 } from '@@/shared/types/user.type'
 import usersApi from '@/app/api/users.api'
-import { formatUtcDate } from '@/app/helpers/date.helper'
 
 export const useUsersStore = defineStore('users', () => {
 	const users = ref<IUserRecord[]>([])
 	const currentUser = ref<IUserRecord | null>(null)
 	const userSummary = ref<IUserSummaryData | null>(null)
-	const userStats = userSummary
 	const userFormMode = ref<FormMode>(FormMode.ADD)
 
 	const modalFormShow = ref(false)
@@ -139,8 +136,6 @@ export const useUsersStore = defineStore('users', () => {
 		}
 	}
 
-	const fetchUserStats = fetchUserSummary
-
 	let tableRequestId = 0
 
 	const fetchUsers = async (clusterURLs?: string[]) => {
@@ -159,8 +154,7 @@ export const useUsersStore = defineStore('users', () => {
 			if (response?.success) {
 				users.value = (response.data?.users ?? []).map((u: any) => ({
 					...u,
-					clusters: u.clusters || (u.cluster_name ? [u.cluster_name] : []),
-					last_login_formatted: formatUtcDate(u.last_updated, undefined, 'Never')
+					clusters: u.clusters || (u.cluster_name ? [u.cluster_name] : [])
 				}))
 				pagination.totalRecords = response.data?.total ?? 0
 			}
@@ -176,17 +170,13 @@ export const useUsersStore = defineStore('users', () => {
 		}
 	}
 
-	const createUser = async (
-		payload: CreateUserRequest,
-		clusterRoles?: IClusterRoleAssignment[],
-		clusterURLs?: string[]
-	) => {
+	const createUser = async (payload: CreateUserRequest, clusterURLs?: string[]) => {
 		loading.form = true
 		error.value = null
 		try {
 			const response = await usersApi.createUser(payload, clusterURLs)
 			if (response?.success) {
-				await fetchUsers(clusterURLs)
+				await fetchUsers()
 				return response.data
 			}
 			return response
@@ -201,7 +191,6 @@ export const useUsersStore = defineStore('users', () => {
 	const updateUser = async (
 		userId: string,
 		payload: UpdateUserRequest,
-		clusterRoles?: IClusterRoleAssignment[],
 		clusterURLs?: string[]
 	) => {
 		loading.form = true
@@ -209,7 +198,7 @@ export const useUsersStore = defineStore('users', () => {
 		try {
 			const response = await usersApi.updateUser(userId, payload, clusterURLs)
 			if (response?.success) {
-				await fetchUsers(clusterURLs)
+				await fetchUsers()
 				return response.data
 			}
 			return response
@@ -238,7 +227,7 @@ export const useUsersStore = defineStore('users', () => {
 				? await usersApi.updateUser(userId, payload, clusterURLs, { username: uname })
 				: await usersApi.updateUser(userId, payload, clusterURLs)
 			if (response?.success) {
-				await fetchUsers(clusterURLs)
+				await fetchUsers()
 				return response.data
 			}
 			return response
@@ -259,7 +248,7 @@ export const useUsersStore = defineStore('users', () => {
 				? await usersApi.deleteUser(userId, clusterURLs, uname)
 				: await usersApi.deleteUser(userId, clusterURLs)
 			if (response?.success) {
-				await fetchUsers(clusterURLs)
+				await fetchUsers()
 				return response.data
 			}
 			return response
@@ -315,9 +304,7 @@ export const useUsersStore = defineStore('users', () => {
 		filteredUsers,
 		stats,
 		userSummary,
-		userStats,
 		fetchUserSummary,
-		fetchUserStats,
 		fetchUsers,
 		toggleModalForm,
 		toggleModalDelete,

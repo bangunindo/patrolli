@@ -5,17 +5,21 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
+import { isPipelineBuilderPath } from '@/app/helpers/cluster.helper'
 import AppNavbar from '@/components/app/AppNavbar.vue'
 import { useAppStore } from '@/stores/app.store'
 import { useAuthStore } from '@/stores/auth.store'
 import { ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
+const route = useRoute()
 const store = useAppStore()
 const keys = ref(''.generateSecureString())
 
 watch(
 	() => store.activeClusterURL,
 	() => {
+		if (isPipelineBuilderPath(route.path)) return
 		const authStore = useAuthStore()
 		if (authStore.hasActiveSession()) {
 			keys.value = ''.generateSecureString()

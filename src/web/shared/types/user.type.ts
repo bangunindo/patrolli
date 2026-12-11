@@ -7,7 +7,6 @@ import {
 	CreateUserRequest,
 	type ListUserResponseInner,
 	type ResponseDataCreateUserResponse,
-	type ResponseDataGetUserResponse,
 	type ResponseDataListUserResponse,
 	type ResponseDataTupleUnit,
 	type ResponseDataUpdateUserResponse,
@@ -33,37 +32,19 @@ export type {
 	UpdateUserRequest,
 	ListUserResponseInner,
 	ResponseDataCreateUserResponse,
-	ResponseDataGetUserResponse,
 	ResponseDataListUserResponse,
 	ResponseDataTupleUnit,
 	ResponseDataUpdateUserResponse
 }
 
-export type ClusterRoleName = 'Admin' | 'Editor' | 'Viewer'
-
-export interface IClusterRoleAssignment {
-	cluster: string
-	role: ClusterRoleName
-}
-
 /**
  * UI User data type extending ListUserResponseInner from OpenAPI Zod schema
- * with UI-specific field augmentations such as clusterRoles and formatted last_login.
+ * with UI-specific cluster metadata fields.
  */
 export interface IUserRecord extends ListUserResponseInner {
 	cluster_name?: string
 	cluster_url?: string
 	clusters?: string[]
-	clusterRoles?: IClusterRoleAssignment[]
-	last_login_formatted?: string // e.g., '2 hours ago', 'Just now', 'Never'
-}
-
-export interface IUserFilter {
-	search: string
-	cluster: string
-	role: string
-	status: string // 'all' | '1' (active) | '0' (inactive)
-	authSource: string // 'all' | 'local' | 'sso'
 }
 
 export interface IUserStats {
@@ -87,7 +68,3 @@ export interface IUserSummaryApiResponse {
 	success: boolean
 	data: IUserSummaryData
 }
-
-// Aliases for backwards compatibility
-export type IUserStatsData = IUserSummaryData
-export type IUserStatsApiResponse = IUserSummaryApiResponse

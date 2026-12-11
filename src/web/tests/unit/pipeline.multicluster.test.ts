@@ -2,10 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { reactive } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, reactive } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
+import '@/prototypes/string.prototype'
 import { usePipelineStore } from '@/stores/pipelines.store'
 import { useAppStore } from '@/stores/app.store'
 import FormContent from '@/components/pipeline/form/FormContent.vue'
@@ -15,8 +16,13 @@ import sinksApi from '@/app/api/sinks.api'
 import appHelper from '@/app/helpers/app.helper'
 import { FormMode } from '@@/shared/types/app.type'
 
-const mockRoute = reactive<{ path: string; query: Record<string, any> }>({
+const mockRoute = reactive<{
+	path: string
+	params: Record<string, any>
+	query: Record<string, any>
+}>({
 	path: '/pipeline',
+	params: { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' },
 	query: {}
 })
 
@@ -24,15 +30,63 @@ vi.mock('vue-router', async (importOriginal) => {
 	const actual = await importOriginal<any>()
 	return {
 		...actual,
+		onBeforeRouteLeave: vi.fn(),
 		useRoute: () => mockRoute,
-		useRouter: () => ({ push: vi.fn() })
+		useRouter: () => ({
+			push: vi.fn(),
+			replace: vi.fn(async ({ query }: { query: Record<string, any> }) => {
+				mockRoute.query = { ...query }
+				return undefined
+			})
+		})
 	}
 })
 
+const NAVBAR_STUBS = {
+	NuxtLink: {
+		template: '<a :href="typeof to === \'string\' ? to : to?.path"><slot /></a>',
+		props: ['to']
+	},
+	RouterLink: {
+		template: '<a :href="typeof to === \'string\' ? to : to?.path"><slot /></a>',
+		props: ['to']
+	},
+	AppInputCluster: true,
+	UiDropdownMenu: { template: '<div><slot /></div>' },
+	UiDropdownMenuTrigger: { template: '<div><slot /></div>' },
+	UiDropdownMenuContent: { template: '<div><slot /></div>' },
+	UiDropdownMenuSeparator: true,
+	UiDropdownMenuItem: { template: '<div><slot /></div>' },
+	UiAvatar: { template: '<div><slot /></div>' },
+	UiAvatarFallback: { template: '<span><slot /></span>' },
+	UiIcon: true,
+	UiButton: { template: '<button><slot /></button>' }
+}
+
+const BUILDER_STUBS = {
+	CanvasTopNav: true,
+	BuilderCanvas: true,
+	NodeConfigDrawer: true,
+	ProcessorGroupDrawer: true,
+	PreviewDataModal: true
+}
+
+const mountedWrappers: Array<{ unmount: () => void }> = []
+
 describe('Pipeline Store & Multicluster Integration', () => {
+	afterEach(() => {
+		while (mountedWrappers.length > 0) {
+			mountedWrappers.pop()?.unmount()
+		}
+		vi.unstubAllGlobals()
+	})
+
 	beforeEach(() => {
 		setActivePinia(createPinia())
 		vi.clearAllMocks()
+		mockRoute.path = '/pipeline'
+		mockRoute.params = { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' }
+		mockRoute.query = {}
 
 		vi.spyOn(appHelper, 'getBaseURLs').mockReturnValue([
 			{
@@ -67,7 +121,10 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		expect(store.form.assignedSinks).toEqual([])
 	})
 
-	it('fetches pipelines across all available clusters', async () => {
+	it('fetches and maps pipelines for the active cluster', async () => {
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'http://c1.test:8080'
+
 		const getPipelinesSpy = vi.spyOn(pipelinesApi, 'getPipelines').mockResolvedValueOnce({
 			success: true,
 			data: {
@@ -89,8 +146,8 @@ describe('Pipeline Store & Multicluster Integration', () => {
 						visibility: 0,
 						created_at: new Date().toISOString(),
 						last_updated: new Date().toISOString(),
-						cluster_url: 'http://c2.test:8080',
-						cluster_name: 'Cluster 2'
+						cluster_url: 'http://c1.test:8080',
+						cluster_name: 'Cluster 1'
 					}
 				] as any,
 				total: 2
@@ -106,7 +163,7 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		expect(store.pipelines[0].cluster_name).toBe('Cluster 1')
 		expect(store.pipelines[0].status).toBe('running')
 		expect(store.pipelines[0].access).toBe('public')
-		expect(store.pipelines[1].cluster_name).toBe('Cluster 2')
+		expect(store.pipelines[1].cluster_name).toBe('Cluster 1')
 		expect(store.pipelines[1].status).toBe('stopped')
 		expect(store.pipelines[1].access).toBe('private')
 	})
@@ -550,7 +607,7 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		expect(store.pipelines.length).toBe(0)
 	})
 
-	it('syncs and locks global cluster filter on entering pipeline builder, and resets on leaving', async () => {
+	it('syncs and locks global cluster filter on entering pipeline builder, and preserves pipeline cluster on leaving', async () => {
 		const AppNavbar = (await import('@/components/app/AppNavbar.vue')).default
 		const appStore = useAppStore()
 		appStore.activeClusterURL = null
@@ -560,40 +617,23 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		const wrapper = mount(AppNavbar, {
 			global: {
 				stubs: {
-					RouterLink: {
-						template: '<a :href="to"><slot /></a>',
-						props: ['to']
-					},
+					...NAVBAR_STUBS,
 					AppInputCluster: {
 						name: 'AppInputCluster',
-						props: ['modelValue', 'disabled', 'clearable'],
+						props: ['modelValue', 'disabled'],
 						template:
-							'<div class="cluster-input-stub" :data-disabled="disabled" :data-clearable="clearable" :data-value="modelValue" />'
-					},
-					'b-navbar': {
-						template:
-							'<div><slot name="navbar-left"/><slot name="navbar-center"/><slot name="navbar-right"/></div>'
-					},
-					'b-navbar-item': { template: '<div><slot /></div>' },
-					'b-switch': true,
-					'b-dropdown': { template: '<div><slot /></div>' },
-					'b-dropdown-toggle': { template: '<div><slot /></div>' },
-					'b-dropdown-content': { template: '<div><slot /></div>' },
-					'b-avatar': true,
-					'b-icon': true,
-					'b-text': true,
-					'b-divider': true,
-					'b-button': true
+							'<div class="cluster-input-stub" :data-disabled="disabled" :data-value="modelValue" />'
+					}
 				}
 			}
 		})
+		mountedWrappers.push(wrapper)
 
 		await flushPromises()
 
 		let clusterStub = wrapper.find('.cluster-input-stub')
 		expect(clusterStub.attributes('data-disabled')).toBe('false')
-		expect(clusterStub.attributes('data-clearable')).toBe('true')
-		expect(appStore.activeClusterURL).toBeNull()
+		expect(appStore.activeClusterURL).toBe('http://c1.test:8080')
 
 		// Enter pipeline -> builder for Cluster 2
 		mockRoute.query = { cluster_url: 'http://c2.test:8080' }
@@ -603,7 +643,6 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		clusterStub = wrapper.find('.cluster-input-stub')
 		expect(appStore.activeClusterURL).toBe('http://c2.test:8080')
 		expect(clusterStub.attributes('data-disabled')).toBe('true')
-		expect(clusterStub.attributes('data-clearable')).toBe('false')
 
 		// Leave pipeline -> builder back to /pipeline
 		mockRoute.query = {}
@@ -611,8 +650,416 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		await flushPromises()
 
 		clusterStub = wrapper.find('.cluster-input-stub')
-		expect(appStore.activeClusterURL).toBeNull()
+		expect(appStore.activeClusterURL).toBe('http://c2.test:8080')
 		expect(clusterStub.attributes('data-disabled')).toBe('false')
-		expect(clusterStub.attributes('data-clearable')).toBe('true')
+	})
+
+	it('falls back to valid active cluster on pipeline builder when ?cluster_url= is invalid or stale', async () => {
+		const AppNavbar = (await import('@/components/app/AppNavbar.vue')).default
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'http://c1.test:8080'
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.query = { cluster_url: 'http://stale.test:8080' }
+
+		mountedWrappers.push(
+			mount(AppNavbar, {
+				global: {
+					stubs: NAVBAR_STUBS
+				}
+			})
+		)
+
+		await flushPromises()
+		expect(appStore.activeClusterURL).toBe('http://c1.test:8080')
+	})
+
+	it('keeps activeClusterURL locked to the single available cluster on pipeline builder query changes', async () => {
+		vi.spyOn(appHelper, 'getBaseURLs').mockReturnValue([
+			{
+				alias: 'cluster-1',
+				name: 'Cluster 1',
+				label: 'Cluster 1',
+				value: 'http://c1.test:8080'
+			}
+		] as any)
+
+		const AppNavbar = (await import('@/components/app/AppNavbar.vue')).default
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'http://c1.test:8080'
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.query = {}
+
+		mountedWrappers.push(
+			mount(AppNavbar, {
+				global: {
+					stubs: NAVBAR_STUBS
+				}
+			})
+		)
+
+		await flushPromises()
+		expect(appStore.activeClusterURL).toBe('http://c1.test:8080')
+
+		mockRoute.query = { cluster_url: 'http://c2.test:8080' }
+		await flushPromises()
+
+		expect(appStore.activeClusterURL).toBe('http://c1.test:8080')
+	})
+
+	it('validates cluster_url against availableClusters when mounting pipeline builder page', async () => {
+		vi.stubGlobal('definePageMeta', vi.fn())
+		const { usePipelineBuildStore } = await import('@/stores/pipeline.builder.store')
+		const BuilderPage = (await import('@/pages/pipeline/[pipeline_id]/builder/[canvas_id].vue'))
+			.default
+
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'http://c1.test:8080'
+		const buildStore = usePipelineBuildStore()
+		const loadBuilderSpy = vi.spyOn(buildStore, 'loadBuilder').mockResolvedValue(undefined)
+
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.params = { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' }
+		mockRoute.query = { cluster_url: 'http://stale.test:8080' }
+
+		mountedWrappers.push(
+			mount(BuilderPage, {
+				global: {
+					stubs: BUILDER_STUBS
+				}
+			})
+		)
+		await flushPromises()
+
+		expect(appStore.activeClusterURL).toBe('http://c1.test:8080')
+		expect(mockRoute.query.cluster_url).toBe('http://c1.test:8080')
+		expect(loadBuilderSpy).toHaveBeenCalledWith('pipe-123', 'canvas-456', 'http://c1.test:8080')
+	})
+
+	it('locks pipeline builder page loadBuilder to single available cluster', async () => {
+		vi.stubGlobal('definePageMeta', vi.fn())
+		vi.spyOn(appHelper, 'getBaseURLs').mockReturnValue([
+			{
+				alias: 'cluster-1',
+				name: 'Cluster 1',
+				label: 'Cluster 1',
+				value: 'http://c1.test:8080'
+			}
+		] as any)
+
+		const { usePipelineBuildStore } = await import('@/stores/pipeline.builder.store')
+		const BuilderPage = (await import('@/pages/pipeline/[pipeline_id]/builder/[canvas_id].vue'))
+			.default
+
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'http://stale.test:8080'
+		const buildStore = usePipelineBuildStore()
+		const loadBuilderSpy = vi.spyOn(buildStore, 'loadBuilder').mockResolvedValue(undefined)
+
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.params = { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' }
+		mockRoute.query = { cluster_url: 'http://c2.test:8080' }
+
+		mountedWrappers.push(
+			mount(BuilderPage, {
+				global: {
+					stubs: BUILDER_STUBS
+				}
+			})
+		)
+		await flushPromises()
+
+		expect(appStore.activeClusterURL).toBe('http://c1.test:8080')
+		expect(mockRoute.query.cluster_url).toBe('http://c1.test:8080')
+		expect(loadBuilderSpy).toHaveBeenCalledWith('pipe-123', 'canvas-456', 'http://c1.test:8080')
+	})
+
+	it('resets pipelineBuildStore.clusterUrl when unmounting pipeline builder page', async () => {
+		vi.stubGlobal('definePageMeta', vi.fn())
+		const { usePipelineBuildStore } = await import('@/stores/pipeline.builder.store')
+		const BuilderPage = (await import('@/pages/pipeline/[pipeline_id]/builder/[canvas_id].vue'))
+			.default
+
+		const buildStore = usePipelineBuildStore()
+		vi.spyOn(buildStore, 'loadBuilder').mockImplementation(async (_pId, _cId, cluster) => {
+			buildStore.clusterUrl = cluster || null
+		})
+
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.params = { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' }
+		mockRoute.query = { cluster_url: 'http://c1.test:8080' }
+
+		const wrapper = mount(BuilderPage, {
+			global: {
+				stubs: BUILDER_STUBS
+			}
+		})
+		await flushPromises()
+
+		expect(buildStore.clusterUrl).toBe('http://c1.test:8080')
+
+		wrapper.unmount()
+		expect(buildStore.clusterUrl).toBeNull()
+	})
+
+	it('ignores stale pipelineBuildStore.clusterUrl in AppNavbar when pipelineId does not match route', async () => {
+		const { usePipelineBuildStore } = await import('@/stores/pipeline.builder.store')
+		const AppNavbar = (await import('@/components/app/AppNavbar.vue')).default
+
+		const appStore = useAppStore()
+		const buildStore = usePipelineBuildStore()
+		appStore.activeClusterURL = 'http://c2.test:8080'
+		buildStore.pipelineId = 'pipe-123'
+		buildStore.clusterUrl = 'http://c1.test:8080'
+
+		mockRoute.path = '/pipeline/pipe-999/builder/canvas-999'
+		mockRoute.params = { pipeline_id: 'pipe-999', canvas_id: 'canvas-999' }
+		mockRoute.query = {}
+
+		mountedWrappers.push(
+			mount(AppNavbar, {
+				global: {
+					stubs: NAVBAR_STUBS
+				}
+			})
+		)
+		await flushPromises()
+
+		expect(appStore.activeClusterURL).toBe('http://c2.test:8080')
+	})
+
+	it('uses pipelineBuildStore.clusterUrl as fallback in AppNavbar when pipelineId matches route', async () => {
+		const { usePipelineBuildStore } = await import('@/stores/pipeline.builder.store')
+		const AppNavbar = (await import('@/components/app/AppNavbar.vue')).default
+
+		const appStore = useAppStore()
+		const buildStore = usePipelineBuildStore()
+		appStore.activeClusterURL = 'http://c2.test:8080'
+		buildStore.pipelineId = 'pipe-123'
+		buildStore.clusterUrl = 'http://c1.test:8080'
+
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.params = { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' }
+		mockRoute.query = {}
+
+		mountedWrappers.push(
+			mount(AppNavbar, {
+				global: {
+					stubs: NAVBAR_STUBS
+				}
+			})
+		)
+		await flushPromises()
+
+		expect(appStore.activeClusterURL).toBe('http://c1.test:8080')
+	})
+
+	it('skips main-content remount in default layout on pipeline builder routes but remounts on regular routes', async () => {
+		const { useAuthStore } = await import('@/stores/auth.store')
+		const DefaultLayout = (await import('@/layouts/default.vue')).default
+
+		const appStore = useAppStore()
+		const authStore = useAuthStore()
+		authStore.authenticated = true
+		appStore.activeClusterURL = 'http://c1.test:8080'
+
+		let slotMountCount = 0
+		const ProbeChild = defineComponent({
+			setup() {
+				slotMountCount++
+				return {}
+			},
+			template: '<div data-test="probe" />'
+		})
+
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mountedWrappers.push(
+			mount(DefaultLayout, {
+				slots: {
+					default: ProbeChild
+				},
+				global: {
+					stubs: {
+						AppNavbar: true
+					}
+				}
+			})
+		)
+		await flushPromises()
+		expect(slotMountCount).toBe(1)
+
+		appStore.activeClusterURL = 'http://c2.test:8080'
+		await flushPromises()
+		expect(slotMountCount).toBe(1)
+
+		mockRoute.path = '/pipeline'
+		appStore.activeClusterURL = 'http://c1.test:8080'
+		await flushPromises()
+		expect(slotMountCount).toBe(2)
+	})
+
+	it('reloads pipeline builder when route.query.cluster_url changes in-place to another valid cluster', async () => {
+		vi.stubGlobal('definePageMeta', vi.fn())
+		const { usePipelineBuildStore } = await import('@/stores/pipeline.builder.store')
+		const BuilderPage = (await import('@/pages/pipeline/[pipeline_id]/builder/[canvas_id].vue'))
+			.default
+
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'http://c1.test:8080'
+		const buildStore = usePipelineBuildStore()
+		const loadBuilderSpy = vi.spyOn(buildStore, 'loadBuilder').mockResolvedValue(undefined)
+
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.params = { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' }
+		mockRoute.query = { cluster_url: 'http://c1.test:8080' }
+
+		mountedWrappers.push(
+			mount(BuilderPage, {
+				global: {
+					stubs: BUILDER_STUBS
+				}
+			})
+		)
+		await flushPromises()
+
+		expect(loadBuilderSpy).toHaveBeenCalledTimes(1)
+		expect(loadBuilderSpy).toHaveBeenLastCalledWith(
+			'pipe-123',
+			'canvas-456',
+			'http://c1.test:8080'
+		)
+
+		mockRoute.query = { cluster_url: 'http://c2.test:8080' }
+		await flushPromises()
+
+		expect(appStore.activeClusterURL).toBe('http://c2.test:8080')
+		expect(loadBuilderSpy).toHaveBeenCalledTimes(2)
+		expect(loadBuilderSpy).toHaveBeenLastCalledWith(
+			'pipe-123',
+			'canvas-456',
+			'http://c2.test:8080'
+		)
+	})
+
+	it('normalizes invalid or locked route.query.cluster_url in-place without calling loadBuilder twice', async () => {
+		vi.stubGlobal('definePageMeta', vi.fn())
+		const { usePipelineBuildStore } = await import('@/stores/pipeline.builder.store')
+		const { useAuthStore } = await import('@/stores/auth.store')
+		const BuilderPage = (await import('@/pages/pipeline/[pipeline_id]/builder/[canvas_id].vue'))
+			.default
+
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'http://c1.test:8080'
+		const authStore = useAuthStore()
+		authStore.authProvider = 'local'
+		const buildStore = usePipelineBuildStore()
+		const loadBuilderSpy = vi.spyOn(buildStore, 'loadBuilder').mockResolvedValue(undefined)
+
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.params = { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' }
+		mockRoute.query = { cluster_url: 'http://c1.test:8080' }
+
+		mountedWrappers.push(
+			mount(BuilderPage, {
+				global: {
+					stubs: BUILDER_STUBS
+				}
+			})
+		)
+		await flushPromises()
+		expect(loadBuilderSpy).toHaveBeenCalledTimes(1)
+
+		mockRoute.query = { cluster_url: 'http://stale.test:8080' }
+		await flushPromises()
+
+		expect(appStore.activeClusterURL).toBe('http://c1.test:8080')
+		expect(mockRoute.query.cluster_url).toBe('http://c1.test:8080')
+		expect(loadBuilderSpy).toHaveBeenCalledTimes(1)
+
+		mockRoute.query = { cluster_url: 'http://c2.test:8080' }
+		await flushPromises()
+
+		expect(appStore.activeClusterURL).toBe('http://c1.test:8080')
+		expect(mockRoute.query.cluster_url).toBe('http://c1.test:8080')
+		expect(loadBuilderSpy).toHaveBeenCalledTimes(1)
+	})
+
+	it('reloads pipeline builder on in-place pipeline_id or canvas_id param changes and skips non-builder paths', async () => {
+		vi.stubGlobal('definePageMeta', vi.fn())
+		const { usePipelineBuildStore } = await import('@/stores/pipeline.builder.store')
+		const BuilderPage = (await import('@/pages/pipeline/[pipeline_id]/builder/[canvas_id].vue'))
+			.default
+
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'http://c1.test:8080'
+		const buildStore = usePipelineBuildStore()
+		const loadBuilderSpy = vi.spyOn(buildStore, 'loadBuilder').mockResolvedValue(undefined)
+
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.params = { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' }
+		mockRoute.query = { cluster_url: 'http://c1.test:8080' }
+
+		mountedWrappers.push(
+			mount(BuilderPage, {
+				global: {
+					stubs: BUILDER_STUBS
+				}
+			})
+		)
+		await flushPromises()
+		expect(loadBuilderSpy).toHaveBeenCalledTimes(1)
+
+		mockRoute.path = '/pipeline/pipe-999/builder/canvas-999'
+		mockRoute.params = { pipeline_id: 'pipe-999', canvas_id: 'canvas-999' }
+		await flushPromises()
+
+		expect(loadBuilderSpy).toHaveBeenCalledTimes(2)
+		expect(loadBuilderSpy).toHaveBeenLastCalledWith(
+			'pipe-999',
+			'canvas-999',
+			'http://c1.test:8080'
+		)
+
+		mockRoute.path = '/pipeline'
+		mockRoute.params = {}
+		mockRoute.query = {}
+		await flushPromises()
+
+		expect(loadBuilderSpy).toHaveBeenCalledTimes(2)
+	})
+
+	it('falls back to getDefaultClusterValue and ignores query cluster_url for readonly users when availableClusters is empty', async () => {
+		vi.stubGlobal('definePageMeta', vi.fn())
+		const { usePipelineBuildStore } = await import('@/stores/pipeline.builder.store')
+		const { useAuthStore } = await import('@/stores/auth.store')
+		const BuilderPage = (await import('@/pages/pipeline/[pipeline_id]/builder/[canvas_id].vue'))
+			.default
+
+		vi.spyOn(appHelper, 'getBaseURLs').mockReturnValue([])
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'http://c1.test:8080'
+		const authStore = useAuthStore()
+		authStore.authProvider = 'local'
+		const buildStore = usePipelineBuildStore()
+		const loadBuilderSpy = vi.spyOn(buildStore, 'loadBuilder').mockResolvedValue(undefined)
+
+		mockRoute.path = '/pipeline/pipe-123/builder/canvas-456'
+		mockRoute.params = { pipeline_id: 'pipe-123', canvas_id: 'canvas-456' }
+		mockRoute.query = { cluster_url: 'http://c2.test:8080' }
+
+		mountedWrappers.push(
+			mount(BuilderPage, {
+				global: {
+					stubs: BUILDER_STUBS
+				}
+			})
+		)
+		await flushPromises()
+
+		expect(loadBuilderSpy).toHaveBeenCalledTimes(1)
+		expect(loadBuilderSpy).toHaveBeenLastCalledWith(
+			'pipe-123',
+			'canvas-456',
+			'http://c1.test:8080'
+		)
 	})
 })
