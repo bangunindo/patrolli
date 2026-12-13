@@ -253,7 +253,7 @@ pub struct Tables(Vec<TableBatch>);
 pub type ClickhouseSink = ExportSink<Clickhouse>;
 
 impl ClickhouseSink {
-    // `Worker::new` builds from a `Prepared` exporter; this is for tests/clickhouse_insert_test.rs.
+    // Convenience constructor for tests/clickhouse_insert_test.rs.
     #[allow(dead_code)]
     pub async fn new(
         sink_config: config::sink::Sink,

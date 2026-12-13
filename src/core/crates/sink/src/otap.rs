@@ -82,7 +82,7 @@ pub struct Otel {
 pub type PatrolliSink = ExportSink<Otel>;
 
 impl PatrolliSink {
-    // `Worker::new` builds from a `Prepared` exporter; this is for tests.
+    // Convenience constructor for tests; `Worker::new` uses `with_exporter`.
     #[cfg_attr(not(test), allow(dead_code))]
     pub async fn new(
         conf: config::sink::Sink,

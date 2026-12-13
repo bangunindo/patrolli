@@ -178,7 +178,7 @@ impl Display for ZString<'_> {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub enum ZStringOwned {
     String(String),
     #[schema(value_type = String)]
@@ -332,7 +332,7 @@ fn push_index(path: &mut String, mut idx: usize) {
     path.push_str(std::str::from_utf8(&digits[at..]).expect("ascii digits"));
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub enum ValueOwned {
     Null,
     Bool(bool),

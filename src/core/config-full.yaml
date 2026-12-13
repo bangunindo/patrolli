@@ -12,8 +12,17 @@
 # (and especially `global.backend`) is read from disk; the rest lives in
 # PostgreSQL and is hot-reloaded from there.
 #
+# In local mode, replace the complete file and send SIGHUP (kill -HUP <pid>)
+# to reread the original --config path. Everything except `global` can change.
+# A change to `global` requires a restart and rejects the whole reload. Invalid
+# YAML, validation errors and processor cycles also leave the pipeline running
+# on its previous config. Check the log for "configuration reload complete",
+# "unchanged", "rejected" or "partially applied". After a runtime failure,
+# correct the file and send SIGHUP again to reconcile the running workers.
+#
 # IDs are UUIDs and must be unique within their kind. Item.processors and
 # Sink.inputs are wired by ID — change an ID and update every reference.
+# Keep IDs stable across edits: removing a sink discards its queued data.
 
 # ──────────────────────────────────────────────────────────────────────────────
 # global — runtime-wide settings: logging, MIB paths, the processor channel,

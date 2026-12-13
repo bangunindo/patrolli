@@ -84,7 +84,10 @@ it); run one in release with `cargo test --release --test <name> -- --ignored --
 `main.rs` branches on whether `global.backend` is present in the YAML:
 
 - **local mode** (`local_run`): the whole config — listeners, hosts, endpoints, items, processors,
-  sinks, lookup tables — comes from the YAML file and is static for the process lifetime.
+  sinks, lookup tables — comes from the YAML file. SIGHUP rereads the original `--config`
+  path (`crates/app/src/local`); a changed `global` rejects the reload and requires a restart.
+  The controller diffs validated snapshots by UUID, prepares routes and exporters before
+  publication and reconciles live worker membership on retry after a partial handover.
 - **backend mode** (`backend_run`): only `global` is read from disk. Everything else lives in
   PostgreSQL, is served by the axum API, and is hot-reloaded into the in-memory caches by
   `cluster::config_watcher`. This mode also starts the cluster machinery and the API server.

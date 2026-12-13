@@ -24,7 +24,7 @@ use utoipa::ToSchema;
 /// Missing inputs, values that are not addresses, cache misses and negative
 /// answers leave the destination unchanged. Every rule reads the incoming
 /// attributes: another rule's output is not visible as an input.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DnsLookup {
     /// Record-selection predicate over incoming attributes, evaluated once for
@@ -46,7 +46,7 @@ pub struct DnsLookup {
 }
 
 /// One question per record and the attribute its answer is written to.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DnsLookupRule {
     /// What is asked about the input.

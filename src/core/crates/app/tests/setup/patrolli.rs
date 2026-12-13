@@ -81,6 +81,29 @@ impl Patrolli {
         self.stderr.lock().iter().any(|l| l.contains(needle))
     }
 
+    /// Replace the file as a deployment would, and wait for this signal's
+    /// result rather than a matching line from a previous reload.
+    pub async fn reload(&self, yaml: &str, expected: &str) {
+        let dir = self._dir.path();
+        std::fs::write(dir.join("next.yaml"), yaml).unwrap();
+        std::fs::rename(dir.join("next.yaml"), dir.join("config.yaml")).unwrap();
+        let start = self.stderr.lock().len();
+        assert_eq!(
+            unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGHUP) },
+            0
+        );
+        super::eventually(async || {
+            anyhow::ensure!(
+                self.stderr.lock()[start..]
+                    .iter()
+                    .any(|line| line.contains(expected)),
+                "waiting for {expected}"
+            );
+            Ok(())
+        })
+        .await;
+    }
+
     /// SIGTERM, then wait up to [`STOP_LIMIT`] for the exit before killing it.
     pub async fn stop(&mut self) {
         if self.child.try_wait().ok().flatten().is_some() {

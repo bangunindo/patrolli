@@ -48,7 +48,7 @@ pub enum DnsMode {
     Forward,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Dns {
     pub mode: DnsMode,
@@ -112,7 +112,7 @@ pub struct Dns {
     pub zones: Vec<Zone>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Zone {
     pub cidrs: Vec<Cidr>,

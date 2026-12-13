@@ -15,7 +15,7 @@ use strum_macros::{Display, EnumDiscriminants, EnumString, IntoStaticStr};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize, EnumDiscriminants, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, EnumDiscriminants, ToSchema)]
 #[serde(rename_all = "snake_case", tag = "type", content = "config")]
 #[schema(as = EndpointConfig)]
 #[strum_discriminants(
@@ -104,7 +104,7 @@ fn strip_brackets(host: &str) -> &str {
         .unwrap_or(host)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Endpoint {
     pub id: Uuid,
@@ -130,7 +130,7 @@ impl Endpoint {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SnmpV1 {
     #[schema(value_type = String)]
@@ -152,7 +152,7 @@ impl SnmpV1 {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SnmpV2C {
     #[schema(value_type = String)]
@@ -185,7 +185,7 @@ impl SnmpV2C {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SnmpV3 {
     #[schema(value_type = String)]
@@ -211,7 +211,7 @@ impl SnmpV3 {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub enum HttpAuth {
     Basic {
@@ -225,7 +225,7 @@ fn default_http_connect_timeout() -> Duration {
     Duration::from_secs(1)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Http {
     #[schema(value_type = String)]
@@ -276,7 +276,7 @@ impl Http {
 /// A host to ping: an IP address or a hostname, without a port.
 // The field is `address`, like the SNMP endpoints', because the database
 // trigger that refreshes listener endpoint IPs reads `config -> 'address'`.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(as = IcmpEndpoint)]
 pub struct Icmp {

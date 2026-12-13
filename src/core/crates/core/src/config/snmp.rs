@@ -259,7 +259,7 @@ pub enum ChainStrategy {
     OidPositionReversed(OidPositions),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OidChain {
     #[serde(with = "common::serde::oid")]

@@ -32,6 +32,8 @@ use tracing_subscriber::prelude::*;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_throttle::{Policy, TracingRateLimitLayer};
 
+mod local;
+
 #[cfg(not(target_env = "msvc"))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
@@ -541,6 +543,7 @@ fn build_throttle(active_emission: bool) -> TracingRateLimitLayer {
         .with_excluded_fields(vec![
             "error".to_string(),
             "request_id".to_string(),
+            "duration_ms".to_string(),
             "stats".to_string(),
             "latency_ms".to_string(),
             "user".to_string(),
@@ -566,68 +569,6 @@ fn build_throttle(active_emission: bool) -> TracingRateLimitLayer {
         .unwrap()
 }
 
-fn init_cache(conf: &config::LocalFileConfig, config_cache: &cache::Cache) {
-    {
-        let mut item_cache = config_cache.item.write();
-        for item in &conf.items {
-            item_cache.insert(item.clone());
-        }
-    }
-    {
-        let mut endpoint_cache = config_cache.endpoint.write();
-        for endpoint in &conf.endpoints {
-            endpoint_cache.insert(endpoint.clone());
-        }
-    }
-    {
-        let mut guard = config_cache.processor.write();
-        let processor_cache = guard.as_mut().unwrap();
-        for processor in &conf.processors {
-            processor_cache.insert_processor(processor.clone());
-        }
-        for sink in &conf.sinks {
-            processor_cache.insert_sink(sink.clone());
-        }
-        config_cache
-            .processor
-            .compile(guard)
-            .inspect_err(|e| error!(error = %format!("{e:#}"), "processor graph is invalid"))
-            .unwrap();
-    }
-    {
-        let mut listener_cache = config_cache.listener.write();
-        let endpoint_cache = config_cache.endpoint.read();
-        for listener in &conf.listeners {
-            listener_cache.insert(listener.clone());
-        }
-        for item in conf
-            .items
-            .iter()
-            .filter(|item| matches!(item.config, config::item::Config::Listener(_)))
-        {
-            listener_cache.insert_item(item.clone(), None);
-            if let Some(endpoint_id) = item.endpoint_id
-                && let Some(endpoint) = endpoint_cache.get(&endpoint_id)
-            {
-                match endpoint.config.ip() {
-                    Some(ip) => listener_cache.insert_ip(endpoint_id, ip),
-                    None => warn!(
-                        endpoint_id = %endpoint_id,
-                        item_id = %item.id,
-                        "endpoint address is not an ip, source-ip matching disabled"
-                    ),
-                }
-            }
-        }
-    }
-    {
-        let mut host_cache = config_cache.host.write();
-        for host in &conf.hosts {
-            host_cache.insert(host.clone());
-        }
-    }
-}
-
 async fn init_mib(conf: &config::global::MibConfig) {
     if conf.disabled {
         info!("MIB loading disabled");
@@ -641,11 +582,11 @@ async fn init_mib(conf: &config::global::MibConfig) {
     }
 }
 
-async fn local_run(conf_content: String) -> Result<()> {
+async fn local_run(path: String, conf_content: String) -> Result<()> {
+    let hup = signal(SignalKind::hangup()).context("install SIGHUP handler")?;
     let mut local_conf: config::LocalFileConfig = serde_yaml_ng::from_str(&conf_content)?;
     drop(conf_content);
     local_conf.validate()?;
-    let local_conf = local_conf;
     let shutdown = setup_shutdown(local_conf.global.shutdown_timeout);
     let token = shutdown.token();
     let prometheus_server = local_conf
@@ -662,7 +603,7 @@ async fn local_run(conf_content: String) -> Result<()> {
         })
         .transpose()?;
     let config_cache = cache::get_cache();
-    init_cache(&local_conf, &config_cache);
+    local::initialize(&local_conf, &config_cache)?;
     config_cache.dns.configure(&local_conf.global.dns)?;
     let dns_resolver = patrolli_dns::spawn(
         config_cache.dns.clone(),
@@ -744,7 +685,14 @@ async fn local_run(conf_content: String) -> Result<()> {
         items = local_conf.items.len(),
         "startup complete"
     );
-    token.cancelled().await;
+    local::Runtime {
+        cache: &config_cache,
+        listeners: &listeners,
+        monitors: &monitors,
+        sinks: &sinks,
+    }
+    .watch(&path, hup, &mut local_conf, &shutdown)
+    .await;
     let deadline = shutdown.deadline();
     info!(
         timeout_ms = local_conf.global.shutdown_timeout.as_millis() as u64,
@@ -1023,12 +971,15 @@ async fn main() -> Result<()> {
         install_mem_profile_signals();
         raise_open_file_limit(local_conf.global.dns.max_inflight);
 
+        fs::create_dir_all(&local_conf.global.disk_channel.data_dir)
+            .await
+            .context("create channel disk data directory")?;
         chan::init_database(&local_conf.global.disk_channel)?;
         if let Some(backend) = &local_conf.global.backend {
             _ = config::NODE_ID.set(backend.cluster.node_id);
             backend_run(local_conf.global).await
         } else {
-            local_run(content).await
+            local_run(args.config, content).await
         }
     }
     .await;
@@ -1047,6 +998,10 @@ mod logging_tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use tracing::{error, subscriber};
+
+    // Subscriber registration rebuilds tracing's process-wide callsite
+    // interest. Don't change it midway through another test's measured burst.
+    static SUBSCRIBER: Mutex<()> = Mutex::new(());
 
     #[derive(Clone, Default)]
     struct Capture(Arc<Mutex<Vec<u8>>>);
@@ -1118,6 +1073,7 @@ mod logging_tests {
     /// from no other.
     #[tokio::test]
     async fn the_export_throttle_applies_per_registration() {
+        let _guard = SUBSCRIBER.lock().unwrap();
         let export = log_export::LogExport::new();
         let targets = || Targets::default().with_target("patrolli", LevelFilter::INFO);
         let (_throttled, throttled) = export.register(targets(), BURST, true);
@@ -1148,6 +1104,7 @@ mod logging_tests {
     // the same reason `init_logging` is only ever called from inside `#[tokio::main]`.
     #[tokio::test]
     async fn an_error_in_a_field_is_throttled_but_one_in_the_message_is_not() {
+        let _guard = SUBSCRIBER.lock().unwrap();
         let (sub, capture) = capturing_subscriber();
         let in_field = subscriber::with_default(sub, || {
             for i in 0..BURST {
@@ -1181,6 +1138,7 @@ mod logging_tests {
     /// but the first burst.
     #[tokio::test]
     async fn the_item_streams_are_never_throttled() {
+        let _guard = SUBSCRIBER.lock().unwrap();
         for target in [STATE_LOG_TARGET, CHECK_LOG_TARGET] {
             let (sub, capture) = capturing_subscriber();
             let lines = subscriber::with_default(sub, || {
