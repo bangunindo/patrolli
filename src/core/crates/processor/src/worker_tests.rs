@@ -154,8 +154,10 @@ async fn mask_attributes_reaches_the_sink_without_losing_records() {
     let mut h = Harness::new();
     let config = serde_json::from_value(serde_json::json!({
         "type": "mask_attributes", "config": {
-            "table": "resource", "attribute_key": "host", "operation": "full",
-            "preserve_length": true, "mask_with": "*"
+            "masks": [{"table": "resource", "attribute_key": "host", "operation": "full",
+                "preserve_length": true, "mask_with": "*"},
+                {"table": "resource", "attribute_key": "absent", "operation": "full",
+                    "mask_with": "[REDACTED]"}]
         }
     }))
     .unwrap();

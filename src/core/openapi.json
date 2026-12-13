@@ -10588,55 +10588,102 @@
       },
       "MaskAttributes": {
         "type": "object",
-        "description": "Mask one exact attribute key. Chain processors to mask additional keys.",
+        "description": "Mask multiple attributes, rebuilding each affected attribute table once.",
         "required": [
-          "table",
-          "attribute_key",
-          "operation",
-          "mask_with"
+          "masks"
         ],
         "properties": {
-          "attribute_key": {
-            "type": "string"
-          },
-          "length": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "Maximum matched Unicode characters to mask when preserve_length is enabled.\nOmit to mask the entire match; any remaining characters are kept.",
-            "minimum": 1
-          },
-          "mask_with": {
-            "$ref": "#/components/schemas/MaskValue",
-            "description": "A literal, typed replacement; strings are never interpreted as templates."
-          },
-          "operation": {
-            "$ref": "#/components/schemas/MaskOperation"
-          },
-          "preserve_length": {
-            "type": "boolean"
-          },
-          "table": {
-            "$ref": "#/components/schemas/AttributeTable"
-          },
-          "value_regex": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Partial masking replaces all capture groups, or the whole match when\nthere are no groups. Full masking does not use a regular expression."
+          "masks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MaskRule"
+            },
+            "description": "Independent masking rules; must not be empty. Each table/key pair may\noccur only once, and every rule reads the incoming values.",
+            "minItems": 1
           }
         },
         "additionalProperties": false
       },
       "MaskOperation": {
-        "type": "string",
-        "enum": [
-          "partial",
-          "full"
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "mask_with",
+              "operation"
+            ],
+            "properties": {
+              "mask_with": {
+                "$ref": "#/components/schemas/MaskValue",
+                "description": "A literal, typed replacement; strings are never interpreted as templates."
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "full"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "value_regex",
+              "mask_with",
+              "operation"
+            ],
+            "properties": {
+              "mask_with": {
+                "type": "string",
+                "description": "A literal string replacement; capture groups are not expanded."
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "partial"
+                ]
+              },
+              "value_regex": {
+                "type": "string",
+                "description": "Replace all capture groups, or the whole match when there are no groups."
+              }
+            }
+          }
         ]
+      },
+      "MaskRule": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MaskOperation"
+          },
+          {
+            "type": "object",
+            "required": [
+              "table",
+              "attribute_key"
+            ],
+            "properties": {
+              "attribute_key": {
+                "type": "string"
+              },
+              "length": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Maximum matched Unicode characters to mask when preserve_length is enabled.\nOmit to mask the entire match; any remaining characters are kept.",
+                "minimum": 1
+              },
+              "preserve_length": {
+                "type": "boolean"
+              },
+              "table": {
+                "$ref": "#/components/schemas/AttributeTable"
+              }
+            }
+          }
+        ],
+        "description": "Mask one exact attribute key with its own replacement and length settings."
       },
       "MaskValue": {
         "anyOf": [
