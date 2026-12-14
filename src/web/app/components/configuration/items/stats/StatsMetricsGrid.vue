@@ -93,7 +93,8 @@ const lastLagFormatted = computed(() => {
 
 const lastRecordCountFormatted = computed(() => {
 	if (props.lastRecordCount !== null && props.lastRecordCount !== undefined) {
-		return `${props.lastRecordCount.toLocaleString()} rows`
+		const unit = props.lastRecordCount === 1 ? 'record' : 'records'
+		return `${props.lastRecordCount.toLocaleString()} ${unit}`
 	}
 	return '—'
 })

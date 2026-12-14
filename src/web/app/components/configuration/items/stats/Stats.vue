@@ -178,12 +178,14 @@ const collectionSchedule = computed(() => {
 				:next-check="snapshot?.next_check"
 			/>
 
-			<!-- 4. Collection Counters (All since `since`) -->
+			<!-- 4. Collection Counters & Latest Run Summary -->
 			<StatsCounters
 				:total-checks="snapshot?.total_checks"
 				:total-records="snapshot?.total_records"
 				:total-failures="snapshot?.total_failures"
 				:total-dropped="snapshot?.total_dropped"
+				:last-record-count="snapshot?.last_record_count"
+				:consecutive-failures="snapshot?.consecutive_failures"
 				:since="since"
 				:is-listener="isListenerItem"
 			/>

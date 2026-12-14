@@ -18,8 +18,22 @@ interface Props {
 	totalRecords?: number
 	totalFailures?: number
 	totalDropped?: number
+	lastRecordCount?: number | null
+	consecutiveFailures?: number
 	since?: string | null
 	isListener?: boolean
+}
+
+interface CounterCard {
+	testId: string
+	title: string
+	value: string
+	valueTitle?: string
+	subtitle: string
+	cardClass: string
+	titleClass: string
+	valueClass: string
+	subtitleClass: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -27,14 +41,106 @@ const props = withDefaults(defineProps<Props>(), {
 	totalRecords: 0,
 	totalFailures: 0,
 	totalDropped: 0,
+	lastRecordCount: null,
+	consecutiveFailures: 0,
 	since: null,
 	isListener: false
 })
 
-const totalChecksFormatted = computed(() => props.totalChecks.toLocaleString())
-const totalRecordsFormatted = computed(() => props.totalRecords.toLocaleString())
-const totalFailuresFormatted = computed(() => props.totalFailures.toLocaleString())
-const totalDroppedFormatted = computed(() => props.totalDropped.toLocaleString())
+const counterCards = computed<CounterCard[]>(() => {
+	const totalChecks = props.totalChecks.toLocaleString()
+	const totalRecords = props.totalRecords.toLocaleString()
+	const totalFailures = props.totalFailures.toLocaleString()
+	const totalDropped = props.totalDropped.toLocaleString()
+	const lastRecordCountValue = props.lastRecordCount
+	const hasLastRecordCount = lastRecordCountValue != null
+	const lastRecordCount = hasLastRecordCount ? lastRecordCountValue.toLocaleString() : '—'
+	const consecutiveFailures = props.consecutiveFailures.toLocaleString()
+
+	const cards: CounterCard[] = [
+		{
+			testId: 'counter-card-checks',
+			title: props.isListener ? 'Events' : 'Checks',
+			value: totalChecks,
+			valueTitle: totalChecks,
+			subtitle: 'Total started',
+			cardClass: 'border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/50',
+			titleClass: 'text-slate-500 dark:text-slate-400',
+			valueClass: 'text-slate-800 dark:text-slate-100',
+			subtitleClass: 'text-slate-400'
+		},
+		{
+			testId: 'counter-card-records',
+			title: 'Records',
+			value: totalRecords,
+			valueTitle: totalRecords,
+			subtitle: 'Records collected',
+			cardClass:
+				'border-emerald-200/80 bg-emerald-50/60 dark:border-emerald-900/50 dark:bg-emerald-950/20',
+			titleClass: 'text-emerald-700 dark:text-emerald-400',
+			valueClass: 'text-emerald-700 dark:text-emerald-400',
+			subtitleClass: 'text-emerald-600/70 dark:text-emerald-400/60'
+		},
+		{
+			testId: 'counter-card-failures',
+			title: 'Failures',
+			value: totalFailures,
+			valueTitle: totalFailures,
+			subtitle: 'Failed runs',
+			cardClass:
+				'border-rose-200/80 bg-rose-50/60 dark:border-rose-900/50 dark:bg-rose-950/20',
+			titleClass: 'text-rose-700 dark:text-rose-400',
+			valueClass: 'text-rose-700 dark:text-rose-400',
+			subtitleClass: 'text-rose-600/70 dark:text-rose-400/60'
+		},
+		// RAW count, never %
+		{
+			testId: 'counter-card-dropped',
+			title: 'Dropped',
+			value: totalDropped,
+			valueTitle: totalDropped,
+			subtitle: 'Dropped records',
+			cardClass:
+				'border-purple-200/80 bg-purple-50/60 dark:border-purple-900/50 dark:bg-purple-950/20',
+			titleClass: 'text-purple-700 dark:text-purple-400',
+			valueClass: 'text-purple-700 dark:text-purple-400',
+			subtitleClass: 'text-purple-600/70 dark:text-purple-400/60'
+		}
+	]
+
+	if (!props.isListener) {
+		cards.push({
+			testId: 'counter-card-last-records',
+			title: 'Last Records',
+			value: lastRecordCount,
+			valueTitle: hasLastRecordCount ? lastRecordCount : undefined,
+			subtitle: 'Records in last run',
+			cardClass: 'border-sky-200/80 bg-sky-50/60 dark:border-sky-900/50 dark:bg-sky-950/20',
+			titleClass: 'text-sky-700 dark:text-sky-400',
+			valueClass: 'text-sky-700 dark:text-sky-400',
+			subtitleClass: 'text-sky-600/70 dark:text-sky-400/60'
+		})
+	}
+
+	cards.push({
+		testId: 'counter-card-consecutive-failures',
+		title: 'Consecutive Failures',
+		value: consecutiveFailures,
+		valueTitle: consecutiveFailures,
+		subtitle: 'Current failure streak',
+		cardClass: [
+			'border-amber-200/80 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/20',
+			props.isListener ? 'col-span-2' : ''
+		]
+			.filter(Boolean)
+			.join(' '),
+		titleClass: 'text-amber-700 dark:text-amber-400',
+		valueClass: 'text-amber-700 dark:text-amber-400',
+		subtitleClass: 'text-amber-600/70 dark:text-amber-400/60'
+	})
+
+	return cards
+})
 
 const sinceFormatted = computed(() => {
 	if (!props.since) return null
@@ -52,80 +158,44 @@ const sinceFormatted = computed(() => {
 			</span>
 			<span
 				v-if="sinceFormatted"
+				data-testid="counter-since"
 				class="text-[10px] text-slate-400 font-mono"
-				:title="`Counters started at ${sinceFormatted}. Node restarts reset these counters.`"
+				:title="`Cumulative counters started at ${sinceFormatted}. Node restarts reset these counters.`"
 			>
-				Since {{ sinceFormatted }}
+				Cumulative totals since {{ sinceFormatted }}
 			</span>
 		</div>
 
 		<div class="grid grid-cols-2 gap-2.5">
-			<!-- Total Checks -->
 			<div
-				class="border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/50 rounded-2xl p-3 flex flex-col gap-0.5 shadow-sm min-w-0"
+				v-for="card in counterCards"
+				:key="card.testId"
+				:data-testid="card.testId"
+				class="border rounded-2xl p-3 flex flex-col gap-0.5 shadow-sm min-w-0"
+				:class="card.cardClass"
 			>
-				<span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-					{{ props.isListener ? 'Events' : 'Checks' }}
+				<span
+					data-testid="counter-title"
+					class="text-[11px] font-medium"
+					:class="card.titleClass"
+				>
+					{{ card.title }}
 				</span>
 				<span
-					class="text-lg sm:text-xl font-bold text-slate-800 dark:text-slate-100 truncate"
-					:title="totalChecksFormatted"
+					data-testid="counter-value"
+					class="text-lg sm:text-xl font-bold truncate"
+					:class="card.valueClass"
+					:title="card.valueTitle"
 				>
-					{{ totalChecksFormatted }}
-				</span>
-				<span class="text-[10px] text-slate-400">Total started</span>
-			</div>
-
-			<!-- Total Records -->
-			<div
-				class="border border-emerald-200/80 bg-emerald-50/60 dark:border-emerald-900/50 dark:bg-emerald-950/20 rounded-2xl p-3 flex flex-col gap-0.5 shadow-sm min-w-0"
-			>
-				<span class="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-					Records
+					{{ card.value }}
 				</span>
 				<span
-					class="text-lg sm:text-xl font-bold text-emerald-700 dark:text-emerald-400 truncate"
-					:title="totalRecordsFormatted"
+					data-testid="counter-subtitle"
+					class="text-[10px]"
+					:class="card.subtitleClass"
 				>
-					{{ totalRecordsFormatted }}
+					{{ card.subtitle }}
 				</span>
-				<span class="text-[10px] text-emerald-600/70 dark:text-emerald-400/60"
-					>Rows collected</span
-				>
-			</div>
-
-			<!-- Total Failures -->
-			<div
-				class="border border-rose-200/80 bg-rose-50/60 dark:border-rose-900/50 dark:bg-rose-950/20 rounded-2xl p-3 flex flex-col gap-0.5 shadow-sm min-w-0"
-			>
-				<span class="text-[11px] font-medium text-rose-700 dark:text-rose-400">
-					Failures
-				</span>
-				<span
-					class="text-lg sm:text-xl font-bold text-rose-700 dark:text-rose-400 truncate"
-					:title="totalFailuresFormatted"
-				>
-					{{ totalFailuresFormatted }}
-				</span>
-				<span class="text-[10px] text-rose-600/70 dark:text-rose-400/60">Failed runs</span>
-			</div>
-
-			<!-- Dropped Records (RAW count, never %) -->
-			<div
-				class="border border-purple-200/80 bg-purple-50/60 dark:border-purple-900/50 dark:bg-purple-950/20 rounded-2xl p-3 flex flex-col gap-0.5 shadow-sm min-w-0"
-			>
-				<span class="text-[11px] font-medium text-purple-700 dark:text-purple-400">
-					Dropped
-				</span>
-				<span
-					class="text-lg sm:text-xl font-bold text-purple-700 dark:text-purple-400 truncate"
-					:title="totalDroppedFormatted"
-				>
-					{{ totalDroppedFormatted }}
-				</span>
-				<span class="text-[10px] text-purple-600/70 dark:text-purple-400/60"
-					>Queue drops</span
-				>
 			</div>
 		</div>
 	</div>
