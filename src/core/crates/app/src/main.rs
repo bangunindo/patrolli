@@ -746,6 +746,13 @@ async fn local_run(path: String, conf_content: String, logging: Logging) -> Resu
 }
 
 async fn backend_run(global_conf: config::global::Global, logging: Logging) -> Result<()> {
+    let mut hup = signal(SignalKind::hangup()).context("install SIGHUP handler")?;
+    tokio::spawn(async move {
+        while hup.recv().await.is_some() {
+            info!("ignoring SIGHUP in backend mode");
+        }
+    });
+
     let backend_conf = global_conf.backend.clone().unwrap();
     let api_conf = backend_conf.api.clone();
     // Before the database: a missing secret must not get as far as migrations or the

@@ -529,6 +529,10 @@ async fn api_changes_reach_the_running_node() -> Result<()> {
     let syslog_port = free_tcp_port();
     let agent = Agent::start().await?;
     let mut node = Node::start(&db.url).await?;
+    // A deployment reload must leave the node serving database-backed changes.
+    node.patrolli
+        .reload("invalid: [", "ignoring SIGHUP in backend mode")
+        .await;
 
     // ---- Inserted disabled: nothing runs --------------------------------
     // The control sink is created last, so once it runs, the node has read
