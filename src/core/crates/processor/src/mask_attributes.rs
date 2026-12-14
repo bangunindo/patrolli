@@ -22,10 +22,7 @@ use tracing::warn;
 pub(super) fn mask_attributes(mut pl: Payload, config: &MaskAttributes) -> (Payload, bool) {
     match apply(&mut pl, config) {
         Ok(()) => (pl, false),
-        Err(error) => {
-            warn!(error = %format!("{error:#}"), "attribute masking skipped");
-            (pl, true)
-        }
+        Err(_) => (pl, true),
     }
 }
 
@@ -74,9 +71,9 @@ fn apply(pl: &mut Payload, config: &MaskAttributes) -> Result<()> {
             .transpose()?;
         let mut replacements = Vec::new();
         for (row, parent) in parents.iter().enumerate() {
-            let Some(parent) = parent.filter(|_| keys.is_valid(row)) else {
+            if parent.is_none() || !keys.is_valid(row) {
                 continue;
-            };
+            }
             let Some(rule) = rules.get(keys.value(row)) else {
                 continue;
             };
@@ -95,33 +92,25 @@ fn apply(pl: &mut Payload, config: &MaskAttributes) -> Result<()> {
                     }
                 }
             };
-            let destination = (rule.attribute_key.as_str(), parent);
-            replacements.push((destination, replacement));
-        }
-        replacements.sort_by_key(|(destination, _)| *destination);
-        replacements.dedup_by(|later, kept| {
-            if later.0 != kept.0 {
-                return false;
+            if let Some(replacement) = replacement {
+                replacements.push((row, replacement));
             }
-            std::mem::swap(later, kept);
-            true
-        });
+        }
+        let rows: Vec<_> = replacements.iter().map(|(row, _)| *row).collect();
         let writes: Vec<_> = replacements
             .iter()
-            .filter_map(|((key, parent), value)| {
-                Some(Write {
-                    parent: *parent,
-                    key,
-                    cell: match value.as_ref()?.as_ref() {
-                        MaskValue::String(v) => CellRef::String(v),
-                        MaskValue::Integer(v) => CellRef::Integer(*v),
-                        MaskValue::Double(v) => CellRef::Double(*v),
-                        MaskValue::Null => CellRef::Null,
-                    },
-                })
+            .map(|(row, value)| Write {
+                parent: parents.value(*row),
+                key: keys.value(*row),
+                cell: match value.as_ref() {
+                    MaskValue::String(v) => CellRef::String(v),
+                    MaskValue::Integer(v) => CellRef::Integer(*v),
+                    MaskValue::Double(v) => CellRef::Double(*v),
+                    MaskValue::Null => CellRef::Null,
+                },
             })
             .collect();
-        let Some(merged) = attr_write::merge(batch, &writes, true)? else {
+        let Some(merged) = attr_write::replace_rows(batch, &rows, &writes)? else {
             continue;
         };
         // OTAP sends dictionary values too; discard unreferenced plaintext.
@@ -585,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_rows_use_the_last_readable_value() {
+    fn partial_masking_handles_each_duplicate_row_independently() {
         let pl = logs_with_attrs(
             &[],
             &[],
@@ -601,8 +590,31 @@ mod tests {
         assert!(!errored);
         assert_eq!(
             crate::test_payloads::attr_strs(&out, ty, "email"),
-            ["secret", "keep", "[REDACTED]", "[REDACTED]"]
+            ["[REDACTED]", "keep", "keep", "[REDACTED]"]
         );
+    }
+
+    #[test]
+    fn duplicate_rows_preserve_their_own_text_and_length() {
+        let pl = logs_with_attrs(&[], &[], &[&[("email", "a12"), ("email", "b345")]]);
+        for (extra, expected) in [
+            (
+                json!({"operation": "partial", "value_regex": "\\d+"}),
+                ["a*", "b*"],
+            ),
+            (json!({"preserve_length": true}), ["***", "****"]),
+            (
+                json!({"operation": "partial", "value_regex": "\\d+",
+                    "preserve_length": true}),
+                ["a**", "b***"],
+            ),
+        ] {
+            let config = config(extra);
+            let ty = attr_write::attrs_payload_type(&pl.data, &AttributeTable::Record);
+            let (out, errored) = mask_attributes(pl.clone(), &config);
+            assert!(!errored);
+            assert_eq!(crate::test_payloads::attr_strs(&out, ty, "email"), expected);
+        }
     }
 
     #[test]
