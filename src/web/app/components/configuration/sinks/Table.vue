@@ -11,17 +11,18 @@ import { useRoute } from 'vue-router'
 import { useSinksStore } from '@/stores/sinks.store'
 
 import appHelper from '@/app/helpers/app.helper'
-import AppFilterLabels from '@/components/app/AppFilterLabels.vue'
-import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
+import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
 import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalDetail from '@/components/configuration/sinks/ModalDetail.vue'
 import ModalSinkForm from '@/components/configuration/sinks/ModalForm.vue'
+import SinkFilterSidebar, {
+	type SinkSidebarFilterValue
+} from '@/components/configuration/sinks/FilterSidebar.vue'
 
 import { useConfirm } from '@/composables/useConfirm'
-import { useFilterModel } from '@/composables/useFilterModel'
+import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
-import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
 import { FormMode } from '@@/shared/types/app.type'
 import { SinkConfigType, type ISink } from '@@/shared/types/sink.type'
 import { watchDebounced } from '@vueuse/core'
@@ -140,15 +141,29 @@ function toggleModalDetail(sink: ISink | null = null) {
 	showModalDetail.value = !showModalDetail.value
 }
 
-let lastFetchedName = sinksStore.filter.name ?? ''
+const {
+	desktopOpen: desktopSidebarOpen,
+	mobileOpen: mobileSidebarOpen,
+	isOpen: isFilterSidebarOpen,
+	toggle: toggleFilterSidebar
+} = useFilterSidebar()
+const filterSidebarRef = ref<InstanceType<typeof SinkFilterSidebar> | null>(null)
 
-const hasActiveFilter = computed(
-	() =>
-		Boolean(sinksStore.filter.name?.trim()) ||
-		sinksStore.filter.adm_status !== undefined ||
-		(sinksStore.filter.types?.length ?? 0) > 0 ||
-		Boolean(sinksStore.filter.labels?.trim())
+const appliedSidebarFilters = computed<SinkSidebarFilterValue>(() => ({
+	adm_status: sinksStore.filter.adm_status,
+	types: sinksStore.filter.types,
+	labels: sinksStore.filter.labels
+}))
+
+const activeSidebarFilterCount = computed(() =>
+	countActiveSidebarFilters(appliedSidebarFilters.value)
 )
+
+const hasAnyActiveFilter = computed(
+	() => Boolean(sinksStore.filter.name?.trim()) || activeSidebarFilterCount.value > 0
+)
+
+let lastFetchedName = sinksStore.filter.name ?? ''
 
 function onFilter() {
 	lastFetchedName = (sinksStore.filter.name ?? '').trim()
@@ -158,17 +173,32 @@ function onFilter() {
 	sinksStore.fetchSinks(getClusterUrls())
 }
 
-const { statusModel, optionalStringModel, arrayModel } = useFilterModel(sinksStore.filter, onFilter)
-const selectedStatus = statusModel()
-const selectedTypes = arrayModel<SinkConfigType>('types')
-const selectedLabels = optionalStringModel('labels')
+function applySidebarFilters(next: SinkSidebarFilterValue) {
+	sinksStore.filter.adm_status = next.adm_status
+	sinksStore.filter.types = next.types?.length ? [...next.types] : undefined
+	sinksStore.filter.labels = next.labels
+	onFilter()
+}
 
-function resetFilter() {
+function resetSidebarFilters() {
+	const hadSidebarFilter = activeSidebarFilterCount.value > 0
+
+	sinksStore.filter.adm_status = undefined
+	sinksStore.filter.types = undefined
+	sinksStore.filter.labels = undefined
+
+	if (hadSidebarFilter) {
+		onFilter()
+	}
+}
+
+function resetAllFilters() {
 	sinksStore.filter.name = undefined
 	lastFetchedName = ''
 	sinksStore.filter.adm_status = undefined
 	sinksStore.filter.types = undefined
 	sinksStore.filter.labels = undefined
+	filterSidebarRef.value?.resetDraft()
 	onFilter()
 }
 
@@ -188,6 +218,7 @@ function applyRouteState(parsed: ReturnType<typeof sinkUrlSync.readFromRoute>) {
 
 sinkUrlSync.watchExternalRouteChange((parsed) => {
 	applyRouteState(parsed)
+	filterSidebarRef.value?.syncFromApplied()
 	sinksStore.fetchSinks(getClusterUrls())
 })
 
@@ -214,11 +245,9 @@ watchDebounced(
 </script>
 
 <template>
-	<div class="w-full flex flex-col gap-4 lg:min-h-0">
-		<div
-			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
-		>
-			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+	<div class="w-full flex flex-col gap-4 flex-1 lg:min-h-0">
+		<div data-testid="sink-filter-toolbar" class="shrink-0 flex items-center gap-3 w-full">
+			<div class="relative flex-1 sm:max-w-[320px]">
 				<UiIcon
 					name="magnify"
 					size="18px"
@@ -231,156 +260,177 @@ watchDebounced(
 				/>
 			</div>
 
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedStatus"
-					placeholder="All Status"
-					:options="ADM_STATUS_OPTIONS"
-					clearable
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedTypes"
-					placeholder="All Types"
-					:options="sinksStore.selection.types"
-					:max-visible-tags="1"
-					multiple
-					clearable
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppFilterLabels v-model="selectedLabels" placeholder="All Labels" clearable />
-			</div>
+			<UiButton
+				:variant="activeSidebarFilterCount > 0 ? 'default' : 'outline'"
+				size="sm"
+				class="h-9 gap-2 shrink-0"
+				:aria-expanded="isFilterSidebarOpen"
+				@click="toggleFilterSidebar"
+			>
+				<UiIcon name="filter-outline" size="16px" />
+				<span>Filters</span>
+				<UiBadge
+					v-if="activeSidebarFilterCount > 0"
+					variant="secondary"
+					class="h-5 px-1.5 text-xs font-medium bg-primary-foreground/20 text-primary-foreground border-transparent hover:bg-primary-foreground/20"
+				>
+					{{ activeSidebarFilterCount }}
+				</UiBadge>
+			</UiButton>
 
 			<UiButton
-				v-if="hasActiveFilter"
+				v-if="hasAnyActiveFilter"
 				variant="ghost"
 				size="sm"
-				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
-				@click="resetFilter"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground"
+				@click="resetAllFilters"
 			>
 				<UiIcon name="close" size="16px" />
 				<span>Reset</span>
 			</UiButton>
 		</div>
 
-		<AppTable
-			:columns="headerTable"
-			:data="sinksStore.sinks"
-			:loading="sinksStore.loading.table"
-			:has-error="Boolean(sinksStore.error)"
-			:pagination="sinksStore.pagination"
-			:sort-key="sinksStore.filter.order_by ?? null"
-			:sort-order="sinksStore.filter.order_dir ?? null"
-			@update:page="onChangePage"
-			@update:sort="onSort"
-		>
-			<template #col.name="prop">
-				<div class="font-semibold">{{ prop.data.name }}</div>
-				<span class="text-xs text-muted-foreground">{{ prop.data.cluster_name }}</span>
-			</template>
+		<div class="w-full flex flex-row gap-4 items-start lg:items-stretch flex-1 lg:min-h-0">
+			<SinkFilterSidebar
+				ref="filterSidebarRef"
+				v-model:desktop-open="desktopSidebarOpen"
+				v-model:mobile-open="mobileSidebarOpen"
+				:applied-filters="appliedSidebarFilters"
+				:active-count="activeSidebarFilterCount"
+				:types="sinksStore.selection.types ?? []"
+				@apply="applySidebarFilters"
+				@reset="resetSidebarFilters"
+			/>
 
-			<template #col.adm_status="prop">
-				<div class="flex flex-row flex-wrap gap-2 items-center">
-					<div
-						class="w-2.5 h-2.5 rounded-full"
-						:class="
-							Number(prop.data.adm_status) === 1 ? 'bg-emerald-500' : 'bg-rose-500'
-						"
-					></div>
-					<div class="text-sm">
-						{{ Number(prop.data.adm_status) === 1 ? 'Active' : 'Inactive' }}
-					</div>
-				</div>
-			</template>
-
-			<template #col.labels="prop">
-				<AppTableLabels :labels="prop.data.labels" />
-			</template>
-
-			<template #col.type="prop">
-				<UiBadge
-					v-if="prop.data.config?.type"
-					variant="secondary"
-					class="font-normal text-xs uppercase tracking-wide"
+			<div class="flex-1 min-w-0 flex flex-col gap-3 lg:min-h-0 max-h-full">
+				<AppTable
+					:columns="headerTable"
+					:data="sinksStore.sinks"
+					:loading="sinksStore.loading.table"
+					:has-error="Boolean(sinksStore.error)"
+					:pagination="sinksStore.pagination"
+					:sort-key="sinksStore.filter.order_by ?? null"
+					:sort-order="sinksStore.filter.order_dir ?? null"
+					@update:page="onChangePage"
+					@update:sort="onSort"
 				>
-					{{ prop.data.config.type }}
-				</UiBadge>
-				<span v-else class="text-muted-foreground">-</span>
-			</template>
+					<template #col.name="prop">
+						<div class="font-semibold">{{ prop.data.name }}</div>
+						<span class="text-xs text-muted-foreground">{{
+							prop.data.cluster_name
+						}}</span>
+					</template>
 
-			<template #col.batch_size="prop">
-				{{ prop.data.batch.batch_size }}
-			</template>
-			<template #col.batch_timeout="prop">
-				{{ prop.data.batch.batch_timeout }}
-			</template>
-			<template #col.channel_compression="prop">
-				{{ prop.data.channel.compression }}
-			</template>
-			<template #col.channel_type="prop">
-				{{ prop.data.channel.type }}
-			</template>
-
-			<template #col.action="prop">
-				<div class="flex flex-row justify-end">
-					<UiDropdownMenu>
-						<UiDropdownMenuTrigger as-child>
-							<UiButton
-								variant="ghost"
-								size="icon"
-								class="h-8 w-8 text-muted-foreground hover:text-foreground"
-							>
-								<UiIcon name="dots-vertical" size="18px" />
-							</UiButton>
-						</UiDropdownMenuTrigger>
-
-						<UiDropdownMenuContent align="end" class="w-44">
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2"
-								@click="toggleModalDetail(prop.data)"
-							>
-								<UiIcon name="eye-outline" size="16px" />
-								<span>View Detail</span>
-							</UiDropdownMenuItem>
-
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2"
-								@click="
-									sinksStore.toggleSinkModalForm(true, FormMode.UPDATE, prop.data)
+					<template #col.adm_status="prop">
+						<div class="flex flex-row flex-wrap gap-2 items-center">
+							<div
+								class="w-2.5 h-2.5 rounded-full"
+								:class="
+									Number(prop.data.adm_status) === 1
+										? 'bg-emerald-500'
+										: 'bg-rose-500'
 								"
-							>
-								<UiIcon name="pencil-outline" size="16px" />
-								<span>Edit Sink</span>
-							</UiDropdownMenuItem>
+							></div>
+							<div class="text-sm">
+								{{ Number(prop.data.adm_status) === 1 ? 'Active' : 'Inactive' }}
+							</div>
+						</div>
+					</template>
 
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2"
-								@click="
-									sinksStore.toggleSinkModalForm(true, FormMode.CLONE, prop.data)
-								"
-							>
-								<UiIcon name="content-copy" size="16px" />
-								<span>Clone Sink</span>
-							</UiDropdownMenuItem>
+					<template #col.labels="prop">
+						<AppTableLabels :labels="prop.data.labels" />
+					</template>
 
-							<UiDropdownMenuSeparator />
+					<template #col.type="prop">
+						<UiBadge
+							v-if="prop.data.config?.type"
+							variant="secondary"
+							class="font-normal text-xs uppercase tracking-wide"
+						>
+							{{ prop.data.config.type }}
+						</UiBadge>
+						<span v-else class="text-muted-foreground">-</span>
+					</template>
 
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
-								@click="toggleModalDelete(prop.data)"
-							>
-								<UiIcon name="delete-outline" size="16px" />
-								<span>Delete Sink</span>
-							</UiDropdownMenuItem>
-						</UiDropdownMenuContent>
-					</UiDropdownMenu>
-				</div>
-			</template>
-		</AppTable>
+					<template #col.batch_size="prop">
+						{{ prop.data.batch.batch_size }}
+					</template>
+					<template #col.batch_timeout="prop">
+						{{ prop.data.batch.batch_timeout }}
+					</template>
+					<template #col.channel_compression="prop">
+						{{ prop.data.channel.compression }}
+					</template>
+					<template #col.channel_type="prop">
+						{{ prop.data.channel.type }}
+					</template>
+
+					<template #col.action="prop">
+						<div class="flex flex-row justify-end">
+							<UiDropdownMenu>
+								<UiDropdownMenuTrigger as-child>
+									<UiButton
+										variant="ghost"
+										size="icon"
+										class="h-8 w-8 text-muted-foreground hover:text-foreground"
+									>
+										<UiIcon name="dots-vertical" size="18px" />
+									</UiButton>
+								</UiDropdownMenuTrigger>
+
+								<UiDropdownMenuContent align="end" class="w-44">
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="toggleModalDetail(prop.data)"
+									>
+										<UiIcon name="eye-outline" size="16px" />
+										<span>View Detail</span>
+									</UiDropdownMenuItem>
+
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="
+											sinksStore.toggleSinkModalForm(
+												true,
+												FormMode.UPDATE,
+												prop.data
+											)
+										"
+									>
+										<UiIcon name="pencil-outline" size="16px" />
+										<span>Edit Sink</span>
+									</UiDropdownMenuItem>
+
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="
+											sinksStore.toggleSinkModalForm(
+												true,
+												FormMode.CLONE,
+												prop.data
+											)
+										"
+									>
+										<UiIcon name="content-copy" size="16px" />
+										<span>Clone Sink</span>
+									</UiDropdownMenuItem>
+
+									<UiDropdownMenuSeparator />
+
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
+										@click="toggleModalDelete(prop.data)"
+									>
+										<UiIcon name="delete-outline" size="16px" />
+										<span>Delete Sink</span>
+									</UiDropdownMenuItem>
+								</UiDropdownMenuContent>
+							</UiDropdownMenu>
+						</div>
+					</template>
+				</AppTable>
+			</div>
+		</div>
 	</div>
 
 	<ModalSinkForm v-if="sinksStore.sinkModalShow" />
