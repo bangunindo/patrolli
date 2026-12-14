@@ -11,7 +11,7 @@ use utoipa::openapi::schema::{AnyOfBuilder, ObjectBuilder, Type};
 use utoipa::{PartialSchema, ToSchema};
 
 /// Mask multiple attributes, rebuilding each affected attribute table once.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MaskAttributes {
     /// Independent masking rules; must not be empty. Each table/key pair may
@@ -21,7 +21,7 @@ pub struct MaskAttributes {
 }
 
 /// Mask one exact attribute key with its own replacement and length settings.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MaskRule {
     pub table: AttributeTable,
     pub attribute_key: String,
@@ -36,7 +36,7 @@ pub struct MaskRule {
     pub length: Option<usize>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MaskOperation {
     Full {
@@ -53,7 +53,7 @@ pub enum MaskOperation {
 }
 
 /// JSON scalar replacements supported by the attribute writer.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, try_from = "serde_json::Value")]
 pub enum MaskValue {
     String(String),
