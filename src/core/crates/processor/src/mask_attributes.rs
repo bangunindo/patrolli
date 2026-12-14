@@ -16,7 +16,6 @@ use patrolli::config::processor::mask_attributes::{
 use patrolli::payload::{Payload, Value, attr};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
-use tracing::warn;
 
 /// Errors leave the payload unchanged and never interrupt the processor chain.
 pub(super) fn mask_attributes(mut pl: Payload, config: &MaskAttributes) -> (Payload, bool) {
