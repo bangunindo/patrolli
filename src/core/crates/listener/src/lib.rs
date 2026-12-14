@@ -421,13 +421,14 @@ impl WorkerGroup {
 
     pub async fn spawn_metrics_reporter(
         self: Arc<Self>,
-        metrics_report_duration: Duration,
+        interval: impl Into<patrolli::common::interval::Interval>,
     ) -> JoinHandle<()> {
+        let mut interval = interval.into();
         let token_clone = self.bg_token.clone();
         tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = tokio::time::sleep(metrics_report_duration) => {
+                    _ = interval.tick() => {
                         let metrics = self.metrics().await;
                         INTERNAL_METRICS.listener.store(Arc::new((Instant::now(), metrics)));
                     }
@@ -464,6 +465,10 @@ impl WorkerGroup {
             metrics.push(listener.metrics().await);
         }
         metrics
+    }
+
+    pub async fn ids(&self) -> Vec<Uuid> {
+        self.listeners.read().await.keys().copied().collect()
     }
 
     pub async fn close_listener(&self, id: Uuid) -> Result<()> {
@@ -523,14 +528,6 @@ impl WorkerGroup {
                 || existing.conf.name != conf.name
             {
                 debug!(listener_id = %id, listener = %conf.name, "listener config changed, restarting");
-                existing.close(Deadline::NONE).await;
-                // a bgp listener edited into another type leaves its routes
-                // to no one
-                if matches!(existing.conf.config, config::listener::Config::Bgp(_))
-                    && !matches!(conf.config, config::listener::Config::Bgp(_))
-                {
-                    bgp::clear_routes(&self.conf_cache, id);
-                }
                 let listener = Worker::new(
                     conf,
                     self.channel.clone(),
@@ -539,6 +536,13 @@ impl WorkerGroup {
                     self.node_id,
                 )
                 .await?;
+                existing.close(Deadline::NONE).await;
+                // A BGP listener edited into another type leaves its routes to no one.
+                if matches!(existing.conf.config, config::listener::Config::Bgp(_))
+                    && !matches!(listener.conf.config, config::listener::Config::Bgp(_))
+                {
+                    bgp::clear_routes(&self.conf_cache, id);
+                }
                 listener.adjust(worker_count).await;
                 listeners.insert(id, listener);
             } else {

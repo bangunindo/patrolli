@@ -12,6 +12,7 @@ import {
 	readAuthSyncMeta,
 	writeAuthSyncMeta
 } from '@/app/helpers/auth-sync.helper'
+import { resolveValidCluster } from '@/app/helpers/cluster.helper'
 import cookieHelper from '@/app/helpers/cookie.helper'
 import { useAppStore } from '@/stores/app.store'
 import type { AuthProvider, IAuthUser, ILoginBody } from '@@/shared/types/auth.type'
@@ -395,17 +396,10 @@ export const useAuthStore = defineStore(
 					try {
 						const appStore = useAppStore()
 						appStore.setAvailableClusters(formatted)
-
-						if (formatted.length === 1 && formatted[0]?.value) {
-							appStore.activeClusterURL = formatted[0].value
-						} else if (appStore.activeClusterURL) {
-							const valid = formatted.some(
-								(c: any) => c.value === appStore.activeClusterURL
-							)
-							if (!valid) {
-								appStore.activeClusterURL = null
-							}
-						}
+						appStore.activeClusterURL = resolveValidCluster(
+							appStore.activeClusterURL,
+							formatted
+						)
 					} catch {
 						// App store not ready yet
 					}

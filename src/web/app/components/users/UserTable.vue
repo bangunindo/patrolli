@@ -8,7 +8,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { computed } from 'vue'
 import AppTable from '@/components/app/AppTable.vue'
 import { useUsersStore } from '@/stores/users.store'
-import { useAppStore } from '@/stores/app.store'
 import appHelper from '@/app/helpers/app.helper'
 import { formatUtcDate } from '@/app/helpers/date.helper'
 import type { IUserRecord } from '@@/shared/types/user.type'
@@ -20,7 +19,6 @@ const emit = defineEmits<{
 }>()
 
 const usersStore = useUsersStore()
-const appStore = useAppStore()
 const { filteredUsers, loading, pagination } = storeToRefs(usersStore)
 
 const currentSortColumnKey = computed(() => {
@@ -69,10 +67,7 @@ const getClusterDisplay = (val?: string): string => {
 	return appHelper.getClusterName(val) || val
 }
 
-const defaultClusterName = computed(() => {
-	const activeUrl = appStore.activeClusterURL || appHelper.getDefaultClusterValue()
-	return activeUrl ? appHelper.getClusterName(activeUrl) || activeUrl : 'All Clusters'
-})
+const defaultClusterName = computed(() => appHelper.getDefaultClusterDisplay())
 
 const getInitials = (name?: string | null): string => {
 	if (!name) return 'U'
@@ -141,7 +136,6 @@ const onDelete = (user: IUserRecord) => {
 			@update:page="onPagination"
 			@update:sort="onSort"
 		>
-			<!-- USERNAME column -->
 			<template #col.user="{ data }">
 				<div class="flex items-center gap-3 py-1">
 					<div
@@ -161,14 +155,12 @@ const onDelete = (user: IUserRecord) => {
 				</div>
 			</template>
 
-			<!-- EMAIL column -->
 			<template #col.email="{ data }">
 				<span class="text-xs text-gray-600 dark:text-gray-400 truncate">
 					{{ data.email || '-' }}
 				</span>
 			</template>
 
-			<!-- CLUSTER column -->
 			<template #col.cluster="{ data }">
 				<div class="flex flex-wrap items-center gap-1.5 py-1">
 					<span
@@ -195,7 +187,6 @@ const onDelete = (user: IUserRecord) => {
 				</div>
 			</template>
 
-			<!-- ALLOW SSO column -->
 			<template #col.allow_sso="{ data }">
 				<span
 					v-if="Boolean(data.allow_sso)"
@@ -211,14 +202,12 @@ const onDelete = (user: IUserRecord) => {
 				</span>
 			</template>
 
-			<!-- LAST UPDATED column -->
 			<template #col.last_updated="{ data }">
 				<span class="text-xs text-gray-600 dark:text-gray-400">
 					{{ formatUtcDate(data.last_updated) }}
 				</span>
 			</template>
 
-			<!-- STATUS column -->
 			<template #col.status="{ data }">
 				<div class="flex items-center gap-1.5">
 					<span
@@ -238,7 +227,6 @@ const onDelete = (user: IUserRecord) => {
 				</div>
 			</template>
 
-			<!-- ACTIONS column matching Figma node 1764:35330 -->
 			<template #col.action="prop">
 				<div class="flex flex-row justify-end">
 					<UiDropdownMenu>

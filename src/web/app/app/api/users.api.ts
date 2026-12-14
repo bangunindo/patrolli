@@ -5,10 +5,8 @@
 import type {
 	CreateUserRequest,
 	IListUsersQueryParams,
-	IUserStatsApiResponse,
 	IUserSummaryApiResponse,
 	ResponseDataCreateUserResponse,
-	ResponseDataGetUserResponse,
 	ResponseDataListUserResponse,
 	ResponseDataTupleUnit,
 	ResponseDataUpdateUserResponse,
@@ -30,13 +28,6 @@ const usersApi = {
 			},
 			clusterURLs
 		)
-	},
-
-	async getUser(
-		userId: string,
-		clusterURLs?: string[]
-	): Promise<ResponseDataGetUserResponse | undefined> {
-		return httpService.get(`${this.path}/${userId}`, undefined, clusterURLs)
 	},
 
 	async createUser(
@@ -80,10 +71,6 @@ const usersApi = {
 
 	async getUserSummary(clusterURLs?: string[]): Promise<IUserSummaryApiResponse | undefined> {
 		return httpService.get(`${this.path}/summary`, undefined, clusterURLs)
-	},
-
-	async getUserStats(clusterURLs?: string[]): Promise<IUserStatsApiResponse | undefined> {
-		return this.getUserSummary(clusterURLs)
 	},
 
 	async deleteUser(

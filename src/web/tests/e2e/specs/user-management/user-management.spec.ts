@@ -18,7 +18,7 @@ test.describe('Feature: User Management (/user-management)', () => {
 			await expect(userManagementPage.heading).toBeVisible()
 			await expect(
 				userManagementPage.page.getByText(
-					/overview of platform access and user credentials across clusters/i
+					/overview of platform access and user credentials on this cluster/i
 				)
 			).toBeVisible()
 			await expect(userManagementPage.refreshButton).toBeVisible()

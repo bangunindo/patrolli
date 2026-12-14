@@ -684,33 +684,121 @@ enum ParentWidth {
     U32,
 }
 
+/// Maps each `parent_id` in an attribute or child batch to its row indices.
+///
+/// When `parent_id`s are contiguous runs (the common case in OTAP batches),
+/// each parent maps to a `Range<usize>` with zero per-parent `Vec` allocations.
+/// Out-of-order batches fall back to `Scattered`.
+enum ParentIndex {
+    Contiguous(FxHashMap<u64, Range<usize>>),
+    Scattered(FxHashMap<u64, Vec<usize>>),
+}
+
+enum ParentRows<'a> {
+    Range(Range<usize>),
+    Slice(&'a [usize]),
+}
+
+impl<'a> ParentRows<'a> {
+    fn len(&self) -> usize {
+        match self {
+            ParentRows::Range(r) => r.len(),
+            ParentRows::Slice(s) => s.len(),
+        }
+    }
+
+    fn iter(&self) -> ParentRowsIter<'a> {
+        match self {
+            ParentRows::Range(r) => ParentRowsIter::Range(r.clone()),
+            ParentRows::Slice(s) => ParentRowsIter::Slice(s.iter()),
+        }
+    }
+}
+
+enum ParentRowsIter<'a> {
+    Range(Range<usize>),
+    Slice(std::slice::Iter<'a, usize>),
+}
+
+impl Iterator for ParentRowsIter<'_> {
+    type Item = usize;
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            ParentRowsIter::Range(r) => r.next(),
+            ParentRowsIter::Slice(s) => s.next().copied(),
+        }
+    }
+}
+
+impl ParentIndex {
+    #[inline]
+    fn get(&self, parent_id: u64) -> Option<ParentRows<'_>> {
+        match self {
+            ParentIndex::Contiguous(m) => m.get(&parent_id).cloned().map(ParentRows::Range),
+            ParentIndex::Scattered(m) => m.get(&parent_id).map(|v| ParentRows::Slice(v.as_slice())),
+        }
+    }
+
+    fn build_from_iter(iter: impl Iterator<Item = (usize, u64)>) -> Self {
+        let mut contig: FxHashMap<u64, Range<usize>> = FxHashMap::default();
+        let mut scattered: Option<FxHashMap<u64, Vec<usize>>> = None;
+        for (i, p) in iter {
+            if let Some(map) = &mut scattered {
+                map.entry(p).or_default().push(i);
+                continue;
+            }
+            match contig.entry(p) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(i..i + 1);
+                }
+                std::collections::hash_map::Entry::Occupied(mut e) => {
+                    let r = e.get_mut();
+                    if r.end == i {
+                        r.end = i + 1;
+                    } else {
+                        let mut map: FxHashMap<u64, Vec<usize>> =
+                            FxHashMap::with_capacity_and_hasher(contig.len(), Default::default());
+                        for (k, range) in contig.drain() {
+                            map.insert(k, range.collect());
+                        }
+                        map.entry(p).or_default().push(i);
+                        scattered = Some(map);
+                    }
+                }
+            }
+        }
+        match scattered {
+            Some(map) => ParentIndex::Scattered(map),
+            None => ParentIndex::Contiguous(contig),
+        }
+    }
+}
+
 /// Build an index from a batch's `parent_id` column to the rows that carry each
 /// value. Used for attribute tables and for child batches (events/links/data
 /// points) that link to a parent record by id.
-fn build_parent_index(batch: &RecordBatch, width: ParentWidth) -> FxHashMap<u64, Vec<usize>> {
-    let mut index: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+fn build_parent_index(batch: &RecordBatch, width: ParentWidth) -> ParentIndex {
     let parent = batch.column_by_name(consts::PARENT_ID);
+    let n = batch.num_rows();
     match width {
         ParentWidth::U16 => {
             if let Some(acc) = prim::<UInt16Type>(parent) {
-                for i in 0..batch.num_rows() {
-                    if let Some(p) = acc.value_at(i) {
-                        index.entry(p as u64).or_default().push(i);
-                    }
-                }
+                return ParentIndex::build_from_iter(
+                    (0..n).filter_map(|i| acc.value_at(i).map(|p| (i, p as u64))),
+                );
             }
         }
         ParentWidth::U32 => {
             if let Some(acc) = prim::<UInt32Type>(parent) {
-                for i in 0..batch.num_rows() {
-                    if let Some(p) = acc.value_at(i) {
-                        index.entry(p as u64).or_default().push(i);
-                    }
-                }
+                return ParentIndex::build_from_iter(
+                    (0..n).filter_map(|i| acc.value_at(i).map(|p| (i, p as u64))),
+                );
             }
         }
     }
-    index
+    ParentIndex::Contiguous(FxHashMap::default())
 }
 
 /// A decoded attribute `RecordBatch`: the AnyValue columns, the key column, and
@@ -718,7 +806,7 @@ fn build_parent_index(batch: &RecordBatch, width: ParentWidth) -> FxHashMap<u64,
 struct AttrTable<'a> {
     key: Option<StrCol<'a>>,
     vals: AnyValCols<'a>,
-    index: FxHashMap<u64, Vec<usize>>,
+    index: ParentIndex,
     /// Taken while a record's nested tree is built and written, put back after.
     pool: Cell<NestedPool<'a>>,
 }
@@ -757,9 +845,9 @@ impl Serialize for AttrsSer<'_, '_> {
                 let mut seq = s.serialize_seq(None)?;
                 if let Some(t) = self.table
                     && let (Some(key_col), Some(rows)) =
-                        (t.key.as_ref(), t.index.get(&self.parent_id))
+                        (t.key.as_ref(), t.index.get(self.parent_id))
                 {
-                    for &row in rows {
+                    for row in rows.iter() {
                         if let Some(key) = key_col.at(row) {
                             seq.serialize_element(&OtlpKv {
                                 key,
@@ -868,25 +956,43 @@ struct NestedObject<'a> {
 const INDEXED_FROM: usize = 8;
 
 impl<'a> NestedObject<'a> {
-    fn position(&mut self, key: &str, pool: &mut NestedPool<'a>) -> Option<usize> {
-        if let Some(index) = &self.index {
-            return index.get(key).copied();
-        }
-        let found = self.children.iter().rposition(|(k, _)| *k == key);
-        if found.is_none() && self.children.len() >= INDEXED_FROM {
-            let mut index = pool.indexes.pop().unwrap_or_default();
-            index.extend(self.children.iter().enumerate().map(|(i, (k, _))| (*k, i)));
-            self.index = Some(index);
-        }
-        found
-    }
-
-    fn push(&mut self, key: &'a str, node: NestedNode<'a>) -> &mut NestedNode<'a> {
+    /// Finds an existing child for `key`, or inserts `make_node()` and returns
+    /// its mutable reference. Avoids double hashing when `index` is active.
+    #[inline]
+    fn get_or_insert_with(
+        &mut self,
+        key: &'a str,
+        pool: &mut NestedPool<'a>,
+        make_node: impl FnOnce(&mut NestedPool<'a>) -> NestedNode<'a>,
+    ) -> (&mut NestedNode<'a>, bool) {
         if let Some(index) = &mut self.index {
-            index.insert(key, self.children.len());
+            use std::collections::hash_map::Entry;
+            return match index.entry(key) {
+                Entry::Occupied(e) => (&mut self.children[*e.get()].1, false),
+                Entry::Vacant(e) => {
+                    let idx = self.children.len();
+                    e.insert(idx);
+                    self.children.push((key, make_node(pool)));
+                    (&mut self.children[idx].1, true)
+                }
+            };
         }
-        self.children.push((key, node));
-        &mut self.children.last_mut().expect("just pushed").1
+        if let Some(i) = self.children.iter().rposition(|(k, _)| *k == key) {
+            return (&mut self.children[i].1, false);
+        }
+        if self.children.len() >= INDEXED_FROM {
+            let mut index = pool.indexes.pop().unwrap_or_default();
+            index.reserve(self.children.len() + 1);
+            index.extend(self.children.iter().enumerate().map(|(i, (k, _))| (*k, i)));
+            let idx = self.children.len();
+            index.insert(key, idx);
+            self.index = Some(index);
+            self.children.push((key, make_node(pool)));
+            return (&mut self.children[idx].1, true);
+        }
+        let idx = self.children.len();
+        self.children.push((key, make_node(pool)));
+        (&mut self.children[idx].1, true)
     }
 }
 
@@ -1069,88 +1175,80 @@ fn build_nested<'a>(
     pool: &mut NestedPool<'a>,
 ) -> NestedObject<'a> {
     let mut root = pool.object();
-    if let (Some(key_col), Some(rows)) = (table.key.as_ref(), table.index.get(&parent_id)) {
+    if let (Some(key_col), Some(rows)) = (table.key.as_ref(), table.index.get(parent_id)) {
         let mut b = Builder {
             budget: rows.len() as u64,
             pool,
         };
-        for &row in rows {
+        for row in rows.iter() {
             if let Some(key) = key_col.at(row) {
-                insert_into_obj(
-                    &mut root,
-                    &mut key.split('.').peekable(),
-                    NestedNode::Leaf(row),
-                    &mut b,
-                );
+                insert_into_obj(&mut root, key, NestedNode::Leaf(row), &mut b);
             }
         }
     }
     root
 }
 
-/// The remaining segments of a dotted key, walked in place rather than
-/// collected: this runs for every attribute of every record.
-type KeyParts<'a> = std::iter::Peekable<std::str::Split<'a, char>>;
-
 fn insert_into_obj<'a>(
     obj: &mut NestedObject<'a>,
-    parts: &mut KeyParts<'a>,
+    key: &'a str,
     value: NestedNode<'a>,
     b: &mut Builder<'_, 'a>,
 ) {
-    let Some(head) = parts.next() else {
-        return;
-    };
-    let pos = obj.position(head, b.pool);
-    let Some(next) = parts.peek() else {
-        match pos {
-            Some(i) => obj.children[i].1 = value,
-            None => {
-                obj.push(head, value);
-            }
+    match key.split_once('.') {
+        None => {
+            let (slot, _) = obj.get_or_insert_with(key, b.pool, |_| NestedNode::Hole);
+            *slot = value;
         }
-        return;
-    };
-    let node = match pos {
-        Some(i) => &mut obj.children[i].1,
-        None => obj.push(head, b.container_for(next)),
-    };
-    descend(node, parts, value, b);
+        Some((head, rest)) => {
+            let next = rest.split_once('.').map_or(rest, |(n, _)| n);
+            let (node, _) = obj.get_or_insert_with(head, b.pool, |pool| {
+                if Index::parse(next).is_some() {
+                    NestedNode::Array(pool.array())
+                } else {
+                    NestedNode::Object(pool.object())
+                }
+            });
+            descend(node, rest, value, b);
+        }
+    }
 }
 
 fn insert_into_arr<'a>(
     arr: &mut NestedArray<'a>,
-    parts: &mut KeyParts<'a>,
+    key: &'a str,
     value: NestedNode<'a>,
     b: &mut Builder<'_, 'a>,
 ) {
-    let Some(head) = parts.next() else {
-        return;
+    let (head, rest) = match key.split_once('.') {
+        Some((h, r)) => (h, Some(r)),
+        None => (key, None),
     };
     let Some(idx) = Index::parse(head) else {
         return;
     };
     let slot = arr.slot(idx, &mut b.budget);
-    let Some(next) = parts.peek() else {
+    let Some(rest) = rest else {
         *slot = value;
         return;
     };
     if let NestedNode::Hole = slot {
+        let next = rest.split_once('.').map_or(rest, |(n, _)| n);
         *slot = b.container_for(next);
     }
-    descend(slot, parts, value, b);
+    descend(slot, rest, value, b);
 }
 
 /// Continues a key below `node`; a key that goes on under a leaf is dropped.
 fn descend<'a>(
     node: &mut NestedNode<'a>,
-    parts: &mut KeyParts<'a>,
+    rest: &'a str,
     value: NestedNode<'a>,
     b: &mut Builder<'_, 'a>,
 ) {
     match node {
-        NestedNode::Object(m) => insert_into_obj(m, parts, value, b),
-        NestedNode::Array(a) => insert_into_arr(a, parts, value, b),
+        NestedNode::Object(m) => insert_into_obj(m, rest, value, b),
+        NestedNode::Array(a) => insert_into_arr(a, rest, value, b),
         NestedNode::Leaf(_) | NestedNode::Hole => {}
     }
 }
@@ -1409,16 +1507,26 @@ fn emit_denorm<C: Signal>(ctx: &C) -> Result<Vec<Bytes>> {
             ctx.scope_key(row),
             ScopeField(ctx, row),
         )?;
-        buf.extend_from_slice(b"{\"kind\":");
-        serde_json::to_writer(&mut buf, ctx.kind())?;
-        buf.extend_from_slice(b",\"resource\":");
+        buf.extend_from_slice(b"{\"kind\":\"");
+        buf.extend_from_slice(ctx.kind().as_bytes());
+        buf.extend_from_slice(b"\",\"resource\":");
         buf.extend_from_slice(&parts[resource]);
-        buf.extend_from_slice(b",\"resourceSchemaUrl\":");
-        serde_json::to_writer(&mut buf, ctx.resource_schema_url(row))?;
+        let res_url = ctx.resource_schema_url(row);
+        if res_url.is_empty() {
+            buf.extend_from_slice(b",\"resourceSchemaUrl\":\"\"");
+        } else {
+            buf.extend_from_slice(b",\"resourceSchemaUrl\":");
+            serde_json::to_writer(&mut buf, res_url)?;
+        }
         buf.extend_from_slice(b",\"scope\":");
         buf.extend_from_slice(&parts[scope]);
-        buf.extend_from_slice(b",\"scopeSchemaUrl\":");
-        serde_json::to_writer(&mut buf, ctx.scope_schema_url(row))?;
+        let scope_url = ctx.scope_schema_url(row);
+        if scope_url.is_empty() {
+            buf.extend_from_slice(b",\"scopeSchemaUrl\":\"\"");
+        } else {
+            buf.extend_from_slice(b",\"scopeSchemaUrl\":");
+            serde_json::to_writer(&mut buf, scope_url)?;
+        }
         buf.extend_from_slice(b",\"record\":");
         serde_json::to_writer(&mut buf, &RecField(ctx, row))?;
         buf.push(b'}');
@@ -1893,7 +2001,7 @@ impl Serialize for StatusSer<'_> {
 /// Seq of child rows (events or links) linked to a span by parent id.
 struct EventsSeq<'t, 'a> {
     cols: &'t Option<EventCols<'a>>,
-    idx: &'t Option<FxHashMap<u64, Vec<usize>>>,
+    idx: &'t Option<ParentIndex>,
     parent_id: u64,
     attrs: &'t Option<AttrTable<'a>>,
     mode: Mode,
@@ -1902,9 +2010,9 @@ impl Serialize for EventsSeq<'_, '_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(None)?;
         if let Some(idx) = self.idx.as_ref()
-            && let Some(rows) = idx.get(&self.parent_id)
+            && let Some(rows) = idx.get(self.parent_id)
         {
-            for &row in rows {
+            for row in rows.iter() {
                 match self.cols.as_ref() {
                     Some(cols) => seq.serialize_element(&EventSer {
                         cols,
@@ -1922,7 +2030,7 @@ impl Serialize for EventsSeq<'_, '_> {
 
 struct LinksSeq<'t, 'a> {
     cols: &'t Option<LinkCols<'a>>,
-    idx: &'t Option<FxHashMap<u64, Vec<usize>>>,
+    idx: &'t Option<ParentIndex>,
     parent_id: u64,
     attrs: &'t Option<AttrTable<'a>>,
     mode: Mode,
@@ -1931,9 +2039,9 @@ impl Serialize for LinksSeq<'_, '_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(None)?;
         if let Some(idx) = self.idx.as_ref()
-            && let Some(rows) = idx.get(&self.parent_id)
+            && let Some(rows) = idx.get(self.parent_id)
         {
-            for &row in rows {
+            for row in rows.iter() {
                 match self.cols.as_ref() {
                     Some(cols) => seq.serialize_element(&LinkSer {
                         cols,
@@ -1959,10 +2067,10 @@ struct SpansCtx<'a> {
     scope_attrs: Option<AttrTable<'a>>,
     span_attrs: Option<AttrTable<'a>>,
     events_cols: Option<EventCols<'a>>,
-    events_idx: Option<FxHashMap<u64, Vec<usize>>>,
+    events_idx: Option<ParentIndex>,
     event_attrs: Option<AttrTable<'a>>,
     links_cols: Option<LinkCols<'a>>,
-    links_idx: Option<FxHashMap<u64, Vec<usize>>>,
+    links_idx: Option<ParentIndex>,
     link_attrs: Option<AttrTable<'a>>,
     id: Option<Prim<'a, UInt16Type>>,
     scope_schema_url: Option<StrCol<'a>>,
@@ -2275,7 +2383,7 @@ struct Exemplars<'a> {
     double: Option<Prim<'a, Float64Type>>,
     trace_id: Option<BinCol<'a>>,
     span_id: Option<BinCol<'a>>,
-    index: FxHashMap<u64, Vec<usize>>,
+    index: ParentIndex,
     attrs: Option<AttrTable<'a>>,
 }
 
@@ -2339,9 +2447,9 @@ impl Serialize for ExemplarsSeq<'_, '_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(None)?;
         if let Some(e) = self.ex.as_ref()
-            && let Some(rows) = e.index.get(&self.dp_id)
+            && let Some(rows) = e.index.get(self.dp_id)
         {
-            for &row in rows {
+            for row in rows.iter() {
                 seq.serialize_element(&ExemplarSer {
                     ex: e,
                     row,
@@ -2359,7 +2467,7 @@ struct DpCommon<'a> {
     start: Option<Prim<'a, TimestampNanosecondType>>,
     time: Option<Prim<'a, TimestampNanosecondType>>,
     flags: Option<Prim<'a, UInt32Type>>,
-    index: FxHashMap<u64, Vec<usize>>,
+    index: ParentIndex,
     attrs: Option<AttrTable<'a>>,
     exemplars: Option<Exemplars<'a>>,
 }
@@ -2391,8 +2499,10 @@ impl<'a> DpCommon<'a> {
             .unwrap_or(row as u64)
     }
 
-    fn rows_for(&self, metric_id: u64) -> &[usize] {
-        self.index.get(&metric_id).map_or(&[][..], |v| v.as_slice())
+    fn rows_for(&self, metric_id: u64) -> ParentRowsIter<'_> {
+        self.index
+            .get(metric_id)
+            .map_or(ParentRowsIter::Range(0..0), |r| r.iter())
     }
 
     /// Emit the seed fields shared by every data point: attributes, start, time.
@@ -2492,7 +2602,7 @@ impl Serialize for NumberDps<'_, '_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(None)?;
         if let Some(dp) = self.dp.as_ref() {
-            for &row in dp.common.rows_for(self.metric_id) {
+            for row in dp.common.rows_for(self.metric_id) {
                 seq.serialize_element(&NumberDpSer {
                     dp,
                     row,
@@ -2587,7 +2697,7 @@ impl Serialize for HistogramDps<'_, '_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(None)?;
         if let Some(dp) = self.dp.as_ref() {
-            for &row in dp.common.rows_for(self.metric_id) {
+            for row in dp.common.rows_for(self.metric_id) {
                 seq.serialize_element(&HistogramDpSer {
                     dp,
                     row,
@@ -2711,7 +2821,7 @@ impl Serialize for ExpHistogramDps<'_, '_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(None)?;
         if let Some(dp) = self.dp.as_ref() {
-            for &row in dp.common.rows_for(self.metric_id) {
+            for row in dp.common.rows_for(self.metric_id) {
                 seq.serialize_element(&ExpHistogramDpSer {
                     dp,
                     row,
@@ -2789,7 +2899,7 @@ impl Serialize for SummaryDps<'_, '_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(None)?;
         if let Some(dp) = self.dp.as_ref() {
-            for &row in dp.common.rows_for(self.metric_id) {
+            for row in dp.common.rows_for(self.metric_id) {
                 seq.serialize_element(&SummaryDpSer {
                     dp,
                     row,

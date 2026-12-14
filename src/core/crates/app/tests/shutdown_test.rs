@@ -217,6 +217,35 @@ fn terminate(daemon: &mut Daemon, timeout: Duration) -> (ExitStatus, Duration) {
 }
 
 #[test]
+fn shutdown_during_reload_does_not_start_a_second_handover() {
+    let timeout = Duration::from_secs(3);
+    let yaml = config(timeout.as_millis() as u64, MEMORY_CHANNEL);
+    let mut daemon = Daemon::start_backed_up(&yaml);
+    // Removing the listener must drain into the backed-up processor channel.
+    // The new graph is published before that drain starts.
+    let global = yaml.split_once("listeners:").unwrap().0;
+    std::fs::write(daemon.dir.path().join("config.yaml"), global).unwrap();
+    daemon.signal(libc::SIGHUP);
+    daemon.wait_for_log("processors=0 sinks=0", STARTUP_LIMIT);
+    for _ in 0..8 {
+        daemon.signal(libc::SIGHUP);
+    }
+    let (status, _) = terminate(&mut daemon, timeout);
+    let log = daemon.final_log();
+    assert_eq!(status.code(), Some(0), "{status}; log:\n{log}");
+    assert!(log.contains("shutdown complete"), "log:\n{log}");
+    assert!(
+        !log.contains("configuration reload rejected"),
+        "log:\n{log}"
+    );
+    assert_eq!(
+        log.matches("configuration reload started").count(),
+        1,
+        "log:\n{log}"
+    );
+}
+
+#[test]
 fn a_sink_that_stopped_consuming_does_not_hold_shutdown() {
     let timeout = Duration::from_secs(6);
     let mut daemon = Daemon::start_backed_up(&config(timeout.as_millis() as u64, MEMORY_CHANNEL));

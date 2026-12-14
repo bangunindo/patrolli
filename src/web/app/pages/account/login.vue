@@ -155,7 +155,6 @@ const loginWithOidc = async () => {
 				label="Cluster"
 				label-class="font-bold text-sm text-[#2D3036] mb-1 block"
 				placeholder="Cluster 1"
-				:clearable="false"
 				:required="true"
 			/>
 

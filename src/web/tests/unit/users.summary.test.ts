@@ -44,7 +44,7 @@ describe('User Summary / Stats Feature', () => {
 		mockRequestHeaders = { authorization: 'Bearer test-token' }
 	})
 
-	describe('usersApi.getUserSummary & getUserStats', () => {
+	describe('usersApi.getUserSummary', () => {
 		it('should call httpService.get with /api/users/summary', async () => {
 			const mockResponse = {
 				status_code: 200,
@@ -68,7 +68,7 @@ describe('User Summary / Stats Feature', () => {
 			expect(result).toEqual(mockResponse)
 		})
 
-		it('should delegate getUserStats to getUserSummary', async () => {
+		it('should forward explicit clusterURLs in getUserSummary', async () => {
 			const mockResponse = {
 				status_code: 200,
 				success: true,
@@ -82,7 +82,7 @@ describe('User Summary / Stats Feature', () => {
 			}
 			vi.mocked(httpService.get).mockResolvedValueOnce(mockResponse as any)
 
-			const result = await usersApi.getUserStats(['patrolli1'])
+			const result = await usersApi.getUserSummary(['patrolli1'])
 
 			expect(httpService.get).toHaveBeenCalledWith('/api/users/summary', undefined, [
 				'patrolli1'

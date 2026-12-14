@@ -2,6 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+# The first node seeds missing configs.{logger,runtime,heartbeat,link_check}
+# rows from YAML; the first API-enabled node seeds auth. See config-full.yaml for
+# JSON examples and upgrade instructions. YAML logging applies during startup.
 global:
   logger:
     level: info

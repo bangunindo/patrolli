@@ -21,7 +21,7 @@ use patrolli::cache::item::{
 };
 use patrolli_proto::v1;
 use prost::Message;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 use tonic::Status;
 use tracing::trace;
@@ -432,33 +432,64 @@ impl StateFilter {
     }
 }
 
-/// Resolve requested ids against the item cache: what this node holds, and which of
-/// the requested ids it doesn't. Empty `ids` resolves to nothing, without touching
-/// the lock — see `ItemStatsRequest.item_ids`: there is no "every item" form.
+/// Resolve requested ids against the caches: what this node holds stats for, and
+/// which of the requested ids it doesn't. Empty `ids` resolves to nothing, without
+/// touching a lock — see `ItemStatsRequest.item_ids`: there is no "every item" form.
 ///
-/// Takes and releases the read lock, and does nothing else under it — no snapshot,
-/// no serialisation, per the contract on [`cache::item::Item::stats`]. Shared by the
-/// serving path and by this node's own contribution to a fan-out, so the lock
-/// discipline is stated once.
-pub(super) fn gather(
-    cache: &parking_lot::RwLock<cache::item::Item>,
-    ids: &[Uuid],
-) -> (Vec<(Uuid, Arc<Stats>)>, Vec<Uuid>) {
+/// The item cache answers for the items this node monitors. For a listener item
+/// of another node's host, the listener cache holds what this node counted for the
+/// rows it kept (`cache::listener::ItemData::unowned_stats`), if it kept any. So
+/// several nodes can answer for one listener item, each with its own rows, and the
+/// caller merges them (`StatsSnapshot::merge`). The item cache goes first: once a
+/// host has moved here, its counters are the item's.
+///
+/// Takes and releases each read lock in turn, never one inside the other, and does
+/// nothing else under them — no snapshot, no serialisation, per the contract on
+/// [`cache::item::Item::stats`]. Shared by the serving path and by this node's own
+/// contribution to a fan-out, so the lock discipline is stated once.
+pub(super) fn gather(cache: &cache::Cache, ids: &[Uuid]) -> (Vec<(Uuid, Arc<Stats>)>, Vec<Uuid>) {
     if ids.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let cache = cache.read();
     let mut found = Vec::with_capacity(ids.len());
+    let mut missing = Vec::new();
+    {
+        let items = cache.item.read();
+        for id in ids {
+            match items.stats(id) {
+                Some(stats) => found.push((*id, stats)),
+                None => missing.push(*id),
+            }
+        }
+    }
+    if missing.is_empty() {
+        return (found, missing);
+    }
+    // Absent from both means "nothing counted here". An item that is here but
+    // fails the `states` filter is a different answer and stays out of this list.
+    let listeners = cache.listener.read();
     let mut unknown = Vec::new();
-    for id in ids {
-        // Absent from the cache means "not owned here". An item that is here but
-        // fails the `states` filter is a different answer and stays out of this list.
-        match cache.stats(id) {
-            Some(stats) => found.push((*id, stats)),
-            None => unknown.push(*id),
+    for id in missing {
+        match listeners.unowned_stats_get(&id) {
+            Some(stats) => found.push((id, stats)),
+            None => unknown.push(id),
         }
     }
     (found, unknown)
+}
+
+/// Which of the requested ids are listener items, by this node's listener cache,
+/// which holds every node's. They are the ids more than one node may answer for
+/// (see [`gather`]), so a caller holds its answer for them until every node has
+/// given its own.
+///
+/// A malformed id is skipped: [`parse_ids`] is what fails the call over one.
+pub(super) fn listener_items(cache: &cache::Cache, ids: &[Bytes]) -> FxHashSet<Uuid> {
+    let listeners = cache.listener.read();
+    ids.iter()
+        .filter_map(|id| Uuid::from_slice(id).ok())
+        .filter(|id| listeners.get_item(id).is_some())
+        .collect()
 }
 
 /// Parse the `item_ids` of a request.
@@ -485,7 +516,8 @@ pub(super) fn parse_ids(ids: &[Bytes]) -> Result<Vec<Uuid>, Status> {
 /// that must be released before any of this runs.
 pub(super) struct Sweep {
     /// The node answering. Stamped on every chunk and on every `ItemStats` within
-    /// it, because a listener item legitimately accumulates stats on several nodes.
+    /// it, because a listener item accumulates stats on every node that kept rows
+    /// of it.
     pub(super) node_id: Uuid,
     /// Read once for the whole sweep so every item is judged against the same
     /// instant. Not merely cosmetic: `ItemState::Stale` is derived from it.
@@ -586,11 +618,11 @@ impl Sweep {
 /// it would put this node's own numbers through a lossy `retries` clamp for nothing.
 pub(super) fn local_stats(
     node_id: Uuid,
-    item_cache: &parking_lot::RwLock<cache::item::Item>,
+    cache: &cache::Cache,
     req: &v1::ItemStatsRequest,
 ) -> Result<ItemStats, Status> {
     let ids = parse_ids(&req.item_ids)?;
-    let (items, _unknown) = gather(item_cache, &ids);
+    let (items, _unknown) = gather(cache, &ids);
     Ok(merge_local(
         node_id,
         // One clock for all of them, matching the serving path: `Stale` is derived
@@ -727,10 +759,10 @@ mod tests {
     /// items, and a whole-map sweep must not be one missing argument away.
     #[test]
     fn gather_with_no_ids_returns_nothing() {
-        let cache = parking_lot::RwLock::new(cache::item::Item::new());
+        let cache = cache::Cache::new();
         let item = cached_item();
         let id = item.id;
-        cache.write().insert(item);
+        cache.item.write().insert(item);
 
         let (found, unknown) = gather(&cache, &[]);
         assert!(found.is_empty());
@@ -741,6 +773,45 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, id);
         assert_eq!(unknown, vec![missing]);
+    }
+
+    /// A listener item of another node's host: this node answers for it once it
+    /// has kept rows of it, with what it counted for them, and is named a listener
+    /// item for the caller to merge the nodes' answers.
+    #[test]
+    fn gather_finds_what_this_node_counted_for_another_nodes_listener_item() {
+        let cache = cache::Cache::new();
+        let item = patrolli::config::item::Item::new(
+            Uuid::now_v7(),
+            "listened".into(),
+            Uuid::now_v7(),
+            patrolli::config::item::Config::Listener(Default::default()),
+        )
+        .with_listener_id(Some(Uuid::now_v7()));
+        let id = item.id;
+        cache
+            .listener
+            .write()
+            .insert_item(item.clone(), Some(Uuid::now_v7()));
+
+        let (found, unknown) = gather(&cache, &[id]);
+        assert!(found.is_empty(), "nothing kept, nothing to answer");
+        assert_eq!(unknown, vec![id]);
+
+        let stats = cache.listener.read().get_item(&id).unwrap().unowned_stats();
+        stats.record_ingest(1_000, 3);
+        let (found, unknown) = gather(&cache, &[id]);
+        assert!(unknown.is_empty());
+        assert_eq!(found.len(), 1);
+        assert!(Arc::ptr_eq(&found[0].1, &stats));
+
+        let monitored = cached_item();
+        let ids: Vec<Bytes> = [id, monitored.id, Uuid::now_v7()]
+            .iter()
+            .map(|id| id.as_bytes().to_vec().into())
+            .collect();
+        cache.item.write().insert(monitored);
+        assert_eq!(listener_items(&cache, &ids), FxHashSet::from_iter([id]));
     }
 
     /// A default `Stats` must convert without inventing timestamps: an item the

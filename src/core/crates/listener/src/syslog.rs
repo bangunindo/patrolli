@@ -993,7 +993,12 @@ impl SyslogListener {
             });
         }
         if let Some(timestamp) = msg.timestamp {
-            log_record.observed_time = Some(timestamp.into());
+            // syslog_loose hands out a jiff timestamp; the row carries chrono.
+            let nanos = timestamp.timestamp().as_nanosecond();
+            log_record.observed_time = chrono::DateTime::from_timestamp(
+                nanos.div_euclid(1_000_000_000) as i64,
+                nanos.rem_euclid(1_000_000_000) as u32,
+            );
         }
         if let Some(hostname) = msg.hostname {
             attrs.push((

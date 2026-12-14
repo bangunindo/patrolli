@@ -87,6 +87,41 @@ impl Payload {
         };
         Ok((first.map(Payload::new), rest.map(Payload::new)))
     }
+    /// For each root row of `self`, returns the string value of attribute `key`
+    /// at `loc` (or `None` when absent or not a str/int), matching [`PayloadBatch::shard`].
+    pub fn row_keys(&self, loc: AttrLocation, key: &str) -> Result<Vec<Option<SmolStr>>> {
+        let Some(record) = attr::get_record(self) else {
+            return Ok(Vec::new());
+        };
+        let n = record.num_rows();
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        let attr_batch = match loc {
+            AttrLocation::Record => attr::get_record_attr(self),
+            AttrLocation::Resource => self.data.get(ArrowPayloadType::ResourceAttrs),
+            AttrLocation::Scope => self.data.get(ArrowPayloadType::ScopeAttrs),
+        };
+        let pid2val = match attr_batch {
+            Some(b) => attr::parent_id_values(b, key)?,
+            None => FxHashMap::default(),
+        };
+        let id_col = match loc {
+            AttrLocation::Record => record.column_by_name(consts::ID),
+            AttrLocation::Resource => attr::struct_id_column(record, consts::RESOURCE),
+            AttrLocation::Scope => attr::struct_id_column(record, consts::SCOPE),
+        };
+        let id_col = id_col.and_then(|c| c.as_primitive_opt::<UInt16Type>());
+        let mut keys = Vec::with_capacity(n);
+        for i in 0..n {
+            let val = match id_col {
+                Some(c) if c.is_valid(i) => pid2val.get(&c.value(i)).cloned(),
+                _ => None,
+            };
+            keys.push(val);
+        }
+        Ok(keys)
+    }
 }
 
 #[derive(Default)]

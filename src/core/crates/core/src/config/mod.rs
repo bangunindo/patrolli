@@ -108,6 +108,13 @@ impl LocalFileConfig {
     pub fn validate(&mut self) -> Result<()> {
         self.global.validate()?;
         self.monitor.validate()?;
+        unique_ids("endpoint", self.endpoints.iter().map(|v| v.id))?;
+        unique_ids("listener", self.listeners.iter().map(|v| v.id))?;
+        unique_ids("host", self.hosts.iter().map(|v| v.id))?;
+        unique_ids("item", self.items.iter().map(|v| v.id))?;
+        unique_ids("sink", self.sinks.iter().map(|v| v.id))?;
+        unique_ids("processor", self.processors.iter().map(|v| v.id))?;
+        unique_ids("lookup table", self.lookup_tables.iter().map(|v| v.id))?;
         for (i, endpoint) in self.endpoints.iter_mut().enumerate() {
             endpoint
                 .validate()
@@ -136,15 +143,11 @@ impl LocalFileConfig {
                 .validate()
                 .context(format!("processor {} is invalid", i))?;
         }
-        let mut lookup_ids = FxHashSet::default();
         for lookup_table in &mut self.lookup_tables {
             let name = lookup_table.name.clone();
             lookup_table
                 .validate()
                 .with_context(|| format!("lookup table {name}"))?;
-            if !lookup_ids.insert(lookup_table.id) {
-                bail!("duplicate lookup table id {}", lookup_table.id);
-            }
         }
         self.check_route_tables()
     }
@@ -183,6 +186,16 @@ impl LocalFileConfig {
         }
         Ok(())
     }
+}
+
+fn unique_ids(kind: &str, ids: impl Iterator<Item = Uuid>) -> Result<()> {
+    let mut seen = FxHashSet::default();
+    for id in ids {
+        if !seen.insert(id) {
+            bail!("duplicate {kind} id {id}");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default, Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
@@ -553,7 +566,7 @@ impl TryFrom<u8> for OtapCompression {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, EnumDiscriminants)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, EnumDiscriminants)]
 #[serde(
     rename_all = "snake_case",
     tag = "type",

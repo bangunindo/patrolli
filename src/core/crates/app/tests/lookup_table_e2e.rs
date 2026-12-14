@@ -404,7 +404,8 @@ async fn collect_and_lookup_through_hash_and_prefix_tables() {
     std::fs::write(&geo_csv, GEO_CSV).unwrap();
 
     let port = free_tcp_port();
-    let mut patrolli = Patrolli::start("lookup", &config(port, &owners_csv, &geo_csv), &[]);
+    let yaml = config(port, &owners_csv, &geo_csv);
+    let mut patrolli = Patrolli::start("lookup", &yaml, &[]);
     let started = tokio::time::Instant::now();
     while !patrolli.stderr_contains("startup complete") {
         assert!(
@@ -456,7 +457,7 @@ async fn collect_and_lookup_through_hash_and_prefix_tables() {
             &[("route.as", origin_as), ("route.prefix", prefix)],
         )
     };
-    // the file-backed tables, unaffected by any phase
+    // the file-backed tables, unaffected by writes
     let file_probes = || {
         vec![
             probe(
@@ -574,5 +575,30 @@ async fn collect_and_lookup_through_hash_and_prefix_tables() {
     )
     .await;
 
+    // Change the file source and resize the processor tables in one YAML
+    // reload. No more writes: the earlier rows must survive the edit.
+    let replacement = csv_dir.path().join("new-owners.csv");
+    std::fs::write(&replacement, "hostname,team\nweb-1,platform\n").unwrap();
+    let next = yaml
+        .replace(owners_csv.to_str().unwrap(), replacement.to_str().unwrap())
+        .replace("max_rows: 100", "max_rows: 200");
+    patrolli
+        .reload(&next, "configuration reload complete")
+        .await;
+    converge(
+        &patrolli,
+        &mut client,
+        "reload",
+        &[
+            probe(
+                "web",
+                vec![s("host.name", "web-1")],
+                &[("owner.team", Some("platform"))],
+            ),
+            ifp("if2", 2, Some("eth1-renamed")),
+            rtp("b-16", "b", "10.1.2.3", Some("301"), Some("10.1.0.0/16")),
+        ],
+    )
+    .await;
     patrolli.stop().await;
 }

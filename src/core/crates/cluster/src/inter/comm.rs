@@ -32,7 +32,7 @@ use patrolli_proto::v1::{
     NodeIdentity, PayloadBatch, SignalType,
 };
 use prost::Message;
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -190,6 +190,11 @@ pub struct CaptureStream {
 /// The answers to an item-stats query, one per node, see [`InterComm::item_stats`].
 pub struct ItemStatsStream {
     pub receiver: Receiver<ItemStats>,
+    /// The requested ids that are listener items. Every node that kept rows of
+    /// one answers for it with its own counters, so its statistics are all the
+    /// answers merged (`StatsSnapshot::merge`), not the first one. Any other
+    /// item has one node's answer.
+    pub listener_items: FxHashSet<Uuid>,
     /// Cancels the peer calls still out when the stream is dropped.
     _guard: DropGuard,
 }
@@ -372,7 +377,10 @@ impl InterComm {
     /// handed over as soon as its node has answered.
     ///
     /// This node answers first and from its own cache — it holds stats like any other
-    /// node, and the caller asking it shouldn't get an answer that omits it. An
+    /// node, and the caller asking it shouldn't get an answer that omits it. A
+    /// monitored item is in one node's answer. A listener item can be in several,
+    /// each node counting the rows it handled: [`ItemStatsStream::listener_items`]
+    /// names those, for the caller to merge. An
     /// unreachable peer still appears, with `error` set: "no data" and "we couldn't
     /// ask" look identical in a UI otherwise, and the second one is a cluster problem
     /// rather than an item problem.
@@ -394,12 +402,14 @@ impl InterComm {
             let (_, receiver) = flume::bounded(0);
             return Ok(ItemStatsStream {
                 receiver,
+                listener_items: FxHashSet::default(),
                 _guard: token.drop_guard(),
             });
         }
         // Locally first, so a malformed id fails the whole call here rather than
         // reaching every peer as a request none of them can serve.
-        let local = item_stats::local_stats(self.node_id, &self.conf_cache.item, &req)?;
+        let local = item_stats::local_stats(self.node_id, &self.conf_cache, &req)?;
+        let listener_items = item_stats::listener_items(&self.conf_cache, &req.item_ids);
 
         // Scoped to the spawn loop. It's a tokio `RwLock`, and holding it across
         // the peer streams would stall `add`/`remove` for the whole fan-out.
@@ -426,6 +436,7 @@ impl InterComm {
         }
         Ok(ItemStatsStream {
             receiver,
+            listener_items,
             _guard: token.drop_guard(),
         })
     }
@@ -627,24 +638,28 @@ impl InterComm {
 
     pub async fn spawn_metrics_reporter(
         self: &Arc<Self>,
-        metrics_report_duration: Duration,
+        interval: impl Into<patrolli::common::interval::Interval>,
     ) -> JoinHandle<()> {
+        let mut interval = interval.into();
         let this = self.clone();
         tokio::spawn(async move {
-            let mut n = Instant::now();
+            // Shutdown must not wait for a potentially long reporting period.
+            let disconnected = async {
+                while !this.forward_receiver.is_disconnected() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
+            tokio::pin!(disconnected);
             loop {
-                if this.forward_receiver.is_disconnected() {
-                    break;
+                tokio::select! {
+                    _ = &mut disconnected => return,
+                    _ = interval.tick() => {}
                 }
-                if n.elapsed() >= metrics_report_duration {
-                    this.retain_live_peers().await;
-                    let metrics = this.internal_metrics.get();
-                    INTERNAL_METRICS
-                        .forwarder
-                        .store(Arc::new((Instant::now(), metrics)));
-                    n = Instant::now();
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                this.retain_live_peers().await;
+                let metrics = this.internal_metrics.get();
+                INTERNAL_METRICS
+                    .forwarder
+                    .store(Arc::new((Instant::now(), metrics)));
             }
         })
     }
@@ -893,7 +908,7 @@ impl InterCommServer {
         conf_cache: cache::Cache,
         processor_sender: SenderChannel<&'static str, payload::ProcessorPayload>,
         conf: &config::cluster::Grpc,
-        metrics_report_duration: Duration,
+        interval: impl Into<patrolli::common::interval::Interval>,
         shutdown: CancellationToken,
     ) -> Result<InterCommService> {
         let bearer = Bearer::new(conf.bearer.as_deref())?;
@@ -901,19 +916,16 @@ impl InterCommServer {
         {
             let metrics = metrics.clone();
             let shutdown = shutdown.clone();
+            let mut interval = interval.into();
             tokio::spawn(async move {
-                let mut n = Instant::now();
                 loop {
-                    if shutdown.is_cancelled() {
-                        break;
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = interval.tick() => {}
                     }
-                    if n.elapsed() >= metrics_report_duration {
-                        INTERNAL_METRICS
-                            .forwarder_server
-                            .store(Arc::new((Instant::now(), metrics.get())));
-                        n = Instant::now();
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    INTERNAL_METRICS
+                        .forwarder_server
+                        .store(Arc::new((Instant::now(), metrics.get())));
                 }
             });
         }
@@ -1096,7 +1108,7 @@ impl InterClusterService for InterCommServer {
         // rather than a stream that dies on its first message.
         let ids = item_stats::parse_ids(&req.item_ids)?;
         let now = common::now().fixed_offset();
-        let (items, unknown_item_ids) = item_stats::gather(&self.conf_cache.item, &ids);
+        let (items, unknown_item_ids) = item_stats::gather(&self.conf_cache, &ids);
 
         let sweep = item_stats::Sweep {
             node_id: self.node_id,

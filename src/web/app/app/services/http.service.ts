@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { resolveValidCluster } from '@/app/helpers/cluster.helper'
 import { useAppStore } from '@/stores/app.store'
 import type { AxiosRequestConfig } from 'axios'
 import { getActivePinia } from 'pinia'
@@ -74,6 +75,10 @@ export class HttpService {
 		if (getActivePinia()) {
 			try {
 				const store = useAppStore()
+				const available = store?.availableClusters ?? []
+				if (available.length > 0) {
+					return resolveValidCluster(store.activeClusterURL, available) ?? undefined
+				}
 				if (store?.activeClusterURL) {
 					return store.activeClusterURL
 				}
@@ -87,7 +92,5 @@ export class HttpService {
 }
 
 export const httpService = new HttpService()
-
-export const httpHelper = httpService
 
 export default httpService

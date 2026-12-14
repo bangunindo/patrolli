@@ -11,7 +11,6 @@ use axum::{
     },
     response::Response,
 };
-use chrono::Utc;
 use patrolli_cluster::inter::{InterComm, ItemStatsStream};
 use patrolli_proto::v1::ItemStatsRequest;
 use serde::{Deserialize, Serialize};
@@ -19,7 +18,7 @@ use tokio::time::{MissedTickBehavior, interval, timeout};
 use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
-use super::ItemsStatsResponse;
+use super::{ItemsStatsResponse, StatsMerge};
 use crate::state::AppState;
 
 const REFRESH: Duration = Duration::from_secs(10);
@@ -61,6 +60,8 @@ enum StatsMessage<'a> {
 struct Round {
     stream: ItemStatsStream,
     pending: BTreeSet<Uuid>,
+    /// The listener items' answers, held until every node has given its own.
+    merge: StatsMerge,
 }
 
 /// Subscribe to item stats at `/ws/v1/items/subscribe_stats` using bearer authentication.
@@ -71,6 +72,9 @@ struct Round {
 ///
 /// `subscribed` acknowledges the new `subscription` number. Poll immediately and
 /// every ten seconds, forwarding `available` results as each node answers.
+/// A listener item is counted on every node that kept rows of it, so its one
+/// `available` carries all the nodes' counters merged and comes when the round
+/// ends: once every node has answered, or five seconds in when one does not.
 /// `unavailable` means no trusted snapshot arrived before the round ended.
 /// Both result types include `subscription`, `round`, and `item_id`; `available`
 /// also carries `stats` with `since` and `snapshot`. No old-subscription output
@@ -152,17 +156,27 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
                     match answer {
                         Ok(answer) if answer.since.is_some() && answer.error.is_none() => {
                             for (item_id, snapshot) in answer.stats {
+                                let Some(snapshot) = current.merge.push(item_id, snapshot) else {
+                                    continue;
+                                };
                                 if current.pending.remove(&item_id) {
-                                    let since = snapshot.since.with_timezone(&Utc);
                                     send(&mut socket, StatsMessage::Available {
                                         subscription, round: round_number, item_id,
-                                        stats: &ItemsStatsResponse { since, snapshot },
+                                        stats: &ItemsStatsResponse::from(snapshot),
                                     }).await?;
                                 }
                             }
                         }
                         Ok(_) => {}
                         Err(_) => {
+                            for (item_id, snapshot) in current.merge.finish() {
+                                if current.pending.remove(&item_id) {
+                                    send(&mut socket, StatsMessage::Available {
+                                        subscription, round: round_number, item_id,
+                                        stats: &ItemsStatsResponse::from(snapshot),
+                                    }).await?;
+                                }
+                            }
                             for &item_id in &current.pending {
                                 send(&mut socket, StatsMessage::Unavailable {
                                     subscription, round: round_number, item_id,
@@ -179,7 +193,10 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
                         ..Default::default()
                     };
                     match comm.item_stats(request, REQUEST_TIMEOUT).await {
-                        Ok(stream) => round = Some(Round { stream, pending: item_ids.iter().copied().collect() }),
+                        Ok(mut stream) => {
+                            let merge = StatsMerge::new(std::mem::take(&mut stream.listener_items));
+                            round = Some(Round { stream, pending: item_ids.iter().copied().collect(), merge });
+                        }
                         Err(_) => {
                             for &item_id in &item_ids {
                                 send(&mut socket, StatsMessage::Unavailable {

@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import appHelper from '@/app/helpers/app.helper'
-import { useAppStore } from '@/stores/app.store'
+import { resolveRecordCluster } from '@/app/helpers/cluster.helper'
 import { useUsersStore } from '@/stores/users.store'
 import type { IUserRecord } from '@@/shared/types/user.type'
 import { storeToRefs } from 'pinia'
@@ -17,14 +17,11 @@ const emit = defineEmits<{
 }>()
 
 const usersStore = useUsersStore()
-const appStore = useAppStore()
 const { modalDeleteShow, currentUser, loading, modalDeleteActionType } = storeToRefs(usersStore)
-const { activeClusterURL } = storeToRefs(appStore)
 
 type ActionType = 'deactivate' | 'activate' | 'delete'
 const actionType = ref<ActionType>('deactivate')
 
-// Reset selected action when modal opens based on store preset or current user's active status
 watch(
 	[modalDeleteShow, currentUser, modalDeleteActionType],
 	([isOpen, user, presetAction]) => {
@@ -43,10 +40,7 @@ watch(
 const isUserActive = computed(() => (currentUser.value?.adm_status ?? 1) === 1)
 
 const assignedClustersList = computed(() => {
-	const c =
-		currentUser.value?.cluster_name ||
-		currentUser.value?.cluster_url ||
-		(currentUser.value?.clusters && currentUser.value.clusters[0])
+	const c = resolveRecordCluster(currentUser.value)
 	if (c) {
 		const displayName = appHelper.getClusterName(c) || c
 		return `(${displayName})`
@@ -79,12 +73,7 @@ const confirmAction = async () => {
 	if (!currentUser.value) return
 	errorMessage.value = null
 	const name = currentUser.value.display_name || currentUser.value.username
-	const clusterVal =
-		currentUser.value.cluster_url ||
-		currentUser.value.cluster_name ||
-		(currentUser.value.clusters && currentUser.value.clusters[0]) ||
-		activeClusterURL.value ||
-		appHelper.getDefaultClusterValue()
+	const clusterVal = resolveRecordCluster(currentUser.value) || appHelper.getDefaultClusterValue()
 	const targetClusters = clusterVal ? [clusterVal] : undefined
 
 	try {
@@ -137,7 +126,6 @@ const confirmAction = async () => {
 				</div>
 			</UiDialogHeader>
 
-			<!-- Error Alert if any -->
 			<div
 				v-if="errorMessage"
 				class="p-3 rounded-lg bg-destructive/10 text-destructive border border-destructive/20 text-xs"
@@ -145,7 +133,6 @@ const confirmAction = async () => {
 				{{ errorMessage }}
 			</div>
 
-			<!-- Context Description -->
 			<p class="text-sm text-muted-foreground leading-relaxed -mt-1">
 				<template v-if="modalDeleteActionType !== 'delete'">
 					You are about to {{ isUserActive ? 'deactivate' : 'activate' }} user
@@ -161,9 +148,7 @@ const confirmAction = async () => {
 				</template>
 			</p>
 
-			<!-- Radio Option Cards -->
 			<div class="flex flex-col gap-2.5">
-				<!-- Option 1: Deactivate (or Activate) -->
 				<div
 					@click="actionType = isUserActive ? 'deactivate' : 'activate'"
 					class="p-3 rounded-lg border transition-all cursor-pointer flex items-start gap-3"
@@ -174,7 +159,6 @@ const confirmAction = async () => {
 							: 'bg-card border-border hover:border-muted-foreground/40'
 					]"
 				>
-					<!-- Radio Indicator -->
 					<div class="mt-0.5 shrink-0 flex items-center justify-center">
 						<div
 							class="w-4 h-4 rounded-full border flex items-center justify-center transition-colors"
@@ -195,7 +179,6 @@ const confirmAction = async () => {
 						</div>
 					</div>
 
-					<!-- Option Text -->
 					<div class="flex flex-col gap-0.5">
 						<span class="text-sm font-semibold text-foreground">
 							{{ isUserActive ? 'Deactivate Account' : 'Activate Account' }}
@@ -204,13 +187,12 @@ const confirmAction = async () => {
 							{{
 								isUserActive
 									? 'Temporarily disable this account. User data and settings will be preserved.'
-									: 'Re-enable this account. User data and access across clusters will be restored.'
+									: 'Re-enable this account. User data and access on this cluster will be restored.'
 							}}
 						</span>
 					</div>
 				</div>
 
-				<!-- Option 2: Delete Permanently (Only shown for delete action) -->
 				<div
 					v-if="modalDeleteActionType === 'delete'"
 					@click="actionType = 'delete'"
@@ -221,7 +203,6 @@ const confirmAction = async () => {
 							: 'bg-card border-border hover:border-muted-foreground/40'
 					]"
 				>
-					<!-- Radio Indicator -->
 					<div class="mt-0.5 shrink-0 flex items-center justify-center">
 						<div
 							class="w-4 h-4 rounded-full border flex items-center justify-center transition-colors"
@@ -238,7 +219,6 @@ const confirmAction = async () => {
 						</div>
 					</div>
 
-					<!-- Option Text -->
 					<div class="flex flex-col gap-0.5">
 						<span class="text-sm font-semibold text-destructive">
 							Delete Permanently
@@ -250,7 +230,6 @@ const confirmAction = async () => {
 				</div>
 			</div>
 
-			<!-- Warning Banner -->
 			<div
 				class="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 flex items-start gap-2.5"
 			>
@@ -262,13 +241,15 @@ const confirmAction = async () => {
 				<p
 					class="text-xs font-medium text-amber-900 dark:text-amber-200 leading-relaxed mb-0"
 				>
-					This action will affect the user across all assigned clusters
-					<span class="font-bold">{{ assignedClustersList }}</span
+					This action will affect the user on the assigned cluster{{
+						assignedClustersList ? ' ' : ''
+					}}<span v-if="assignedClustersList" class="font-bold">{{
+						assignedClustersList
+					}}</span
 					>.
 				</p>
 			</div>
 
-			<!-- Modal Footer -->
 			<UiDialogFooter class="flex items-center justify-end gap-2 pt-3 border-t">
 				<UiButton variant="outline" size="sm" :disabled="loading.form" @click="close">
 					Cancel

@@ -15,9 +15,14 @@ import {
 	buildAuthSessionPayload,
 	clearAuthCookies,
 	extractTokenPayload,
+	getAuthCookies,
 	setAuthCookies
 } from '@@/server/utils/auth-cookies'
-import { getClustersConfig, resolveClusterTargets } from '@@/server/services/cluster.service'
+import {
+	getClustersConfig,
+	matchClusterTargets,
+	resolveClusterTargets
+} from '@@/server/services/cluster.service'
 import {
 	executeClusterRequestsWithAuthRetry,
 	performTokenRefresh,
@@ -75,6 +80,24 @@ export function establishAuthSession(
 	return buildAuthSessionPayload(tokens, provider)
 }
 
+function resolveLogoutTargets(
+	event: H3Event,
+	clusterHeader: string | null,
+	allClusters: ICluster[]
+): ICluster[] {
+	const authCookies = getAuthCookies(event)
+	if (authCookies.auth_provider === 'oidc') {
+		return allClusters
+	}
+	if (authCookies.auth_provider === 'local') {
+		const cookieMatches = matchClusterTargets(authCookies.active_cluster_url, allClusters)
+		return cookieMatches.length > 0
+			? cookieMatches
+			: matchClusterTargets(clusterHeader, allClusters)
+	}
+	return resolveClusterTargets(clusterHeader, allClusters)
+}
+
 export async function handleAuthProxy(event: H3Event) {
 	const method = event.method
 	const pathParam = event.context.params?.path || ''
@@ -95,7 +118,9 @@ export async function handleAuthProxy(event: H3Event) {
 		(query.cluster as string | undefined) ||
 		null
 
-	const targetClusters = resolveClusterTargets(clusterHeader, allClusters)
+	const targetClusters = isLogout
+		? resolveLogoutTargets(event, clusterHeader, allClusters)
+		: resolveClusterTargets(clusterHeader, allClusters)
 
 	if (targetClusters.length === 0) {
 		if (isLogout) {

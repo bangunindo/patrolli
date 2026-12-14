@@ -4,19 +4,19 @@
 
 pub mod balancer;
 pub mod config_watcher;
+pub mod dynamic_config;
 pub mod inter;
 pub mod link_monitor;
 pub mod node_lock;
 
 use crate::inter::InterCommManager as _;
 use anyhow::{Context, Result};
-use chrono::Utc;
 use deadpool_postgres::Transaction;
+use dynamic_config::DynamicConfig;
 use patrolli::chan::{AdminChannel, PROCESSOR_CHANNEL_NAME, new as new_channel};
 use patrolli::common::internal_metrics::INTERNAL_METRICS;
 use patrolli::common::shutdown::{Shutdown, join_step};
-use patrolli::config::MonitorConfig;
-use patrolli::config::cluster::{Cluster as ClusterConfig, ClusterPolicy};
+use patrolli::config::cluster::Cluster as ClusterConfig;
 use patrolli::config::global::Global;
 use patrolli::config::sensitive::SecretKeys;
 use patrolli::db::Pool;
@@ -31,7 +31,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time;
-use tokio_postgres::error::SqlState;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -116,20 +115,25 @@ fn unpack_node_state(raw: u64) -> (NodeStateType, u64) {
 /// with a monotonic main-lock epoch (high 56 bits) so polling tasks can detect
 /// a lock drop and reacquisition that finished between polls, or a tenure the
 /// node lock renewed because the leader expired this node meanwhile.
-pub struct NodeState(AtomicU64);
+pub struct NodeState {
+    packed: AtomicU64,
+    // Wake sleeping watchers without making readers of the hot path take a
+    // watch lock. The packed snapshot remains the source of truth.
+    changes: tokio::sync::watch::Sender<()>,
+}
 
 impl Default for NodeState {
     fn default() -> Self {
-        Self(AtomicU64::new(pack_node_state(
-            NodeStateType::LostConnection,
-            0,
-        )))
+        Self {
+            packed: AtomicU64::new(pack_node_state(NodeStateType::LostConnection, 0)),
+            changes: tokio::sync::watch::channel(()).0,
+        }
     }
 }
 
 impl NodeState {
     pub fn get_state(&self) -> NodeStateType {
-        unpack_node_state(self.0.load(Ordering::Acquire)).0
+        self.snapshot().0
     }
 
     /// Returns the active main-lock epoch while the node holds the main lock
@@ -141,13 +145,13 @@ impl NodeState {
     /// [`renew_main_epoch`](Self::renew_main_epoch), and stays unchanged across
     /// `Main <-> Leader` transitions.
     pub fn main_epoch(&self) -> Option<u64> {
-        let (state, epoch) = unpack_node_state(self.0.load(Ordering::Acquire));
+        let (state, epoch) = self.snapshot();
         state.is_main().then_some(epoch)
     }
 
     pub fn set_state(&self, state: NodeStateType) {
         let prev_raw = self
-            .0
+            .packed
             .try_update(Ordering::AcqRel, Ordering::Acquire, |raw| {
                 let (prev, epoch) = unpack_node_state(raw);
                 let next_epoch = if !prev.is_main() && state.is_main() {
@@ -160,6 +164,7 @@ impl NodeState {
             .unwrap();
         let (prev_state, _) = unpack_node_state(prev_raw);
         if prev_state != state {
+            self.changes.send_replace(());
             // read back, not derived: only the node lock task writes it
             let (_, epoch) = self.snapshot();
             info!(from = ?prev_state, to = ?state, epoch, "node state changed");
@@ -174,7 +179,7 @@ impl NodeState {
     pub fn resume_main(&self, state: NodeStateType) {
         debug_assert!(state.is_main());
         let prev_raw = self
-            .0
+            .packed
             .try_update(Ordering::AcqRel, Ordering::Acquire, |raw| {
                 let (prev, epoch) = unpack_node_state(raw);
                 let next_epoch =
@@ -188,6 +193,7 @@ impl NodeState {
             .unwrap();
         let (prev_state, _) = unpack_node_state(prev_raw);
         if prev_state != state {
+            self.changes.send_replace(());
             // read back, not derived: only the node lock task writes it
             let (_, epoch) = self.snapshot();
             info!(from = ?prev_state, to = ?state, epoch, "node state changed");
@@ -198,7 +204,7 @@ impl NodeState {
     /// [`main_epoch`](Self::main_epoch) the epoch is there in any state: it is
     /// the one a lost connection may yet continue.
     pub fn snapshot(&self) -> (NodeStateType, u64) {
-        unpack_node_state(self.0.load(Ordering::Acquire))
+        unpack_node_state(self.packed.load(Ordering::Acquire))
     }
 
     /// Starts a new main-lock epoch without leaving `Main`/`Leader`, for a
@@ -207,14 +213,18 @@ impl NodeState {
     /// tasks then reload as they do after a lock flap. Does nothing while the
     /// node is not main: entering main starts an epoch by itself.
     pub fn renew_main_epoch(&self) {
-        _ = self
-            .0
+        if self
+            .packed
             .try_update(Ordering::AcqRel, Ordering::Acquire, |raw| {
                 let (state, epoch) = unpack_node_state(raw);
                 state
                     .is_main()
                     .then(|| pack_node_state(state, next_main_epoch(epoch)))
-            });
+            })
+            .is_ok()
+        {
+            self.changes.send_replace(());
+        }
     }
 
     pub fn is_main(&self) -> bool {
@@ -241,7 +251,7 @@ pub struct Cluster {
     processor_channel: AdminChannel<&'static str, payload::ProcessorPayload>,
     forwarder_channel: AdminChannel<&'static str, payload::ForwarderPayload>,
     lifecycle: Lifecycle,
-    watcher_poll_interval: time::Duration,
+    dynamic: DynamicConfig,
     /// Process-wide shutdown: its token goes to the node lock so an
     /// unrecoverable standby identity clash can bring the whole process down,
     /// and its deadline bounds [`shutdown`](Self::shutdown).
@@ -278,57 +288,26 @@ pub(crate) async fn read_config<T: DeserializeOwned>(
 }
 
 impl Cluster {
-    /// Read the config stored under `key`, inserting `T::default()` when there is
-    /// none yet so the row exists for an operator to edit. Another node seeding
-    /// the same key concurrently is not an error.
+    /// Always read back the winning row, including on concurrent first startup.
     async fn db_config<T>(
-        pool: &Pool,
+        tx: &Transaction<'_>,
         key: ConfigKeys,
+        seed: T,
         validate: fn(&mut T) -> Result<()>,
     ) -> Result<T>
     where
-        T: Default + Serialize + DeserializeOwned,
+        T: Serialize + DeserializeOwned,
     {
-        let mut client = pool.get().await.context("failed to get db connection")?;
-        let tx = client
-            .transaction()
-            .await
-            .context("failed to start db transaction")?;
-        match read_config(&tx, key, validate).await? {
-            None => {
-                let config = T::default();
-                let (sql, values) = Query::insert()
-                    .into_table(Configs::Table)
-                    .columns([Configs::Key, Configs::Val, Configs::LastUpdated])
-                    .values([
-                        key.into(),
-                        serde_json::to_value(&config)
-                            .context("failed to serialize config")?
-                            .into(),
-                        Utc::now().into(),
-                    ])
-                    .context("failed to build config values")?
-                    .build_postgres(PostgresQueryBuilder);
-                let insert_result = tx.execute(sql.as_str(), &values.as_params()).await;
-                match insert_result {
-                    Ok(_) => {
-                        tx.commit()
-                            .await
-                            .context("failed to commit db transaction")?;
-                        Ok(config)
-                    }
-                    Err(e) => {
-                        if let Some(db_err) = e.as_db_error()
-                            && db_err.code() == &SqlState::UNIQUE_VIOLATION
-                        {
-                            return Ok(config);
-                        }
-                        Err(e).context(format!("failed to insert {key} config"))
-                    }
-                }
-            }
-            Some(config) => config,
-        }
+        tx.execute(
+            "INSERT INTO configs (key, val, last_updated) VALUES ($1, $2, now()) \
+             ON CONFLICT (key) DO NOTHING",
+            &[&key.to_string(), &serde_json::to_value(seed)?],
+        )
+        .await
+        .with_context(|| format!("failed to seed {key} config"))?;
+        read_config(tx, key, validate)
+            .await?
+            .with_context(|| format!("missing {key} config"))?
     }
 
     pub async fn new(
@@ -337,28 +316,22 @@ impl Cluster {
         global_conf: &Global,
         app_shutdown: Shutdown,
         secret_keys: Arc<SecretKeys>,
+        dynamic: DynamicConfig,
     ) -> Result<Self> {
-        let backend = global_conf
-            .backend
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("backend config is required"))?;
-        let monitor_config =
-            Self::db_config(&db_pool, ConfigKeys::Monitor, MonitorConfig::validate).await?;
-        // only seeded here: the leader re-reads it every tick
-        Self::db_config(&db_pool, ConfigKeys::Cluster, ClusterPolicy::validate).await?;
+        let monitor_config = &dynamic.monitor;
         let config_cache = cache::get_cache();
         // before any processor can read it
         config_cache.dns.configure(&global_conf.dns)?;
         let (processor_admin, processor_send) = new_channel(
-            global_conf.internal_metrics_interval,
+            dynamic.metrics.clone(),
             INTERNAL_METRICS.processor_channel.clone(),
         );
         let (forwarder_admin, forwarder_send) = new_channel(
-            global_conf.internal_metrics_interval,
+            dynamic.metrics.clone(),
             INTERNAL_METRICS.forwarder_channel.clone(),
         );
         let (sink_admin, sink_send) = new_channel(
-            global_conf.internal_metrics_interval,
+            dynamic.metrics.clone(),
             INTERNAL_METRICS.sink_channel.clone(),
         );
         let inter_comm = inter::InterComm::new(
@@ -381,7 +354,7 @@ impl Cluster {
             config_cache.clone(),
             processor_send.clone(),
             &cluster_config.inter_node.grpc,
-            global_conf.internal_metrics_interval,
+            dynamic.metrics.clone(),
             grpc_token.clone(),
         )?;
         let grpc_server =
@@ -407,23 +380,23 @@ impl Cluster {
         let sinks = patrolli_sink::WorkerGroup::new(sink_admin.clone());
         let sink_reporter = sinks
             .clone()
-            .spawn_metrics_reporter(global_conf.internal_metrics_interval)
+            .spawn_metrics_reporter(dynamic.metrics.clone())
             .await;
         let monitor_reporter = monitors
             .clone()
-            .spawn_metrics_reporter(global_conf.internal_metrics_interval)
+            .spawn_metrics_reporter(dynamic.metrics.clone())
             .await;
         let listener_reporter = listeners
             .clone()
-            .spawn_metrics_reporter(global_conf.internal_metrics_interval)
+            .spawn_metrics_reporter(dynamic.metrics.clone())
             .await;
         let sink_supervisor = sinks.clone().spawn_supervisor();
         let listener_supervisor = listeners.clone().spawn_supervisor();
         processors
-            .spawn_metrics_reporter(global_conf.internal_metrics_interval)
+            .spawn_metrics_reporter(dynamic.metrics.clone())
             .await;
         let inter_comm_reporter = inter_comm
-            .spawn_metrics_reporter(global_conf.internal_metrics_interval)
+            .spawn_metrics_reporter(dynamic.metrics.clone())
             .await;
         processors.run().await;
         let monitor_run = monitors.clone().run().await;
@@ -436,14 +409,14 @@ impl Cluster {
             cache::lookup_table::loader::spawn_reloader(config_cache.clone(), lookup_token.clone());
         let lookup_reporter = cache::lookup_table::metrics::spawn_metrics_reporter(
             config_cache.clone(),
-            global_conf.internal_metrics_interval,
+            dynamic.metrics.clone(),
             lookup_token.clone(),
         );
         let dns_token = CancellationToken::new();
         let dns = patrolli_dns::spawn(
             config_cache.dns.clone(),
             &global_conf.dns,
-            global_conf.internal_metrics_interval,
+            dynamic.metrics.clone(),
             dns_token.clone(),
         )?;
         Ok(Self {
@@ -459,7 +432,7 @@ impl Cluster {
             sink_channel: sink_admin,
             processor_channel: processor_admin,
             forwarder_channel: forwarder_admin,
-            watcher_poll_interval: backend.watcher_interval,
+            dynamic,
             app_shutdown,
             lifecycle: Lifecycle {
                 sink_reporter,
@@ -586,7 +559,7 @@ impl Cluster {
     }
 
     #[tracing::instrument(skip_all, fields(node_id = %self.cluster.node_id, node = %self.cluster.node_name))]
-    async fn main_loop(self, token: CancellationToken) {
+    async fn main_loop(mut self, token: CancellationToken) {
         let mut watchers = JoinSet::<()>::new();
         let token_clone = token.clone();
         let db_pool = self.db_pool.clone();
@@ -599,6 +572,7 @@ impl Cluster {
         let monitors = self.monitors.clone();
         let sinks = self.sinks.clone();
         let inter_comm = self.inter_comm.clone();
+        let poll_interval = self.dynamic.poll.clone();
         watchers.spawn(async move {
             let watcher = config_watcher::ConfigWatcher {
                 node_id,
@@ -607,7 +581,7 @@ impl Cluster {
                 secret_keys,
                 cache,
                 token: token_clone,
-                poll_interval: self.watcher_poll_interval,
+                poll_interval,
                 node_lock,
                 initialized: false,
                 listeners,
@@ -622,11 +596,12 @@ impl Cluster {
             db_pool: self.db_pool.clone(),
             node_lock: self.node_lock.clone(),
             inter_comm: self.inter_comm.clone(),
-            interval: self.cluster.inter_node.link_check.interval,
-            timeout: self.cluster.inter_node.link_check.timeout,
+            policy: self.dynamic.link.subscribe(),
             token: token.clone(),
         };
         watchers.spawn(link_monitor.run());
+        let heartbeat = self.dynamic.heartbeat;
+        let policy = self.dynamic.cluster.clone();
         let token_clone = token.clone();
         let db_pool = self.db_pool.clone();
         let cluster_config = self.cluster.clone();
@@ -639,10 +614,11 @@ impl Cluster {
                 app_shutdown,
                 cluster_config,
                 node_lock,
-            );
+            )
+            .with_initial_policies(heartbeat, policy);
             watcher.run().await;
         });
-        token.cancelled().await;
+        self.dynamic.watch(&self.db_pool, &token).await;
         while let Some(watcher) = watchers.join_next().await {
             if let Err(e) = watcher {
                 error!(error = %e, "watcher task failed");
@@ -776,10 +752,13 @@ mod tests {
     #[test]
     fn node_state_epoch_wraps_without_corrupting_state() {
         // Start right at the 56-bit epoch ceiling in a non-main state.
-        let state = NodeState(AtomicU64::new(pack_node_state(
-            NodeStateType::Standby,
-            NODE_STATE_EPOCH_MASK,
-        )));
+        let state = NodeState {
+            packed: AtomicU64::new(pack_node_state(
+                NodeStateType::Standby,
+                NODE_STATE_EPOCH_MASK,
+            )),
+            ..Default::default()
+        };
         assert_eq!(state.get_state(), NodeStateType::Standby);
         assert_eq!(state.main_epoch(), None);
 

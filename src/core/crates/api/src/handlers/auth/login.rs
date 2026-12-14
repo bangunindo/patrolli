@@ -105,7 +105,7 @@ pub async fn login(
             .with_detail("Contact an administrator to re-enable this account"));
     }
 
-    let (access_token, refresh_token) = issue_pair(&tx, &state.jwt, user_id, &username)
+    let (access_token, refresh_token, expires_in) = issue_pair(&tx, &state.jwt, user_id, &username)
         .await
         .ctx("issue tokens")?;
 
@@ -116,7 +116,7 @@ pub async fn login(
         ResponseData::from_status(StatusCode::OK).with_data(TokenResponse {
             access_token,
             refresh_token,
-            expires_in: state.jwt.access_ttl_secs(),
+            expires_in,
         }),
     )
 }

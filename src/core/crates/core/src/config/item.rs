@@ -18,7 +18,7 @@ use tracing::error;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize, EnumDiscriminants, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, EnumDiscriminants, ToSchema)]
 #[serde(rename_all = "snake_case", tag = "type", content = "config")]
 #[schema(as = ItemConfig)]
 #[strum_discriminants(
@@ -99,7 +99,7 @@ impl FromStr for Schedule {
 }
 
 // TODO: Many of configs are template based, consider using interned config to reduce memory usage
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
     pub id: Uuid,
@@ -417,7 +417,7 @@ impl ItemMonitor {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Snmp {
     #[serde(with = "common::serde::oid")]
@@ -433,7 +433,7 @@ impl Snmp {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SnmpWalk {
     pub oids: Vec<snmp::OidChain>,
@@ -535,13 +535,13 @@ impl SnmpWalk {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DummyPayload {
     pub row: payload::LogRowOwned,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Dummy {
     pub payload: DummyPayload,
@@ -562,7 +562,7 @@ impl Dummy {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, EnumDiscriminants, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, EnumDiscriminants, ToSchema)]
 #[serde(
     rename_all = "snake_case",
     tag = "method",
@@ -589,7 +589,7 @@ pub enum ListenerItemMatchStrategy {
     None,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Listener {
     pub match_strategy: ListenerItemMatchStrategy,
@@ -606,19 +606,23 @@ pub struct Listener {
 /// item's host and the row is not forwarded to that node: the listener has
 /// `disable_cluster_forwarding`, or the row could not be handed over (the
 /// owner is unreachable, or this node's forwarder queue took no more).
+///
+/// Whichever it is, the node that kept the row counts it as received for the
+/// item, and the item's statistics are every node's counts taken together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Display, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum ListenerItemUnforwarded {
     /// It runs the item's processors on the node that received it. That node
     /// holds neither the host nor its endpoints, so the row carries their ids
-    /// without the names, and the item's ingest statistics do not count it.
+    /// without the names.
     #[default]
     Process,
     /// It skips the processors and goes to the sinks that have no `inputs`,
     /// naming only its item (`patrolli.item.id`).
     Passthrough,
-    /// It is dropped, and counted in the listener's dropped records.
+    /// It is dropped, and counted in the listener's dropped records and the
+    /// item's.
     Drop,
 }
 
@@ -636,7 +640,7 @@ impl Listener {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PrometheusScrape {
     pub stream: bool,
@@ -674,7 +678,7 @@ impl IpVersion {
 ///
 /// Every echo request must be answered within the item's `timeout`, which
 /// therefore has to cover `interval × (count − 1)` plus 200 ms.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 #[schema(as = IcmpItem)]
 pub struct Icmp {

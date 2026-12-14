@@ -8,12 +8,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useUsersStore } from '@/stores/users.store'
-import { useAppStore } from '@/stores/app.store'
 import appHelper from '@/app/helpers/app.helper'
 import { formatUtcDate } from '@/app/helpers/date.helper'
 
 const usersStore = useUsersStore()
-const appStore = useAppStore()
 const { modalDetailShow, currentUser } = storeToRefs(usersStore)
 
 const close = () => {
@@ -22,10 +20,7 @@ const close = () => {
 
 const isUserActive = computed(() => Number(currentUser.value?.adm_status ?? 1) === 1)
 
-const defaultClusterDisplay = computed(() => {
-	const activeUrl = appStore.activeClusterURL || appHelper.getDefaultClusterValue()
-	return activeUrl ? appHelper.getClusterName(activeUrl) || activeUrl : 'All Clusters'
-})
+const defaultClusterDisplay = computed(() => appHelper.getDefaultClusterDisplay())
 </script>
 
 <template>

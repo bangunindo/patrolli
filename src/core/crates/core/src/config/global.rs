@@ -11,7 +11,7 @@ use tokio::time::Duration;
 use tracing_subscriber::filter::LevelFilter;
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Logger {
     pub level: Level,
@@ -21,6 +21,25 @@ pub struct Logger {
     pub modules: Vec<LogModule>,
     pub disable_color: bool,
     pub disable_throttle: bool,
+}
+
+/// The output filter can change independently of the writer and log export.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LoggingPolicy {
+    pub level: Level,
+    pub modules: Vec<LogModule>,
+    pub disable_throttle: bool,
+}
+
+impl Logger {
+    pub fn policy(&self) -> LoggingPolicy {
+        LoggingPolicy {
+            level: self.level,
+            modules: self.modules.clone(),
+            disable_throttle: self.disable_throttle,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
@@ -76,7 +95,7 @@ impl From<Level> for LevelFilter {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Format {
     #[default]
@@ -84,7 +103,7 @@ pub enum Format {
     Json,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 // no deny_unknown_fields: a flattened internally tagged enum borrows every key
 // instead of claiming its own, so the parent would reject all of them. The
 // channel variants deny unknown fields instead.
@@ -101,7 +120,7 @@ impl ProcessorConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MibConfig {
     pub disabled: bool,
@@ -115,7 +134,7 @@ impl MibConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DiskChannel {
     pub data_dir: String,
@@ -133,7 +152,7 @@ impl Default for DiskChannel {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Prometheus {
     pub address: SocketAddr,
@@ -225,8 +244,6 @@ impl Default for Global {
 
 impl Global {
     pub fn validate(&mut self) -> Result<()> {
-        std::fs::create_dir_all(&self.disk_channel.data_dir)
-            .context("Failed to create channel disk data directory")?;
         if self.internal_metrics_interval.is_zero() {
             self.internal_metrics_interval = default_internal_metrics_interval();
         }

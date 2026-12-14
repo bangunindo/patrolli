@@ -12,6 +12,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+arc-swap.workspace = true
 patrolli.workspace = true
 patrolli-api = { path = "../api" }
 patrolli-cluster.workspace = true
@@ -21,9 +22,11 @@ patrolli-monitor.workspace = true
 patrolli-processor.workspace = true
 patrolli-sink.workspace = true
 anyhow.workspace = true
+rustc-hash.workspace = true
+uuid.workspace = true
 chrono-tz.workspace = true
 rlimit.workspace = true
-clap = { version = "4.6.9", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"] }
 serde_yaml_ng.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -39,10 +42,10 @@ tokio-postgres-rustls = "0.14.0"
 utoipa.workspace = true
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
-tikv-jemallocator = { version = "0.7.0", features = [
+tikv-jemallocator = { version = "0.8.0", features = [
     "unprefixed_malloc_on_supported_platforms",
 ] }
-tikv-jemalloc-ctl = { version = "0.7.0", features = ["use_std"] }
+tikv-jemalloc-ctl = { version = "0.8.0", features = ["use_std"] }
 
 [features]
 default = ["mem-profile"]
@@ -56,7 +59,6 @@ mem-profile = [
 ]
 
 [dev-dependencies]
-arc-swap.workspace = true
 arrow.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
@@ -66,16 +68,14 @@ clickhouse-ext-arrow.workspace = true
 fjall.workspace = true
 flume.workspace = true
 futures-util.workspace = true
-tokio-tungstenite = "0.29.0"
+tokio-tungstenite = "0.30.0"
 lz4_flex.workspace = true
 otel-arrow-dfe-pdata.workspace = true
 parking_lot.workspace = true
 prost.workspace = true
 rdkafka.workspace = true
-rustc-hash.workspace = true
 serde_json.workspace = true
 smol_str.workspace = true
-uuid.workspace = true
 zstd.workspace = true
 axum.workspace = true
 sea-query.workspace = true
@@ -90,7 +90,7 @@ flate2.workspace = true
 ipnet.workspace = true
 hickory-resolver.workspace = true
 # Reads MRT RIB dumps for crates/app/tests/bench_rib.rs; the parser alone, no downloader.
-bgpkit-parser = { version = "0.24", default-features = false, features = ["parser"] }
+bgpkit-parser = { version = "0.25", default-features = false, features = ["parser"] }
 
 [[bin]]
 name = "patrolli"

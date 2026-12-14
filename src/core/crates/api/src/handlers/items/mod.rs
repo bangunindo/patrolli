@@ -36,7 +36,7 @@ use axum::http::StatusCode;
 use deadpool_postgres::Transaction;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::Arc;
 use tracing::warn;
@@ -219,10 +219,75 @@ pub(crate) fn validate_item_kind_association(
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub(crate) struct ItemsStatsResponse {
-    /// When this item's counters started on the node that holds it.
+    /// When this item's counters started on the node that holds it. For a
+    /// listener item counted on several nodes, the earliest of their starts.
     #[serde(serialize_with = "serialize_utc_as_local")]
     pub since: DateTime<Utc>,
+    /// For a listener item, every node's counters taken together: each node
+    /// counts the rows it handled itself.
     pub snapshot: StatsSnapshot,
+}
+
+impl From<StatsSnapshot> for ItemsStatsResponse {
+    /// `since` is the item's own start, which is later than its node's for an
+    /// item added or a host moved there after it started.
+    fn from(snapshot: StatsSnapshot) -> Self {
+        Self {
+            since: snapshot.since.with_timezone(&Utc),
+            snapshot,
+        }
+    }
+}
+
+/// One round of per-node item stats, folded into one snapshot per item.
+///
+/// A monitored item is on one node, so its first answer is its statistics, and
+/// [`StatsMerge::push`] hands it straight back. A listener item is counted on
+/// every node that kept rows of it, each with the rows it handled, so its
+/// answers are held and merged ([`StatsSnapshot::merge`]) until the round is
+/// over and [`StatsMerge::finish`] hands them out.
+///
+/// Which ids are listener items comes from `ItemStatsStream::listener_items`.
+/// One it does not name (this node's listener cache has not loaded it yet) is
+/// treated as monitored: its first answer wins.
+#[derive(Default)]
+pub(crate) struct StatsMerge {
+    listener_items: HashSet<Uuid>,
+    /// Ordered, so a round reports its listener items in the same order
+    /// every time.
+    held: BTreeMap<Uuid, StatsSnapshot>,
+}
+
+impl StatsMerge {
+    pub(crate) fn new(listener_items: impl IntoIterator<Item = Uuid>) -> Self {
+        Self {
+            listener_items: listener_items.into_iter().collect(),
+            held: BTreeMap::new(),
+        }
+    }
+
+    /// Take one node's trusted snapshot of an item. `Some` gives it back to
+    /// report as it is; `None` means it was held for [`StatsMerge::finish`].
+    pub(crate) fn push(&mut self, item_id: Uuid, snapshot: StatsSnapshot) -> Option<StatsSnapshot> {
+        if !self.listener_items.contains(&item_id) {
+            return Some(snapshot);
+        }
+        match self.held.entry(item_id) {
+            std::collections::btree_map::Entry::Occupied(mut held) => {
+                held.get_mut().merge(&snapshot);
+            }
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(snapshot);
+            }
+        }
+        None
+    }
+
+    /// The merged snapshot of every listener item some node answered for.
+    /// Call it once every node has answered or given up.
+    pub(crate) fn finish(&mut self) -> impl Iterator<Item = (Uuid, StatsSnapshot)> + use<> {
+        std::mem::take(&mut self.held).into_iter()
+    }
 }
 
 pub(crate) async fn collect_item_stats(
@@ -245,7 +310,7 @@ pub(crate) async fn collect_item_stats(
             .collect(),
         ..Default::default()
     };
-    let stream = match state.inter_comm.item_stats(req, req_timeout).await {
+    let mut stream = match state.inter_comm.item_stats(req, req_timeout).await {
         Ok(v) => v,
         Err(e) => {
             // A peer that cannot answer costs us stats for this response, not correctness.
@@ -255,6 +320,7 @@ pub(crate) async fn collect_item_stats(
     };
 
     let mut out = HashMap::new();
+    let mut merge = StatsMerge::new(std::mem::take(&mut stream.listener_items));
     // Until the stats are pushed as they arrive, wait for every node: the
     // receiver disconnects once the last one has answered or timed out.
     while let Ok(s) = stream.receiver.recv_async().await {
@@ -270,21 +336,24 @@ pub(crate) async fn collect_item_stats(
                 None
             }
         };
+        if trusted_since.is_none() {
+            continue;
+        }
         for (item_id, snapshot) in s.stats {
-            // First node holding an item wins,
-            // 1 item seen in multiple node, practically would only
-            // happen briefly during rebalancing
-            if out.contains_key(&item_id) {
-                continue;
-            }
-            if trusted_since.is_some() {
-                // The item's own start, which is later than the node's for an
-                // item added or a host moved there after it started.
-                let since = snapshot.since.with_timezone(&Utc);
-                out.insert(item_id, ItemsStatsResponse { since, snapshot });
+            // A monitored item: the first node holding it wins. Seen on two
+            // nodes only briefly, while its host moves. A listener item is
+            // held back, for the merge below.
+            if let Some(snapshot) = merge.push(item_id, snapshot) {
+                out.entry(item_id)
+                    .or_insert_with(|| ItemsStatsResponse::from(snapshot));
             }
         }
     }
+    out.extend(
+        merge
+            .finish()
+            .map(|(item_id, snapshot)| (item_id, ItemsStatsResponse::from(snapshot))),
+    );
     out
 }
 

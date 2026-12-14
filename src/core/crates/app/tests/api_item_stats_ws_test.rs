@@ -8,7 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use patrolli::{cache::Cache, common::internal_metrics::INTERNAL_METRICS, config};
 use patrolli::{config::sensitive::SecretKeys, db::Pool};
 use patrolli_api::{create_router, jwt::Jwt, state::AppState};
-use patrolli_cluster::inter::{InterComm, InterCommManager};
+use patrolli_cluster::inter::{InterComm, InterCommManager, InterCommServer};
 use serde_json::{Value, json};
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -19,6 +19,8 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
     tungstenite::{Message as WireMessage, client::IntoClientRequest},
 };
+use tokio_util::sync::{CancellationToken, DropGuard};
+use tonic::transport::server::TcpIncoming;
 use uuid::Uuid;
 
 const REFRESH: Duration = Duration::from_secs(10);
@@ -117,6 +119,26 @@ impl Server {
             .with_schedule(Schedule::Never),
         );
         id
+    }
+
+    /// A listener item this node monitors, with `rows` received.
+    fn listener_item(&self, rows: u64) -> config::item::Item {
+        use config::item::{Config, Item};
+        let item = Item::new(
+            Uuid::now_v7(),
+            "listened".into(),
+            Uuid::now_v7(),
+            Config::Listener(Default::default()),
+        )
+        .with_listener_id(Some(Uuid::now_v7()));
+        self.cache.item.write().insert(item.clone());
+        self.cache
+            .listener
+            .write()
+            .insert_item(item.clone(), Some(Uuid::now_v7()));
+        let stats = self.cache.item.read().stats(&item.id).unwrap();
+        stats.record_ingest(patrolli::common::now().timestamp_millis(), rows);
+        item
     }
 
     async fn connect(&self) -> Client {
@@ -319,6 +341,110 @@ async fn slow_peer_ends_with_unavailable_and_does_not_block_later_rounds() {
     .expect("a completed round must not skip the next ten-second refresh");
     assert_eq!(available["type"], "available");
     assert_eq!(available["round"], 2);
+    client.close(None).await.unwrap();
+    server.comm.close_all().await;
+}
+
+/// A peer behind the real inter-node service, which kept `rows` of `item`
+/// instead of forwarding them to the node that monitors its host.
+async fn peer_that_kept(item: &config::item::Item, rows: u64) -> (String, DropGuard) {
+    let cache = Cache::new();
+    cache
+        .listener
+        .write()
+        .insert_item(item.clone(), Some(Uuid::now_v7()));
+    let stats = cache
+        .listener
+        .read()
+        .get_item(&item.id)
+        .unwrap()
+        .unowned_stats();
+    stats.record_ingest(patrolli::common::now().timestamp_millis(), rows);
+
+    let token = CancellationToken::new();
+    let (_admin, sender) = patrolli::chan::new(
+        Duration::from_secs(60),
+        INTERNAL_METRICS.processor_channel.clone(),
+    );
+    let service = InterCommServer::new_service(
+        Uuid::now_v7(),
+        "peer".into(),
+        cache,
+        sender,
+        &config::cluster::InterNode::default().grpc,
+        Duration::from_secs(60),
+        token.clone(),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let stop = token.clone();
+    tokio::spawn(async move {
+        tonic::transport::Server::builder()
+            .add_service(service)
+            .serve_with_incoming_shutdown(TcpIncoming::from(listener), stop.cancelled_owned())
+            .await
+            .unwrap();
+    });
+    (addr, token.drop_guard())
+}
+
+/// A listener item is counted on every node that kept rows of it: its one
+/// `available` is the nodes' counters merged, after the monitored item's,
+/// which does not wait for the peer.
+#[tokio::test]
+async fn listener_item_stats_are_merged_across_nodes() {
+    let server = Server::new().await;
+    let listened = server.listener_item(3);
+    let monitored = server.item();
+    let (addr, _peer) = peer_that_kept(&listened, 5).await;
+    server.comm.add(Uuid::now_v7(), addr).await.unwrap();
+
+    let mut client = server.connect().await;
+    request(&mut client, &[listened.id, monitored]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    let first = next(&mut client).await;
+    assert_eq!(first["type"], "available");
+    assert_eq!(first["item_id"], monitored.to_string());
+    let merged = next(&mut client).await;
+    assert_eq!(merged["type"], "available");
+    assert_eq!(merged["item_id"], listened.id.to_string());
+    assert_eq!(merged["round"], 1);
+    let snapshot = &merged["stats"]["snapshot"];
+    assert_eq!(snapshot["state"], "ok");
+    assert_eq!(snapshot["total_checks"], 2);
+    assert_eq!(snapshot["total_records"], 8);
+    client.close(None).await.unwrap();
+    server.comm.close_all().await;
+}
+
+/// With a peer that does not answer, a listener item waits for the round to
+/// end, and is then reported from the nodes that did.
+#[tokio::test]
+async fn listener_item_waits_for_the_round_to_end() {
+    let server = Server::new().await;
+    let slow_peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    server
+        .comm
+        .add(Uuid::now_v7(), slow_peer.local_addr().unwrap().to_string())
+        .await
+        .unwrap();
+    let listened = server.listener_item(3);
+    let mut client = server.connect().await;
+    request(&mut client, &[listened.id]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    assert!(
+        timeout(Duration::from_secs(1), client.next())
+            .await
+            .is_err(),
+        "a listener item is not reported before every node had its turn"
+    );
+    let available = timeout(REQUEST_TIMEOUT + Duration::from_secs(1), next(&mut client))
+        .await
+        .expect("the round ends with the peer's timeout");
+    assert_eq!(available["type"], "available");
+    assert_eq!(available["round"], 1);
+    assert_eq!(available["stats"]["snapshot"]["total_records"], 3);
     client.close(None).await.unwrap();
     server.comm.close_all().await;
 }

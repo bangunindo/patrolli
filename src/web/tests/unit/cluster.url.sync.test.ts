@@ -36,6 +36,7 @@ describe('useClusterUrlSync', () => {
 
 	beforeEach(() => {
 		setActivePinia(createPinia())
+		mockRoute.path = '/configuration/host'
 		mockRoute.query = {}
 		mockReplace.mockClear()
 		const appStore = useAppStore()
@@ -49,26 +50,54 @@ describe('useClusterUrlSync', () => {
 		mockRoute.query = { cluster: 'cluster-b', name: 'router' }
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: true })
+		await syncClusterFromRoute()
 
 		expect(appStore.activeClusterURL).toBe('https://cluster-b.local')
 		expect(mockReplace).not.toHaveBeenCalled()
 	})
 
-	it('falls back to All Clusters and cleans invalid ?cluster= and stale filters from URL', async () => {
+	it('falls back to valid activeClusterURL and cleans invalid ?cluster= and stale filters from URL', async () => {
 		const appStore = useAppStore()
 		appStore.activeClusterURL = 'https://cluster-a.local'
 		mockRoute.query = { cluster: 'non-existent', name: 'router', host_ids: 'h1' }
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: true })
+		await syncClusterFromRoute()
 
-		expect(appStore.activeClusterURL).toBeNull()
+		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
 		expect(mockReplace).toHaveBeenCalledWith({
-			query: {}
+			query: { cluster: 'cluster-a' }
 		})
 		expect(appHelper.getClusterUrls('non-existent')).toBeUndefined()
 		expect(appHelper.getClusterUrls('cluster-a')).toEqual(['https://cluster-a.local'])
+	})
+
+	it('falls back to first available cluster when ?cluster= is invalid and activeClusterURL is stale', async () => {
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'https://removed-cluster.local'
+		mockRoute.query = { cluster: 'non-existent', name: 'router', host_ids: 'h1' }
+
+		const { syncClusterFromRoute } = useClusterUrlSync()
+		await syncClusterFromRoute()
+
+		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
+		expect(mockReplace).toHaveBeenCalledWith({
+			query: { cluster: 'cluster-a' }
+		})
+	})
+
+	it('selects first available cluster and writes ?cluster= when both URL and state are empty', async () => {
+		const appStore = useAppStore()
+		appStore.activeClusterURL = null
+		mockRoute.query = { name: 'router' }
+
+		const { syncClusterFromRoute } = useClusterUrlSync()
+		await syncClusterFromRoute()
+
+		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
+		expect(mockReplace).toHaveBeenCalledWith({
+			query: { name: 'router', cluster: 'cluster-a' }
+		})
 	})
 
 	it('syncs persisted activeClusterURL to URL on initial mount when ?cluster= is absent', async () => {
@@ -77,22 +106,25 @@ describe('useClusterUrlSync', () => {
 		mockRoute.query = { name: 'router' }
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: true })
+		await syncClusterFromRoute()
 
 		expect(mockReplace).toHaveBeenCalledWith({
 			query: { name: 'router', cluster: 'cluster-a' }
 		})
 	})
 
-	it('resets activeClusterURL to null when ?cluster= is removed on non-initial navigation', async () => {
+	it('preserves activeClusterURL and restores ?cluster= when ?cluster= is removed on non-initial navigation', async () => {
 		const appStore = useAppStore()
 		appStore.activeClusterURL = 'https://cluster-a.local'
 		mockRoute.query = {}
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: false })
+		await syncClusterFromRoute()
 
-		expect(appStore.activeClusterURL).toBeNull()
+		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
+		expect(mockReplace).toHaveBeenCalledWith({
+			query: { cluster: 'cluster-a' }
+		})
 	})
 
 	it('clears page filter params and sets only ?cluster= when user changes header cluster', async () => {
@@ -113,7 +145,7 @@ describe('useClusterUrlSync', () => {
 		expect(appStore.activeClusterURL).toBe('https://cluster-b.local')
 	})
 
-	it('clears all query params when header cluster is cleared to All Clusters', async () => {
+	it('ignores clearing header cluster to null so an active cluster always remains selected', async () => {
 		const appStore = useAppStore()
 		appStore.activeClusterURL = 'https://cluster-a.local'
 		mockRoute.query = { cluster: 'cluster-a', name: 'router' }
@@ -121,8 +153,20 @@ describe('useClusterUrlSync', () => {
 		const { onHeaderClusterChange } = useClusterUrlSync()
 		await onHeaderClusterChange(null)
 
-		expect(mockReplace).toHaveBeenCalledWith({ query: {} })
-		expect(appStore.activeClusterURL).toBeNull()
+		expect(mockReplace).not.toHaveBeenCalled()
+		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
+	})
+
+	it('ignores unknown cluster values in onHeaderClusterChange', async () => {
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'https://cluster-a.local'
+		mockRoute.query = { cluster: 'cluster-a', name: 'router' }
+
+		const { onHeaderClusterChange } = useClusterUrlSync()
+		await onHeaderClusterChange('https://unknown-cluster.local')
+
+		expect(mockReplace).not.toHaveBeenCalled()
+		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
 	})
 
 	it('builds internal navigation routes carrying active ?cluster=', () => {
@@ -146,7 +190,7 @@ describe('useClusterUrlSync', () => {
 		mockRoute.query = { adm_status: '1' }
 
 		const { syncClusterFromRoute, buildRouteWithCluster } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: true })
+		await syncClusterFromRoute()
 
 		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
 		expect(mockReplace).toHaveBeenCalledWith({
@@ -164,7 +208,7 @@ describe('useClusterUrlSync', () => {
 		mockRoute.query = { cluster: 'cluster-b', host_ids: 'h1', name: 'router' }
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: false, readonly: true })
+		await syncClusterFromRoute({ readonly: true })
 
 		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
 		expect(mockReplace).toHaveBeenCalledWith({
@@ -178,7 +222,7 @@ describe('useClusterUrlSync', () => {
 		mockRoute.query = { name: 'router' }
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: false, readonly: true })
+		await syncClusterFromRoute({ readonly: true })
 
 		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
 		expect(mockReplace).toHaveBeenCalledWith({
@@ -191,7 +235,7 @@ describe('useClusterUrlSync', () => {
 		mockRoute.query = { cluster: 'https://cluster-b.local', name: 'router', page: '2' }
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: true })
+		await syncClusterFromRoute()
 
 		expect(appStore.activeClusterURL).toBe('https://cluster-b.local')
 		expect(mockReplace).toHaveBeenCalledWith({
@@ -213,8 +257,8 @@ describe('useClusterUrlSync', () => {
 		})
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		const first = syncClusterFromRoute({ isInitial: true })
-		const second = syncClusterFromRoute({ isInitial: true })
+		const first = syncClusterFromRoute()
+		const second = syncClusterFromRoute()
 
 		expect(mockReplace).toHaveBeenCalledTimes(1)
 		releaseReplace()
@@ -224,7 +268,7 @@ describe('useClusterUrlSync', () => {
 		expect(mockRoute.query).toEqual({ name: 'router', cluster: 'cluster-a' })
 	})
 
-	it('preserves isInitial when coalescing concurrent syncClusterFromRoute calls', async () => {
+	it('preserves readonly when coalescing concurrent syncClusterFromRoute calls', async () => {
 		const appStore = useAppStore()
 		appStore.activeClusterURL = 'https://cluster-a.local'
 		mockRoute.query = {}
@@ -238,11 +282,13 @@ describe('useClusterUrlSync', () => {
 		})
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		const first = syncClusterFromRoute({ isInitial: true })
-		const second = syncClusterFromRoute({ isInitial: false })
+		const first = syncClusterFromRoute({ readonly: true })
+		mockRoute.query = { cluster: 'cluster-b' }
+		const second = syncClusterFromRoute({ readonly: true })
+		const third = syncClusterFromRoute({})
 
 		releaseReplace()
-		await Promise.all([first, second])
+		await Promise.all([first, second, third])
 
 		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
 		expect(mockRoute.query).toEqual({ cluster: 'cluster-a' })
@@ -254,7 +300,7 @@ describe('useClusterUrlSync', () => {
 		mockRoute.query = {}
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: true, readonly: true })
+		await syncClusterFromRoute({ readonly: true })
 
 		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
 		expect(mockRoute.query).toEqual({ cluster: 'cluster-a' })
@@ -265,7 +311,7 @@ describe('useClusterUrlSync', () => {
 		mockRoute.query = { cluster: ['', 'cluster-b'] }
 
 		const { syncClusterFromRoute } = useClusterUrlSync()
-		await syncClusterFromRoute({ isInitial: true })
+		await syncClusterFromRoute()
 
 		expect(appStore.activeClusterURL).toBe('https://cluster-b.local')
 	})
@@ -278,6 +324,102 @@ describe('useClusterUrlSync', () => {
 		const { onHeaderClusterChange } = useClusterUrlSync()
 		await onHeaderClusterChange('https://cluster-b.local')
 
+		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
+	})
+
+	it('preserves persisted activeClusterURL when availableClusters is empty and ?cluster= is absent', async () => {
+		const appStore = useAppStore()
+		appStore.setAvailableClusters([])
+		appStore.activeClusterURL = 'https://cluster-b.local'
+		mockRoute.query = {}
+
+		const { syncClusterFromRoute } = useClusterUrlSync()
+		await syncClusterFromRoute()
+
+		expect(appStore.activeClusterURL).toBe('https://cluster-b.local')
+		expect(mockReplace).not.toHaveBeenCalled()
+	})
+
+	it('falls back to first available cluster in buildRouteWithCluster when activeClusterURL is null or stale', () => {
+		const appStore = useAppStore()
+		const { buildRouteWithCluster } = useClusterUrlSync()
+
+		appStore.activeClusterURL = null
+		expect(buildRouteWithCluster('/configuration/item')).toEqual({
+			path: '/configuration/item',
+			query: { cluster: 'cluster-a' }
+		})
+
+		appStore.activeClusterURL = 'https://removed-cluster.local'
+		expect(buildRouteWithCluster('/configuration/item')).toEqual({
+			path: '/configuration/item',
+			query: { cluster: 'cluster-a' }
+		})
+	})
+
+	it('updates route query before mutating activeClusterURL so remounts see clean query params', async () => {
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'https://removed-cluster.local'
+		mockRoute.query = { cluster: 'non-existent', host_ids: 'h1', name: 'router' }
+
+		let activeClusterDuringReplace: string | null = null
+		mockReplace.mockImplementationOnce(async ({ query }: { query: Record<string, any> }) => {
+			activeClusterDuringReplace = appStore.activeClusterURL
+			mockRoute.query = { ...query }
+			return undefined
+		})
+
+		const { syncClusterFromRoute } = useClusterUrlSync()
+		await syncClusterFromRoute()
+
+		expect(activeClusterDuringReplace).toBe('https://removed-cluster.local')
+		expect(mockRoute.query).toEqual({ cluster: 'cluster-a' })
+		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
+	})
+
+	it('does not mutate activeClusterURL when router.replace returns a navigation failure or throws in syncClusterFromRoute', async () => {
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'https://cluster-a.local'
+		mockRoute.query = { cluster: 'cluster-b' }
+		mockReplace.mockResolvedValueOnce(new Error('Navigation aborted'))
+
+		const { syncClusterFromRoute } = useClusterUrlSync()
+		await syncClusterFromRoute({ readonly: true })
+
+		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
+
+		mockReplace.mockRejectedValueOnce(new Error('Navigation cancelled'))
+		appStore.activeClusterURL = 'https://removed-cluster.local'
+		mockRoute.query = {}
+		await syncClusterFromRoute()
+
+		expect(appStore.activeClusterURL).toBe('https://removed-cluster.local')
+	})
+
+	it('does not mutate activeClusterURL and drops pending sync if navigated into pipeline builder mid-await', async () => {
+		const appStore = useAppStore()
+		appStore.activeClusterURL = 'https://cluster-a.local'
+		mockRoute.query = {}
+
+		let releaseReplace!: () => void
+		mockReplace.mockImplementationOnce(async ({ query }: { query: Record<string, any> }) => {
+			await new Promise<void>((resolve) => {
+				releaseReplace = resolve
+			})
+			mockRoute.query = { ...query }
+			return undefined
+		})
+
+		const { syncClusterFromRoute } = useClusterUrlSync()
+		const first = syncClusterFromRoute({ readonly: true })
+		const second = syncClusterFromRoute({ readonly: true })
+
+		mockRoute.path = '/pipeline/pipe-1/builder/canvas-1'
+		mockRoute.query = { cluster: 'cluster-b' }
+		releaseReplace()
+		await Promise.all([first, second])
+
+		expect(mockReplace).toHaveBeenCalledTimes(1)
 		expect(appStore.activeClusterURL).toBe('https://cluster-a.local')
 	})
 })

@@ -30,7 +30,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 use thiserror::Error;
-use tokio::time::{Duration, MissedTickBehavior, interval_at, sleep};
+use tokio::time::{Duration, MissedTickBehavior, interval_at};
 use tokio_postgres::{IsolationLevel, Row};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, trace, warn};
@@ -81,7 +81,7 @@ pub struct ConfigWatcher {
     pub secret_keys: Arc<SecretKeys>,
     pub cache: cache::Cache,
     pub token: CancellationToken,
-    pub poll_interval: Duration,
+    pub poll_interval: patrolli::common::interval::Interval,
     pub node_lock: Arc<NodeState>,
     pub initialized: bool,
 
@@ -719,6 +719,8 @@ impl ConfigWatcher {
             }
         }
         self.listener_item_batch_insert(tx, None).await?;
+        // Only now that every item is back: see `Listener::end_reload`.
+        self.cache.listener.write().end_reload();
         Ok(())
     }
 
@@ -727,7 +729,9 @@ impl ConfigWatcher {
         let listeners = self.listener_query(tx, None).await?;
         {
             let mut guard = self.cache.listener.write();
-            guard.clear();
+            // Not `clear`: what this node counted for other nodes' listener
+            // items outlives a reload, as the item cache's stats do.
+            guard.begin_reload();
             for listener in listeners.clone() {
                 guard.insert(listener);
             }
@@ -1213,10 +1217,10 @@ impl ConfigWatcher {
     /// Re-read `configs.monitor` and apply it to the monitor pool. It has no
     /// cluster log: one row, compared by value, is cheap enough to read every
     /// poll, and an edit made by hand applies even if `last_updated` is not
-    /// touched. A missing row is left alone, `Cluster::new` seeds it.
+    /// touched. Only startup seeds a missing row; keep the live pool on deletion.
     async fn read_monitor_config(&self, tx: &Transaction<'_>) -> Result<()> {
         match super::read_config(tx, schema::ConfigKeys::Monitor, MonitorConfig::validate).await? {
-            None => {}
+            None => error!("missing monitor config, keeping the last good one"),
             Some(Ok(config)) => {
                 let (worker_count, batch) = (config.worker_count, config.batch);
                 if self.monitors.apply_config(config).await {
@@ -1306,6 +1310,9 @@ impl ConfigWatcher {
 
     #[tracing::instrument(skip_all, fields(node_id = %self.node_id, node = %self.node_name))]
     pub async fn run(mut self) {
+        // Subscribe before reading the role. A transition during a poll or
+        // teardown stays pending even if the next inventory poll is hours away.
+        let mut changes = self.node_lock.changes.subscribe();
         'root_loop: loop {
             let mut cache_cleared = false;
             let epoch = loop {
@@ -1313,6 +1320,12 @@ impl ConfigWatcher {
                     break epoch;
                 }
                 if self.node_lock.is(NodeStateType::Standby) && !cache_cleared {
+                    // NodeLock publishes Standby on shutdown too. Check after
+                    // observing the role, including when a poll lost its epoch:
+                    // Cluster::shutdown needs the routes and sinks to drain.
+                    if self.token.is_cancelled() {
+                        return;
+                    }
                     info!(
                         "node entered standby mode, clearing configuration, listeners, and sinks"
                     );
@@ -1321,6 +1334,9 @@ impl ConfigWatcher {
                         guard.clear();
                     }
                     watched("close_listeners", self.listeners.close_all_listener()).await;
+                    if self.token.is_cancelled() {
+                        return;
+                    }
                     {
                         let mut guard = self.cache.item.write();
                         guard.clear();
@@ -1350,8 +1366,9 @@ impl ConfigWatcher {
                     cache_cleared = true;
                 }
                 tokio::select! {
+                    biased;
                     _ = self.token.cancelled() => return,
-                    _ = sleep(Duration::from_secs(1)) => {},
+                    _ = changes.changed() => {},
                 }
             };
             info!(epoch, "starting config watcher");
@@ -1373,8 +1390,9 @@ impl ConfigWatcher {
                             paused = true;
                         }
                         tokio::select! {
+                            biased;
                             _ = self.token.cancelled() => return,
-                            _ = sleep(Duration::from_secs(1)) => {},
+                            _ = changes.changed() => {},
                         }
                         continue;
                     }
@@ -1382,6 +1400,9 @@ impl ConfigWatcher {
                         self.end_epoch();
                         continue 'root_loop;
                     }
+                }
+                if self.token.is_cancelled() {
+                    return;
                 }
                 let initializing = !self.initialized;
                 match self.poll(epoch).await {
@@ -1406,10 +1427,10 @@ impl ConfigWatcher {
                     }
                 }
                 tokio::select! {
+                    biased;
                     _ = self.token.cancelled() => return,
-                    // TODO: can be improved with a "nudge" scheme. if nudge is enabled,
-                    //  we can poll less frequently.
-                    _ = sleep(self.poll_interval) => {},
+                    _ = changes.changed() => {},
+                    _ = self.poll_interval.tick() => {},
                 }
             }
         }

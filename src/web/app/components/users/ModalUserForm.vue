@@ -6,10 +6,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import appHelper from '@/app/helpers/app.helper'
+import { resolveRecordCluster } from '@/app/helpers/cluster.helper'
 import { userHints } from '@/app/services/forms/ui-hints/user.hints'
 import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
-import { useAppStore } from '@/stores/app.store'
 import { useAuthStore } from '@/stores/auth.store'
 import { useUsersStore } from '@/stores/users.store'
 import { FormMode } from '@@/shared/types/app.type'
@@ -23,10 +23,8 @@ const emit = defineEmits<{
 
 const usersStore = useUsersStore()
 const authStore = useAuthStore()
-const appStore = useAppStore()
 const { modalFormShow, userFormMode, currentUser, loading } = storeToRefs(usersStore)
 const { isClusterReadonly } = storeToRefs(authStore)
-const { activeClusterURL } = storeToRefs(appStore)
 
 const dynamicFormRef = ref<InstanceType<typeof DynamicZodForm> | null>(null)
 const errorMessage = ref<string | null>(null)
@@ -42,7 +40,6 @@ const form = ref<Record<string, any>>({
 
 const selectedCluster = ref<any>([])
 
-// Reset / Initialize Form when modal opens or currentUser changes
 watch(
 	modalFormShow,
 	(isOpen) => {
@@ -50,10 +47,7 @@ watch(
 			errorMessage.value = null
 			if (userFormMode.value === FormMode.UPDATE && currentUser.value) {
 				const currentCluster =
-					currentUser.value.cluster_url ||
-					currentUser.value.cluster_name ||
-					(currentUser.value.clusters && currentUser.value.clusters[0]) ||
-					appHelper.getDefaultClusterValue()
+					resolveRecordCluster(currentUser.value) || appHelper.getDefaultClusterValue()
 
 				selectedCluster.value = currentCluster
 
@@ -69,7 +63,7 @@ watch(
 					adm_status: currentUser.value.adm_status ?? 1
 				}
 			} else {
-				const activeUrl = activeClusterURL.value || appHelper.getDefaultClusterValue()
+				const activeUrl = appHelper.getDefaultClusterValue()
 				selectedCluster.value = activeUrl ? [activeUrl] : []
 
 				form.value = {
@@ -109,14 +103,13 @@ const handleFormSubmit = async (validFormData: any) => {
 				return
 			}
 
-			await usersStore.createUser(payload, undefined, clusterURLs)
+			await usersStore.createUser(payload, clusterURLs)
 			usersStore.toggleModalForm(false)
 			emit('success', `User “${displayName}” has been created.`)
 		} else if (currentUser.value) {
 			const userId = currentUser.value.user_id
 			const targetCluster =
-				currentUser.value.cluster_url ||
-				currentUser.value.cluster_name ||
+				resolveRecordCluster(currentUser.value) ||
 				(typeof selectedCluster.value === 'string'
 					? selectedCluster.value
 					: selectedCluster.value?.[0])
@@ -131,7 +124,7 @@ const handleFormSubmit = async (validFormData: any) => {
 			if ((prevAllowSso || prevSsoLinked) && !payload.allow_sso) {
 				await usersStore.unlinkSso(userId, clusterURLs, currentUser.value.username)
 			}
-			await usersStore.updateUser(userId, payload, undefined, clusterURLs)
+			await usersStore.updateUser(userId, payload, clusterURLs)
 
 			// If allow_sso changes for the currently authenticated user, refresh user clusters & global filter
 			if (allowSsoChanged) {
@@ -184,7 +177,6 @@ const closeModal = () => {
 <template>
 	<UiDialog v-model:open="modalFormShow">
 		<UiDialogContent class="max-w-lg p-6 max-h-[85vh] flex flex-col gap-4">
-			<!-- Header -->
 			<UiDialogHeader>
 				<div class="flex items-center gap-3">
 					<div
@@ -198,7 +190,6 @@ const closeModal = () => {
 				</div>
 			</UiDialogHeader>
 
-			<!-- Error Alert if any -->
 			<div
 				v-if="errorMessage"
 				class="p-3 rounded-lg bg-destructive/10 text-destructive border border-destructive/20 text-xs"
@@ -206,7 +197,6 @@ const closeModal = () => {
 				{{ errorMessage }}
 			</div>
 
-			<!-- Dynamic Zod Form with Tight Section Groupings -->
 			<div class="flex flex-col gap-3 flex-1 overflow-y-auto">
 				<DynamicZodForm
 					ref="dynamicFormRef"
@@ -220,7 +210,6 @@ const closeModal = () => {
 					@submit="handleFormSubmit"
 				/>
 
-				<!-- Cluster Selector matching host form -->
 				<AppInputCluster
 					v-model="selectedCluster"
 					label="Cluster"
@@ -230,7 +219,6 @@ const closeModal = () => {
 				/>
 			</div>
 
-			<!-- Footer Buttons -->
 			<UiDialogFooter class="flex items-center justify-end gap-2 pt-3 border-t">
 				<UiButton
 					type="button"
