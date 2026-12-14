@@ -4,8 +4,9 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { nextTick, reactive } from 'vue'
 import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
+import { FILTER_SIDEBAR_LABEL_CACHE_KEY } from '@/composables/useFilterSidebar'
 
 const mountAutocomplete = (props: Record<string, any> = {}, slots: Record<string, any> = {}) => {
 	return mount(AppInputAutocomplete, {
@@ -392,5 +393,197 @@ describe('AppInputAutocomplete', () => {
 		expect(wrapper.find('[aria-label="Remove SNMP"]').exists()).toBe(true)
 		expect(wrapper.text()).toContain('+1 more')
 		expect(wrapper.find('[aria-label="Clear selection"]').exists()).toBe(true)
+	})
+
+	it('renders removable badges below input and hides inline tags when showSelectedBadges is true', async () => {
+		const wrapper = mountAutocomplete({
+			options: [
+				{ value: 'tmpl-1', label: 'Linux' },
+				{ value: 'tmpl-2', label: 'Nginx' },
+				{ value: 'tmpl-3', label: 'Redis' }
+			],
+			modelValue: ['tmpl-1', 'tmpl-2', 'tmpl-3'],
+			placeholder: 'All Templates',
+			multiple: true,
+			remote: true,
+			showSelectedBadges: true,
+			clearable: true
+		})
+
+		const input = wrapper.find('input')
+		expect(input.attributes('placeholder')).toBe('All Templates')
+		expect(input.classes()).toContain('w-full')
+		expect(wrapper.text()).not.toContain('+1 more')
+
+		const badgesContainer = wrapper.find('[data-testid="autocomplete-selected-badges"]')
+		expect(badgesContainer.exists()).toBe(true)
+		expect(badgesContainer.text()).toContain('Linux')
+		expect(badgesContainer.text()).toContain('Nginx')
+		expect(badgesContainer.text()).toContain('Redis')
+
+		// Preserves cached labels when remote options change
+		await wrapper.setProps({
+			options: [{ value: 'tmpl-4', label: 'Postgres' }]
+		})
+		await nextTick()
+		expect(wrapper.find('[data-testid="autocomplete-selected-badges"]').text()).toContain(
+			'Linux'
+		)
+		expect(wrapper.find('[data-testid="autocomplete-selected-badges"]').text()).toContain(
+			'Nginx'
+		)
+
+		await badgesContainer.find('button[aria-label="Remove Linux"]').trigger('click')
+		await nextTick()
+		expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([['tmpl-2', 'tmpl-3']])
+	})
+
+	it('does not remove selected value on Backspace when showSelectedBadges is true, but removes when false', async () => {
+		const options = [
+			{ value: 'tmpl-1', label: 'Linux' },
+			{ value: 'tmpl-2', label: 'Nginx' }
+		]
+
+		const withBadges = mountAutocomplete({
+			options,
+			modelValue: ['tmpl-1', 'tmpl-2'],
+			multiple: true,
+			showSelectedBadges: true
+		})
+
+		await withBadges.find('input').trigger('keydown', { key: 'Backspace' })
+		await nextTick()
+		expect(withBadges.emitted('update:modelValue')).toBeUndefined()
+
+		const inlineTags = mountAutocomplete({
+			options,
+			modelValue: ['tmpl-1', 'tmpl-2'],
+			multiple: true,
+			showSelectedBadges: false
+		})
+
+		await inlineTags.find('input').trigger('keydown', { key: 'Backspace' })
+		await nextTick()
+		expect(inlineTags.emitted('update:modelValue')?.[0]).toEqual([['tmpl-1']])
+	})
+
+	it('isolates shared label cache entries by explicit cacheKey even when label and placeholder match', async () => {
+		const registry = new Map<string, Map<any, string>>()
+		const getLabelCache = (key: string) => {
+			let cache = registry.get(key)
+			if (!cache) {
+				cache = reactive(new Map<any, string>())
+				registry.set(key, cache)
+			}
+			return cache
+		}
+
+		const mountWithSharedCache = (props: Record<string, any>) =>
+			mount(AppInputAutocomplete, {
+				props,
+				global: {
+					provide: {
+						[FILTER_SIDEBAR_LABEL_CACHE_KEY as symbol]: getLabelCache
+					},
+					stubs: {
+						Teleport: {
+							template: '<div><slot /></div>'
+						}
+					}
+				}
+			})
+
+		const first = mountWithSharedCache({
+			label: 'Target',
+			placeholder: 'Select target',
+			cacheKey: 'host_ids',
+			multiple: true,
+			remote: true,
+			showSelectedBadges: true,
+			options: [{ value: 'id-1', label: 'Host One' }],
+			modelValue: ['id-1']
+		})
+
+		const second = mountWithSharedCache({
+			label: 'Target',
+			placeholder: 'Select target',
+			cacheKey: 'endpoint_ids',
+			multiple: true,
+			remote: true,
+			showSelectedBadges: true,
+			options: [{ value: 'id-1', label: 'Endpoint One' }],
+			modelValue: ['id-1']
+		})
+
+		await nextTick()
+		await first.setProps({ options: [] })
+		await second.setProps({ options: [] })
+		await nextTick()
+
+		expect(first.find('[data-testid="autocomplete-selected-badges"]').text()).toContain(
+			'Host One'
+		)
+		expect(second.find('[data-testid="autocomplete-selected-badges"]').text()).toContain(
+			'Endpoint One'
+		)
+	})
+
+	it('falls back to label or placeholder for shared label cache when cacheKey is omitted or blank', async () => {
+		const registry = new Map<string, Map<any, string>>()
+		const getLabelCache = (key: string) => {
+			let cache = registry.get(key)
+			if (!cache) {
+				cache = reactive(new Map<any, string>())
+				registry.set(key, cache)
+			}
+			return cache
+		}
+
+		const mountWithSharedCache = (props: Record<string, any>) =>
+			mount(AppInputAutocomplete, {
+				props,
+				global: {
+					provide: {
+						[FILTER_SIDEBAR_LABEL_CACHE_KEY as symbol]: getLabelCache
+					},
+					stubs: {
+						Teleport: {
+							template: '<div><slot /></div>'
+						}
+					}
+				}
+			})
+
+		const firstMount = mountWithSharedCache({
+			label: 'Hosts',
+			placeholder: 'All Hosts',
+			cacheKey: '   ',
+			multiple: true,
+			remote: true,
+			showSelectedBadges: true,
+			options: [{ value: 'host-1', label: 'Primary Host' }],
+			modelValue: ['host-1']
+		})
+
+		await nextTick()
+		expect(firstMount.find('[data-testid="autocomplete-selected-badges"]').text()).toContain(
+			'Primary Host'
+		)
+		firstMount.unmount()
+
+		const remounted = mountWithSharedCache({
+			label: 'Hosts',
+			placeholder: 'All Hosts',
+			multiple: true,
+			remote: true,
+			showSelectedBadges: true,
+			options: [],
+			modelValue: ['host-1']
+		})
+
+		await nextTick()
+		expect(remounted.find('[data-testid="autocomplete-selected-badges"]').text()).toContain(
+			'Primary Host'
+		)
 	})
 })

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import AppFilterLabels from '@/components/app/AppFilterLabels.vue'
 
@@ -189,5 +189,106 @@ describe('AppFilterLabels', () => {
 		expect(wrapper.text()).toContain('env: prod')
 		expect(wrapper.text()).not.toContain('[object Object]')
 		expect(wrapper.text()).not.toContain('+1 more')
+	})
+
+	it('renders removable badges below trigger and hides inline badges when showSelectedBadges is true', async () => {
+		const wrapper = mountLabelsFilter({
+			modelValue: JSON.stringify({ env: 'prod', tier: 'api' }),
+			placeholder: 'All Labels',
+			showSelectedBadges: true
+		})
+
+		const triggerButton = wrapper.find('button')
+		expect(triggerButton.text()).toContain('All Labels')
+		expect(triggerButton.text()).not.toContain('env: prod')
+		expect(wrapper.text()).not.toContain('+1 more')
+
+		const badgesContainer = wrapper.find('[data-testid="labels-selected-badges"]')
+		expect(badgesContainer.exists()).toBe(true)
+		expect(badgesContainer.text()).toContain('env: prod')
+		expect(badgesContainer.text()).toContain('tier: api')
+
+		await badgesContainer.find('button[aria-label="Remove label env"]').trigger('click')
+		await nextTick()
+		expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([JSON.stringify({ tier: 'api' })])
+
+		await wrapper.setProps({ modelValue: JSON.stringify({ tier: 'api' }) })
+		await nextTick()
+		await wrapper
+			.find('[data-testid="labels-selected-badges"] button[aria-label="Remove label tier"]')
+			.trigger('click')
+		await nextTick()
+		expect(wrapper.emitted('update:modelValue')?.[1]).toEqual([undefined])
+	})
+
+	it('hides remove/clear controls and does not emit updates when disabled', async () => {
+		const wrapper = mountLabelsFilter({
+			modelValue: JSON.stringify({ env: 'prod' }),
+			disabled: true,
+			clearable: true,
+			showSelectedBadges: true
+		})
+
+		expect(wrapper.find('button[aria-label="Clear labels"]').exists()).toBe(false)
+		expect(
+			wrapper
+				.find(
+					'[data-testid="labels-selected-badges"] button[aria-label="Remove label env"]'
+				)
+				.exists()
+		).toBe(false)
+
+		await wrapper.find('button').trigger('click')
+		await nextTick()
+		expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+	})
+
+	it('closes popover automatically when disabled becomes true while open', async () => {
+		const wrapper = mountLabelsFilter()
+
+		await wrapper.find('button').trigger('click')
+		await nextTick()
+		expect(wrapper.findAll('input')).toHaveLength(2)
+
+		await wrapper.setProps({ disabled: true })
+		await flushPromises()
+		await nextTick()
+		expect(wrapper.findAll('input')).toHaveLength(0)
+	})
+
+	it('keeps popover open and syncs draft rows when removing a badge while popover is open', async () => {
+		const wrapper = mountLabelsFilter({
+			modelValue: JSON.stringify({ env: 'prod', tier: 'api' }),
+			showSelectedBadges: true
+		})
+
+		await wrapper.find('button').trigger('click')
+		await nextTick()
+		expect(wrapper.findAll('input')).toHaveLength(4)
+
+		await wrapper
+			.find('[data-testid="labels-selected-badges"] button[aria-label="Remove label env"]')
+			.trigger('click')
+		await nextTick()
+
+		expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([JSON.stringify({ tier: 'api' })])
+		const remainingInputs = wrapper.findAll('input')
+		expect(remainingInputs).toHaveLength(2)
+		expect((remainingInputs[0].element as HTMLInputElement).value).toBe('tier')
+		expect((remainingInputs[1].element as HTMLInputElement).value).toBe('api')
+
+		await wrapper.setProps({ modelValue: JSON.stringify({ tier: 'api' }) })
+		await nextTick()
+
+		await wrapper
+			.find('[data-testid="labels-selected-badges"] button[aria-label="Remove label tier"]')
+			.trigger('click')
+		await nextTick()
+
+		expect(wrapper.emitted('update:modelValue')?.[1]).toEqual([undefined])
+		const emptyInputs = wrapper.findAll('input')
+		expect(emptyInputs).toHaveLength(2)
+		expect((emptyInputs[0].element as HTMLInputElement).value).toBe('')
+		expect((emptyInputs[1].element as HTMLInputElement).value).toBe('')
 	})
 })
