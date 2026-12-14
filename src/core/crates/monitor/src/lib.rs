@@ -860,13 +860,14 @@ impl WorkerGroup {
 
     pub async fn spawn_metrics_reporter(
         self: Arc<Self>,
-        metrics_report_duration: Duration,
+        interval: impl Into<patrolli::common::interval::Interval>,
     ) -> JoinHandle<()> {
+        let mut interval = interval.into();
         let token_clone = self.metrics_token.clone();
         tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = tokio::time::sleep(metrics_report_duration) => {
+                    _ = interval.tick() => {
                         let metrics = self.internal_metrics.get();
                         INTERNAL_METRICS.monitor.store(Arc::new((Instant::now().into_std(), metrics)));
                     }

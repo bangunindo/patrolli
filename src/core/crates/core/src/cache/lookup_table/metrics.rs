@@ -315,14 +315,15 @@ pub fn snapshot(cache: &Cache) -> Vec<LookupTableMetrics> {
 /// Publishes the lookup-table snapshots until `shutdown` fires.
 pub fn spawn_metrics_reporter(
     cache: Cache,
-    interval: Duration,
+    interval: impl Into<crate::common::interval::Interval>,
     shutdown: CancellationToken,
 ) -> JoinHandle<()> {
+    let mut interval = interval.into();
     tokio::spawn(async move {
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => return,
-                _ = tokio::time::sleep(interval) => {
+                _ = interval.tick() => {
                     let metrics = snapshot(&cache);
                     INTERNAL_METRICS
                         .lookup_table

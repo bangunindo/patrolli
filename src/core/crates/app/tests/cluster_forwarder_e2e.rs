@@ -614,6 +614,68 @@ async fn links_settled(
     .await
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn standby_and_main_follow_live_process_policies() -> Result<()> {
+    setup::setup_logging();
+    let (db, pool) = setup::setup_db().await;
+    let conn = pool.get().await?;
+    // Longer than eventually's deadline: no second round unless the probe
+    // ticker accepts the new policy. Start a standby without a peer cache.
+    conn.batch_execute(
+        r#"INSERT INTO configs (key, val, last_updated)
+        VALUES ('link_check', '{"interval":120,"timeout":10}', now())"#,
+    )
+    .await?;
+    let ids = [Uuid::now_v7(), Uuid::now_v7()];
+    let mut nodes = start_nodes(&db.url, &pool, &ids).await;
+    let mut standby = Node::start(&db.url, ids[0], "standby");
+    setup::eventually(async || {
+        conn.query_one(
+            "SELECT 1 FROM cluster_standby_nodes WHERE node_id=$1",
+            &[&ids[0]],
+        )
+        .await?;
+        Ok(())
+    })
+    .await;
+    // The row was there before any node started: each of them says that its
+    // own link_check is not the one in effect, and only that one.
+    for node in nodes.iter().chain([&standby]) {
+        let differs = |key: &str| {
+            node.patrolli
+                .stderr_contains(&format!("the stored one applies key={key}"))
+        };
+        assert!(differs("link_check"), "{} kept quiet", node.name);
+        assert!(!differs("heartbeat"), "{} reported a seeded row", node.name);
+    }
+    conn.batch_execute(
+        r#"
+        DELETE FROM cluster_node_links;
+        UPDATE configs SET val = '{"interval":2,"timeout":1}' WHERE key='link_check';
+        UPDATE configs SET val = '{"level":"debug"}' WHERE key='logger';
+    "#,
+    )
+    .await?;
+    setup::eventually(async || {
+        for node in nodes.iter().chain([&standby]) {
+            if !node.patrolli.stderr_contains("logger config applied") {
+                bail!("waiting for {} to reload logging", node.name);
+            }
+        }
+        let rows = links(&pool).await?;
+        if rows.len() != 2 || rows.iter().any(|row| row.status != "ok") {
+            bail!("waiting for both links: {rows:?}");
+        }
+        Ok(())
+    })
+    .await;
+    standby.patrolli.stop().await;
+    for node in &mut nodes {
+        node.patrolli.stop().await;
+    }
+    Ok(())
+}
+
 // The production case the link check is for: a node that is up and
 // heartbeating, whose inter-node port no peer can connect to. The closed port
 // here is one node-3 advertises and nothing listens on.

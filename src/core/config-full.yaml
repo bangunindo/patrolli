@@ -13,12 +13,44 @@
 # PostgreSQL and is hot-reloaded from there.
 #
 # In local mode, replace the complete file and send SIGHUP (kill -HUP <pid>)
-# to reread the original --config path. Everything except `global` can change.
-# A change to `global` requires a restart and rejects the whole reload. Invalid
+# to reread the original --config path. In `global`, internal_metrics_interval
+# and logger.{level,modules,disable_throttle} reload live. Other global changes
+# require a restart and reject the whole reload. All other sections reload. Invalid
 # YAML, validation errors and processor cycles also leave the pipeline running
 # on its previous config. Check the log for "configuration reload complete",
 # "unchanged", "rejected" or "partially applied". After a runtime failure,
 # correct the file and send SIGHUP again to reconcile the running workers.
+#
+# Backend mode seeds missing `configs` rows from the first node's YAML. Once
+# seeded, edit the JSONB `val` in PostgreSQL; restarting with different YAML
+# does not overwrite a row: the node logs "config file value differs from the
+# stored config" with the key, and uses the row. So the YAML keys behind these
+# rows (internal_metrics_interval, logger.{level,modules,disable_throttle},
+# backend.watcher_interval, api.auth.local.*_token_ttl, cluster.heartbeat_*,
+# inter_node.link_check) only seed, and logger.level is cluster-wide once the
+# node has read its row. Logger YAML also controls startup logging. If nodes
+# differ, pre-seed the desired policies or start the intended source first.
+# Only API-enabled nodes seed and apply `auth`. Keys and defaults:
+#
+#   logger:     {"level":"info","modules":[],"disable_throttle":false}
+#   runtime:    {"internal_metrics_interval":1000,"watcher_interval":5}
+#   auth:       {"access_token_ttl":900,"refresh_token_ttl":604800}
+#   link_check: {"interval":15,"timeout":5}
+#   heartbeat:  {"heartbeat_interval":5,"heartbeat_stale_after":20,"heartbeat_timeout":60}
+#
+# All times are positive seconds except internal_metrics_interval (positive ms).
+# Token TTLs affect newly issued tokens only. Each process checks the first four
+# rows every watcher_interval (at most 5s between polls, even on standby).
+# Missing or invalid rows at runtime (including `cluster` and `monitor`) log
+# an error and retain their last valid values until a valid row returns. Invalid
+# rows at startup prevent startup. For example, to enable debug output:
+#   UPDATE configs SET val = val || '{"level":"debug"}', last_updated = now()
+#   WHERE key = 'logger';
+#
+# Change heartbeat settings only after upgrading all cluster nodes. Each node
+# reads the row on its next heartbeat. The stale and expiry thresholds written
+# with a heartbeat apply until the next one, even if the policy changes or
+# the node stops. A long interval can therefore delay adoption of a shorter one.
 #
 # IDs are UUIDs and must be unique within their kind. Item.processors and
 # Sink.inputs are wired by ID — change an ID and update every reference.
@@ -244,7 +276,8 @@ global:
   #         tls:
   #           ca_cert_path: /etc/patrolli/oidc-ca.crt
   #           # insecure_skip_verify: false
-  #   # Per-node settings. The cluster-wide balancing policy is not set here: it
+  #   # Node identity and network settings, plus seeds for heartbeat and link_check.
+  #   # The cluster-wide balancing policy is not set here: it
   #   # lives in the database under `configs.cluster` and the leader re-reads it
   #   # every tick. Its one knob, `max_active_nodes`, caps how many live nodes
   #   # carry hosts (0, the default, means all); the rest stay empty as spares.

@@ -85,7 +85,8 @@ it); run one in release with `cargo test --release --test <name> -- --ignored --
 
 - **local mode** (`local_run`): the whole config — listeners, hosts, endpoints, items, processors,
   sinks, lookup tables — comes from the YAML file. SIGHUP rereads the original `--config`
-  path (`crates/app/src/local`); a changed `global` rejects the reload and requires a restart.
+  path (`crates/app/src/local`); `global.internal_metrics_interval` and
+  `global.logger.{level,modules,disable_throttle}` reload live. Other global changes reject the reload.
   The controller diffs validated snapshots by UUID, prepares routes and exporters before
   publication and reconciles live worker membership on retry after a partial handover.
 - **backend mode** (`backend_run`): only `global` is read from disk. Everything else lives in
@@ -158,6 +159,16 @@ monitor::WorkerGroup   (snmp, snmp_walk, prometheus_scrape,         │
 
 ## Cluster (backend mode)
 
+- `cluster::dynamic_config` seeds missing `configs` rows from YAML (a row already there wins,
+  and a node whose YAML differs logs one `info` per key at startup), then reads `runtime`,
+  `link_check`, `logger` and `auth` on every process, including standbys, at the watcher interval
+  capped at 5s. Only API-enabled processes seed and apply `auth`. Role and epoch changes wake
+  the inventory watcher independently of its poll interval. Bad edits retain the last good row.
+  Local reload uses the same logging filter and
+  `common::interval::Interval` reporters. Token lifetimes are snapshotted once per issuance.
+  `NodeLock` reads `heartbeat` in each heartbeat transaction. Each heartbeat carries its own
+  stale/expiry thresholds so a faster policy cannot expire a peer still on its previous interval.
+  NULL thresholds on legacy rows fall back to YAML.
 - `cluster::node_lock` arbitrates roles via Postgres advisory locks (`db::AdvisoryLock`). A node is
   `Leader`, `Main`, `Standby`, or `LostConnection` (`NodeStateType`); `is_main()` gates whether the
   node runs workers.
@@ -229,7 +240,7 @@ parameters a node can answer: ordered by `item_id`, filters on what the cached
 - **Internal metrics**: each subsystem keeps an `InternalMetrics` struct of `Atomic*` counters, a
   `get()` that snapshots it into a `common::internal_metrics::*` type, and a `spawn_metrics_reporter`
   task that stores the snapshot into the global `INTERNAL_METRICS` (`ArcSwap`) on
-  `global.internal_metrics_interval`. The `internal_metrics` listener (one report per node, told
+  the live internal metrics interval. The `internal_metrics` listener (one report per node, told
   apart by the scope's `patrolli.node.id`) and the Prometheus endpoint both read from there. Follow
   this shape when adding a subsystem.
 - **Config validation**: every `config::*` type implements `validate(&mut self)` that normalizes
@@ -434,7 +445,7 @@ event fields and span fields as attributes.
 - **`log`-crate records** (rdkafka, fjall, rustls, tokio-postgres, refinery, …) reach the layer
   under tracing-log's placeholder target `log`; export matches and records them on
   `normalized_metadata()`. `log`'s max level is a separate global: `init_logging` derives it from
-  the filters' `max_level_hint` (so every filter must report one — see `NoLevelBound` in
+  the filters' `max_level_hint` (so every filter must report one — see `Logging` in
   `main.rs`), and registrations move it along in `rebuild_interest`.
 - **Feedback loops.** The listener excludes its own module. Warnings from the path it sends
   through (`patrolli_listener`, the destination sink) can still come back through it. The bounded

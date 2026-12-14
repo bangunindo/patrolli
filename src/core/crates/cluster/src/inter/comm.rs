@@ -638,24 +638,28 @@ impl InterComm {
 
     pub async fn spawn_metrics_reporter(
         self: &Arc<Self>,
-        metrics_report_duration: Duration,
+        interval: impl Into<patrolli::common::interval::Interval>,
     ) -> JoinHandle<()> {
+        let mut interval = interval.into();
         let this = self.clone();
         tokio::spawn(async move {
-            let mut n = Instant::now();
+            // Shutdown must not wait for a potentially long reporting period.
+            let disconnected = async {
+                while !this.forward_receiver.is_disconnected() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
+            tokio::pin!(disconnected);
             loop {
-                if this.forward_receiver.is_disconnected() {
-                    break;
+                tokio::select! {
+                    _ = &mut disconnected => return,
+                    _ = interval.tick() => {}
                 }
-                if n.elapsed() >= metrics_report_duration {
-                    this.retain_live_peers().await;
-                    let metrics = this.internal_metrics.get();
-                    INTERNAL_METRICS
-                        .forwarder
-                        .store(Arc::new((Instant::now(), metrics)));
-                    n = Instant::now();
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                this.retain_live_peers().await;
+                let metrics = this.internal_metrics.get();
+                INTERNAL_METRICS
+                    .forwarder
+                    .store(Arc::new((Instant::now(), metrics)));
             }
         })
     }
@@ -904,7 +908,7 @@ impl InterCommServer {
         conf_cache: cache::Cache,
         processor_sender: SenderChannel<&'static str, payload::ProcessorPayload>,
         conf: &config::cluster::Grpc,
-        metrics_report_duration: Duration,
+        interval: impl Into<patrolli::common::interval::Interval>,
         shutdown: CancellationToken,
     ) -> Result<InterCommService> {
         let bearer = Bearer::new(conf.bearer.as_deref())?;
@@ -912,19 +916,16 @@ impl InterCommServer {
         {
             let metrics = metrics.clone();
             let shutdown = shutdown.clone();
+            let mut interval = interval.into();
             tokio::spawn(async move {
-                let mut n = Instant::now();
                 loop {
-                    if shutdown.is_cancelled() {
-                        break;
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = interval.tick() => {}
                     }
-                    if n.elapsed() >= metrics_report_duration {
-                        INTERNAL_METRICS
-                            .forwarder_server
-                            .store(Arc::new((Instant::now(), metrics.get())));
-                        n = Instant::now();
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    INTERNAL_METRICS
+                        .forwarder_server
+                        .store(Arc::new((Instant::now(), metrics.get())));
                 }
             });
         }

@@ -17,6 +17,8 @@ use patrolli::config::{LocalFileConfig, item};
 use tracing::warn;
 
 pub struct Runtime<'a> {
+    pub logging: crate::Logging,
+    pub metrics_tx: tokio::sync::watch::Sender<std::time::Duration>,
     pub cache: &'a Cache,
     pub listeners: &'a patrolli_listener::WorkerGroup,
     pub monitors: &'a patrolli_monitor::WorkerGroup,

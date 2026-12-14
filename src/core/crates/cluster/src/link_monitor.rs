@@ -15,13 +15,13 @@
 use crate::NodeState;
 use crate::inter::{InterComm, LinkProbe};
 use anyhow::{Context, Result};
+use patrolli::config::cluster::LinkCheck;
 use patrolli::db::Pool;
 use patrolli::db::schema::{ClusterNodeLinks, LinkStatus};
 use rustc_hash::FxHashMap;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query};
 use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::time::{self, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
@@ -32,10 +32,7 @@ pub struct LinkMonitor {
     pub db_pool: Pool,
     pub node_lock: Arc<NodeState>,
     pub inter_comm: Arc<InterComm>,
-    /// Between two rounds, `cluster.inter_node.link_check.interval`.
-    pub interval: Duration,
-    /// For one probe, `cluster.inter_node.link_check.timeout`.
-    pub timeout: Duration,
+    pub policy: tokio::sync::watch::Receiver<LinkCheck>,
     pub token: CancellationToken,
 }
 
@@ -52,14 +49,20 @@ impl LinkMonitor {
     /// Runs until the token is cancelled. Probes only while this node is main:
     /// a standby has no peers, and without the database there is nowhere to
     /// write.
-    pub async fn run(self) {
-        let mut ticker = time::interval(self.interval);
+    pub async fn run(mut self) {
+        let mut ticker = time::interval(self.policy.borrow_and_update().interval);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         // what each peer's last probe found, for the log
         let mut seen = FxHashMap::default();
         loop {
             tokio::select! {
                 _ = self.token.cancelled() => break,
+                Ok(()) = self.policy.changed() => {
+                    let period = self.policy.borrow_and_update().interval;
+                    ticker = time::interval_at(time::Instant::now() + period, period);
+                    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+                    continue;
+                }
                 _ = ticker.tick() => {}
             }
             let Some(epoch) = self.node_lock.main_epoch() else {
@@ -75,7 +78,8 @@ impl LinkMonitor {
 
     /// One round of the main term `epoch`.
     async fn round(&self, epoch: u64, seen: &mut FxHashMap<Uuid, LinkStatus>) {
-        let probes = self.inter_comm.probe_links(self.timeout).await;
+        let timeout = self.policy.borrow().timeout;
+        let probes = self.inter_comm.probe_links(timeout).await;
         // The probes took up to `timeout`. A node that stopped being main
         // meanwhile (or lost the lock and has it back, with its peers closed
         // in between) has nothing to say about links it no longer holds.

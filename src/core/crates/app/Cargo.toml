@@ -12,6 +12,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+arc-swap.workspace = true
 patrolli.workspace = true
 patrolli-api = { path = "../api" }
 patrolli-cluster.workspace = true
@@ -58,7 +59,6 @@ mem-profile = [
 ]
 
 [dev-dependencies]
-arc-swap.workspace = true
 arrow.workspace = true
 async-trait.workspace = true
 bytes.workspace = true

@@ -146,14 +146,15 @@ impl Drop for Client {
 /// Publishes the pool snapshot every `interval` until `shutdown` fires.
 pub fn spawn_metrics_reporter(
     pool: Pool,
-    interval: Duration,
+    interval: impl Into<crate::common::interval::Interval>,
     shutdown: CancellationToken,
 ) -> JoinHandle<()> {
+    let mut interval = interval.into();
     tokio::spawn(async move {
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => return,
-                _ = tokio::time::sleep(interval) => {
+                _ = interval.tick() => {
                     INTERNAL_METRICS
                         .db_pool
                         .store(Arc::new((Instant::now(), pool.snapshot())));

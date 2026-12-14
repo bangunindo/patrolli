@@ -130,7 +130,7 @@ impl Resolve for Router {
 pub fn spawn(
     cache: Arc<Dns>,
     config: &DnsConfig,
-    metrics_interval: Duration,
+    metrics_interval: impl Into<patrolli::common::interval::Interval>,
     token: CancellationToken,
 ) -> Result<JoinHandle<()>> {
     let limits = Limits::of(config);
@@ -208,7 +208,7 @@ pub fn spawn(
         metrics.clone(),
         forwarders,
         max_inflight,
-        metrics_interval,
+        metrics_interval.into(),
         token.clone(),
     );
     Ok(tokio::spawn(
@@ -274,13 +274,13 @@ async fn report(
     metrics: Arc<Metrics>,
     forwarders: Vec<Arc<Forwarder>>,
     max_inflight: usize,
-    interval: Duration,
+    mut interval: patrolli::common::interval::Interval,
     token: CancellationToken,
 ) {
     loop {
         tokio::select! {
             _ = token.cancelled() => return,
-            _ = tokio::time::sleep(interval) => {}
+            _ = interval.tick() => {}
         }
         let mut snapshot = cache.snapshot();
         snapshot.inflight = metrics.inflight.load(Ordering::Relaxed);

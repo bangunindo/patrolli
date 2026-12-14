@@ -15,21 +15,28 @@ use uuid::Uuid;
 pub(super) fn check_global(old: &Global, new: &Global) -> Result<()> {
     macro_rules! startup_only {
         ($($field:ident),+) => {
-            let Global { backend, $($field),+ } = new;
+            let Global { backend, logger: _, internal_metrics_interval: _, $($field),+ } = new;
             ensure!(backend.is_none(), "global.backend requires a restart");
             $(ensure!(old.$field == *$field, concat!("global.", stringify!($field), " requires a restart"));)+
         };
     }
     startup_only!(
         disk_channel,
-        internal_metrics_interval,
         shutdown_timeout,
-        logger,
         processor,
         mib,
         dns,
         prometheus
     );
+    macro_rules! static_logger {
+        ($($field:ident),+) => {
+            let patrolli::config::global::Logger {
+                level: _, modules: _, disable_throttle: _, $($field),+
+            } = &new.logger;
+            $(ensure!(old.logger.$field == *$field, concat!("global.logger.", stringify!($field), " requires a restart"));)+
+        };
+    }
+    static_logger!(output, format, print_trace, disable_color);
     Ok(())
 }
 
@@ -75,6 +82,8 @@ pub(super) struct Diff<'a> {
     pub graph: bool,
     pub tables: bool,
     pub monitor: bool,
+    pub logger: bool,
+    pub metrics_interval: bool,
 }
 
 impl<'a> Diff<'a> {
@@ -90,11 +99,16 @@ impl<'a> Diff<'a> {
             sinks,
             tables: Changes::between(&old.lookup_tables, &new.lookup_tables, |t| t.id).changed(),
             monitor: old.monitor != new.monitor,
+            logger: old.global.logger != new.global.logger,
+            metrics_interval: old.global.internal_metrics_interval
+                != new.global.internal_metrics_interval,
         }
     }
 
     pub fn changed(&self) -> bool {
         self.graph
+            || self.logger
+            || self.metrics_interval
             || self.tables
             || self.monitor
             || self.hosts.changed()

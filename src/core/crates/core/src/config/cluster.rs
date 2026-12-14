@@ -92,7 +92,7 @@ impl InterNode {
 
 /// How a main node checks that it can reach each peer's inter-node gRPC port
 /// (`cluster_node_links`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LinkCheck {
     /// Between two rounds, one probe per peer.
@@ -115,6 +115,10 @@ impl Default for LinkCheck {
 impl LinkCheck {
     pub fn validate(&self) -> Result<()> {
         // a zero timeout fails every probe before it starts
+        anyhow::ensure!(
+            self.interval.as_secs() <= u64::from(u32::MAX),
+            "link check interval too large"
+        );
         anyhow::ensure!(
             !self.timeout.is_zero(),
             "cluster.inter_node.link_check.timeout must be at least 1 second"
@@ -172,7 +176,42 @@ pub struct Cluster {
 }
 
 impl Cluster {
+    pub fn heartbeat(&self) -> Heartbeat {
+        Heartbeat {
+            heartbeat_interval: self.heartbeat_interval,
+            heartbeat_stale_after: self.heartbeat_stale_after,
+            heartbeat_timeout: self.heartbeat_timeout,
+        }
+    }
+
     pub fn validate(&mut self) -> Result<()> {
+        let mut heartbeat = self.heartbeat();
+        heartbeat.validate()?;
+        self.heartbeat_stale_after = heartbeat.heartbeat_stale_after;
+        self.metadata.validate()?;
+        self.inter_node.validate()?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Heartbeat {
+    #[serde(with = "crate::common::serde::duration_seconds")]
+    pub heartbeat_interval: Duration,
+    #[serde(with = "crate::common::serde::duration_seconds")]
+    pub heartbeat_stale_after: Duration,
+    #[serde(with = "crate::common::serde::duration_seconds")]
+    pub heartbeat_timeout: Duration,
+}
+
+impl Heartbeat {
+    pub fn validate(&mut self) -> Result<()> {
+        // Bound both the timer and PostgreSQL's make_interval arithmetic.
+        anyhow::ensure!(
+            self.heartbeat_timeout.as_secs() <= u64::from(u32::MAX),
+            "heartbeat timeout too large"
+        );
         // a zero period panics in the heartbeat ticker
         anyhow::ensure!(
             !self.heartbeat_interval.is_zero(),
@@ -197,8 +236,6 @@ impl Cluster {
         );
         // an expired node is never live: its hosts leave before it is deleted
         self.heartbeat_stale_after = self.heartbeat_stale_after.min(self.heartbeat_timeout);
-        self.metadata.validate()?;
-        self.inter_node.validate()?;
         Ok(())
     }
 }
@@ -310,6 +347,50 @@ impl Default for LocalAuth {
             access_token_ttl: Duration::from_secs(15 * 60),
             refresh_token_ttl: Duration::from_secs(7 * 24 * 60 * 60),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenPolicy {
+    #[serde(with = "crate::common::serde::duration_seconds")]
+    pub access_token_ttl: Duration,
+    #[serde(with = "crate::common::serde::duration_seconds")]
+    pub refresh_token_ttl: Duration,
+}
+
+impl TokenPolicy {
+    pub fn validate(&self) -> Result<()> {
+        for ttl in [self.access_token_ttl, self.refresh_token_ttl] {
+            anyhow::ensure!(
+                (1..=u32::MAX as u64).contains(&ttl.as_secs()),
+                "token TTL must be between 1 and 4294967295 seconds"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimePolicy {
+    #[serde(with = "crate::common::serde::duration_millis")]
+    pub internal_metrics_interval: Duration,
+    #[serde(with = "crate::common::serde::duration_seconds")]
+    pub watcher_interval: Duration,
+}
+
+impl RuntimePolicy {
+    pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.internal_metrics_interval.is_zero(),
+            "internal_metrics_interval must be positive"
+        );
+        anyhow::ensure!(
+            (1..=u32::MAX as u64).contains(&self.watcher_interval.as_secs()),
+            "watcher_interval must be between 1 and 4294967295 seconds"
+        );
+        Ok(())
     }
 }
 

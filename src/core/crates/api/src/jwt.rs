@@ -14,7 +14,9 @@ use axum::{
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use chrono::{DateTime, Duration, Utc};
+#[cfg(test)]
+use chrono::Duration;
+use chrono::Utc;
 use deadpool_postgres::GenericClient;
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::jwk::{AlgorithmParameters, JwkSet, PublicKeyUse};
@@ -30,7 +32,7 @@ use uuid::Uuid;
 use crate::error::ApiResultExt;
 use crate::response::ResponseError;
 use crate::state::AppState;
-use patrolli::config::cluster::OidcAuth;
+use patrolli::config::cluster::{OidcAuth, TokenPolicy};
 use patrolli::db::schema::{AdmStatus, RefreshTokens, Users};
 
 /// Bytes of entropy, before base64 encoding.
@@ -265,8 +267,7 @@ impl Oidc {
 
 pub struct Jwt {
     issuer: String,
-    access_ttl: Duration,
-    refresh_ttl: Duration,
+    lifetimes: arc_swap::ArcSwap<TokenPolicy>,
     encoding: EncodingKey,
     decoding: DecodingKey,
     oidc: Option<Oidc>,
@@ -300,39 +301,56 @@ impl Jwt {
         access_ttl: std::time::Duration,
         refresh_ttl: std::time::Duration,
     ) -> anyhow::Result<Self> {
+        let policy = TokenPolicy {
+            access_token_ttl: access_ttl,
+            refresh_token_ttl: refresh_ttl,
+        };
+        policy.validate()?;
         Ok(Self {
             issuer,
-            access_ttl: Duration::from_std(access_ttl).unwrap_or_else(|_| Duration::minutes(15)),
-            refresh_ttl: Duration::from_std(refresh_ttl).unwrap_or_else(|_| Duration::days(7)),
+            lifetimes: arc_swap::ArcSwap::from_pointee(policy),
             encoding: EncodingKey::from_secret(secret.as_bytes())?,
             decoding: DecodingKey::from_secret(secret.as_bytes())?,
             oidc: None,
         })
     }
 
-    pub fn access_ttl_secs(&self) -> i64 {
-        self.access_ttl.num_seconds()
-    }
-
-    pub fn refresh_expiry(&self) -> DateTime<Utc> {
-        Utc::now() + self.refresh_ttl
+    pub fn apply_policy(&self, policy: TokenPolicy) {
+        self.lifetimes.store(Arc::new(policy));
     }
 
     pub fn sign_access(&self, user_id: Uuid, username: &str) -> Result<String, Error> {
+        self.issue_access(user_id, username).map(|(token, _)| token)
+    }
+
+    pub(crate) fn issue_access(
+        &self,
+        user_id: Uuid,
+        username: &str,
+    ) -> Result<(String, i64), Error> {
+        self.sign_with_policy(user_id, username, **self.lifetimes.load())
+    }
+
+    fn sign_with_policy(
+        &self,
+        user_id: Uuid,
+        username: &str,
+        policy: TokenPolicy,
+    ) -> Result<(String, i64), Error> {
         let now = Utc::now();
+        let expires_in = policy.access_token_ttl.as_secs() as i64;
         let claims = Claims {
             sub: user_id.to_string(),
             iss: self.issuer.clone(),
             iat: now.timestamp(),
-            exp: (now + self.access_ttl).timestamp(),
+            exp: now.timestamp() + expires_in,
             preferred_username: username.to_string(),
         };
 
-        Ok(jsonwebtoken::encode(
-            &Header::new(Algorithm::HS256),
-            &claims,
-            &self.encoding,
-        )?)
+        Ok((
+            jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &self.encoding)?,
+            expires_in,
+        ))
     }
 
     /// `iss` selects the verifier, and with it the key and algorithm. It is read
@@ -412,8 +430,10 @@ pub async fn issue_pair(
     jwt: &Jwt,
     user_id: Uuid,
     username: &str,
-) -> Result<(String, String), Error> {
-    let access = jwt.sign_access(user_id, username)?;
+) -> Result<(String, String, i64), Error> {
+    // One snapshot for both tokens and the response, even across the DB await.
+    let policy = **jwt.lifetimes.load();
+    let (access, expires_in) = jwt.sign_with_policy(user_id, username, policy)?;
     let refresh = B64.encode(rand::random::<[u8; REFRESH_TOKEN_LEN]>());
 
     let (sql, values) = DbQuery::insert()
@@ -426,12 +446,12 @@ pub async fn issue_pair(
         .values([
             Expr::cust_with_values("digest($1, 'sha256')", [refresh.clone()]),
             user_id.into(),
-            jwt.refresh_expiry().into(),
+            (Utc::now() + policy.refresh_token_ttl).into(),
         ])?
         .build_postgres(PostgresQueryBuilder);
     client.execute(sql.as_str(), &values.as_params()).await?;
 
-    Ok((access, refresh))
+    Ok((access, refresh, expires_in))
 }
 
 /// Tokens arrive only as `Authorization: Bearer`

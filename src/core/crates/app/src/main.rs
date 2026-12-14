@@ -11,7 +11,7 @@ use patrolli::chan::new as new_channel;
 use patrolli::common::internal_metrics::INTERNAL_METRICS;
 use patrolli::common::log_export::{self, LOG_EXPORT};
 use patrolli::common::shutdown::{Shutdown, join_step};
-use patrolli::config::global::{Format, Logger};
+use patrolli::config::global::{Format, Logger, LoggingPolicy};
 use patrolli::{cache, chan, common, config, db};
 use patrolli_api as api;
 use std::fs::OpenOptions;
@@ -23,9 +23,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio_postgres_rustls::MakeRustlsConnect;
 use tokio_util::sync::CancellationToken;
 use tracing::subscriber::Interest;
-use tracing::{Event, Metadata, Subscriber, error, info, span, warn};
+use tracing::{Event, Metadata, Subscriber, error, info, warn};
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_subscriber::filter::{FilterExt, LevelFilter, Targets};
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
 use tracing_subscriber::layer::{Context as FilterContext, Filter, Layer};
 use tracing_subscriber::prelude::*;
@@ -385,7 +385,7 @@ const DNS_TARGETS: [&str; 4] = [
     "patrolli_dns",
 ];
 
-pub fn init_logging(config: &Logger) -> WorkerGuard {
+fn init_logging(config: &Logger) -> (WorkerGuard, Logging) {
     let (non_blocking, guard) = match config.output.as_str() {
         "stdout" => tracing_appender::non_blocking(io::stdout()),
         "stderr" => tracing_appender::non_blocking(io::stderr()),
@@ -399,28 +399,71 @@ pub fn init_logging(config: &Logger) -> WorkerGuard {
             tracing_appender::non_blocking(file)
         }
     };
-    let mut targets = Targets::default()
-        .with_target("patrolli", config.level)
-        // suppression summaries emitted by the throttle layer below
-        .with_target("tracing_throttle::summary", LevelFilter::WARN);
-    for module in &config.modules {
-        targets = targets.with_target(&module.name, module.level);
+    let filter = Logging::new(&config.policy());
+    let handle = filter.clone();
+    let registry = tracing_subscriber::registry();
+    match config.format {
+        Format::Json => {
+            let layer = tracing_subscriber::fmt::layer()
+                .with_writer(non_blocking)
+                .with_timer(LocalTimer)
+                .json()
+                .with_filter(filter);
+            registry.with(layer).with(export_layer()).init();
+        }
+        Format::Text => {
+            let mut layer = tracing_subscriber::fmt::layer()
+                .with_writer(non_blocking)
+                .with_timer(LocalTimer);
+            if config.disable_color {
+                layer = layer.with_ansi(false);
+            }
+            let layer = layer.with_filter(filter);
+            registry.with(layer).with(export_layer()).init();
+        }
     }
-    // The resolver logs routine misses at `warn` (thousands per cold batch),
-    // so its crates stay at `error` unless `modules` names them.
-    for dns_crate in DNS_TARGETS {
-        if !config.modules.iter().any(|module| module.name == dns_crate) {
-            match dns_crate {
-                "patrolli_dns" => {
-                    targets = targets.with_target(dns_crate, LevelFilter::INFO);
-                }
-                _ => {
-                    targets = targets.with_target(dns_crate, LevelFilter::ERROR);
+    (guard, handle)
+}
+
+struct OutputPolicy {
+    targets: Targets,
+    disable_throttle: bool,
+}
+
+impl OutputPolicy {
+    fn new(config: &LoggingPolicy) -> Self {
+        let mut targets = Targets::default()
+            .with_target("patrolli", config.level)
+            // suppression summaries emitted by the throttle layer below
+            .with_target("tracing_throttle::summary", LevelFilter::WARN);
+        for module in &config.modules {
+            targets = targets.with_target(&module.name, module.level);
+        }
+        // The resolver logs routine misses at `warn` (thousands per cold batch),
+        // so its crates stay at `error` unless `modules` names them.
+        for dns_crate in DNS_TARGETS {
+            if !config.modules.iter().any(|module| module.name == dns_crate) {
+                match dns_crate {
+                    "patrolli_dns" => {
+                        targets = targets.with_target(dns_crate, LevelFilter::INFO);
+                    }
+                    _ => {
+                        targets = targets.with_target(dns_crate, LevelFilter::ERROR);
+                    }
                 }
             }
         }
-    }
 
+        Self {
+            targets,
+            disable_throttle: config.disable_throttle,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Logging {
+    policy: Arc<arc_swap::ArcSwap<OutputPolicy>>,
     // Rate-limit repeated identical events (same level/target/message/fields)
     // so hot paths can log failures unconditionally. `error`, `request_id` and
     // `stats` are excluded from signatures: their values vary per occurrence
@@ -445,37 +488,22 @@ pub fn init_logging(config: &Logger) -> WorkerGuard {
     // is a constant ~480 bytes that never looks at the retained strings, and
     // selecting it *replaces* this count cap instead of adding to it.
     //
-    // `logger.disable_throttle` turns the layer off entirely, for when every
-    // occurrence of an event must be seen (debugging a burst, or a capture fed
-    // to an external aggregator that does its own deduplication). `None` filters
-    // nothing, so the cost is that a hot path logging unconditionally is no
-    // longer bounded. It covers this output only: log export has its own
-    // throttle, see `export_layer`.
-    let throttle = NoLevelBound((!config.disable_throttle).then(|| build_throttle(true)));
-    let filter = targets.and(throttle);
+    // Bypass rather than recreate it: one summary emitter for the process.
+    throttle: Arc<TracingRateLimitLayer>,
+}
 
-    let registry = tracing_subscriber::registry();
-    match config.format {
-        Format::Json => {
-            let layer = tracing_subscriber::fmt::layer()
-                .with_writer(non_blocking)
-                .with_timer(LocalTimer)
-                .json()
-                .with_filter(filter);
-            registry.with(layer).with(export_layer()).init();
-        }
-        Format::Text => {
-            let mut layer = tracing_subscriber::fmt::layer()
-                .with_writer(non_blocking)
-                .with_timer(LocalTimer);
-            if config.disable_color {
-                layer = layer.with_ansi(false);
-            }
-            let layer = layer.with_filter(filter);
-            registry.with(layer).with(export_layer()).init();
+impl Logging {
+    fn new(policy: &LoggingPolicy) -> Self {
+        Self {
+            policy: Arc::new(arc_swap::ArcSwap::from_pointee(OutputPolicy::new(policy))),
+            throttle: Arc::new(build_throttle(true)),
         }
     }
-    guard
+
+    fn apply(&self, policy: OutputPolicy) {
+        self.policy.store(Arc::new(policy));
+        log_export::rebuild_interest();
+    }
 }
 
 /// Added after the fmt layer so it runs second: stdout is never delayed by
@@ -496,44 +524,42 @@ where
         .with_filter(log_export::filter(LOG_EXPORT.clone()))
 }
 
-/// Passes every call through to `F` but reports no level bound.
-///
-/// The throttle limits rates, not levels, yet has no `max_level_hint` (and
-/// neither has a `None` `Option` filter), while `and` keeps the *lower* of its
-/// two hints, with `None` below every level. One missing hint therefore erases
-/// the whole stack's: `LevelFilter::current()` becomes TRACE, `init` copies it
-/// into `log`'s max level, and every `log::trace!` from a `log`-based crate
-/// walks every layer's filter before being dropped. rdkafka logs one per
-/// delivered message. Reporting TRACE lets `and` keep the other side's hint.
-struct NoLevelBound<F>(F);
-
-impl<S, F: Filter<S>> Filter<S> for NoLevelBound<F> {
+// Keep the targets' level hint: the throttle limits rates, not levels. Losing
+// this hint makes every log::trace! (e.g. per rdkafka delivery) hit the stack.
+impl<S: Subscriber + for<'a> LookupSpan<'a>> Filter<S> for Logging {
     fn enabled(&self, meta: &Metadata<'_>, cx: &FilterContext<'_, S>) -> bool {
-        self.0.enabled(meta, cx)
+        Filter::enabled(&self.policy.load().targets, meta, cx)
     }
     fn callsite_enabled(&self, meta: &'static Metadata<'static>) -> Interest {
-        self.0.callsite_enabled(meta)
+        // The throttle decides per event. `always` would let tracing skip
+        // the per-layer enabled pass that resets its filter map.
+        if Filter::<S>::callsite_enabled(&self.policy.load().targets, meta).is_never() {
+            Interest::never()
+        } else {
+            Interest::sometimes()
+        }
     }
     fn event_enabled(&self, event: &Event<'_>, cx: &FilterContext<'_, S>) -> bool {
-        self.0.event_enabled(event, cx)
+        self.policy.load().disable_throttle || Filter::event_enabled(&*self.throttle, event, cx)
     }
     fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(LevelFilter::TRACE)
+        Filter::<S>::max_level_hint(&self.policy.load().targets)
     }
-    fn on_new_span(&self, attrs: &span::Attributes<'_>, id: &span::Id, cx: FilterContext<'_, S>) {
-        self.0.on_new_span(attrs, id, cx)
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        id: &tracing::span::Id,
+        cx: FilterContext<'_, S>,
+    ) {
+        Filter::on_new_span(&*self.throttle, attrs, id, cx)
     }
-    fn on_record(&self, id: &span::Id, values: &span::Record<'_>, cx: FilterContext<'_, S>) {
-        self.0.on_record(id, values, cx)
-    }
-    fn on_enter(&self, id: &span::Id, cx: FilterContext<'_, S>) {
-        self.0.on_enter(id, cx)
-    }
-    fn on_exit(&self, id: &span::Id, cx: FilterContext<'_, S>) {
-        self.0.on_exit(id, cx)
-    }
-    fn on_close(&self, id: span::Id, cx: FilterContext<'_, S>) {
-        self.0.on_close(id, cx)
+    fn on_record(
+        &self,
+        id: &tracing::span::Id,
+        values: &tracing::span::Record<'_>,
+        cx: FilterContext<'_, S>,
+    ) {
+        Filter::on_record(&*self.throttle, id, values, cx)
     }
 }
 
@@ -582,11 +608,13 @@ async fn init_mib(conf: &config::global::MibConfig) {
     }
 }
 
-async fn local_run(path: String, conf_content: String) -> Result<()> {
+async fn local_run(path: String, conf_content: String, logging: Logging) -> Result<()> {
     let hup = signal(SignalKind::hangup()).context("install SIGHUP handler")?;
     let mut local_conf: config::LocalFileConfig = serde_yaml_ng::from_str(&conf_content)?;
     drop(conf_content);
     local_conf.validate()?;
+    let (metrics_tx, metrics) =
+        common::interval::Interval::channel(local_conf.global.internal_metrics_interval);
     let shutdown = setup_shutdown(local_conf.global.shutdown_timeout);
     let token = shutdown.token();
     let prometheus_server = local_conf
@@ -608,7 +636,7 @@ async fn local_run(path: String, conf_content: String) -> Result<()> {
     let dns_resolver = patrolli_dns::spawn(
         config_cache.dns.clone(),
         &local_conf.global.dns,
-        local_conf.global.internal_metrics_interval,
+        metrics.clone(),
         token.clone(),
     )?;
     // loads every file-backed lookup table before the pipeline starts, so no
@@ -618,17 +646,13 @@ async fn local_run(path: String, conf_content: String) -> Result<()> {
         cache::lookup_table::loader::spawn_reloader(config_cache.clone(), token.clone());
     let lookup_reporter = cache::lookup_table::metrics::spawn_metrics_reporter(
         config_cache.clone(),
-        local_conf.global.internal_metrics_interval,
+        metrics.clone(),
         token.clone(),
     );
-    let (processor_admin, processor_send) = new_channel(
-        local_conf.global.internal_metrics_interval,
-        INTERNAL_METRICS.processor_channel.clone(),
-    );
-    let (sink_admin, sink_send) = new_channel(
-        local_conf.global.internal_metrics_interval,
-        INTERNAL_METRICS.sink_channel.clone(),
-    );
+    let (processor_admin, processor_send) =
+        new_channel(metrics.clone(), INTERNAL_METRICS.processor_channel.clone());
+    let (sink_admin, sink_send) =
+        new_channel(metrics.clone(), INTERNAL_METRICS.sink_channel.clone());
     let mut processors = patrolli_processor::WorkerGroup::new(
         sink_send,
         processor_admin
@@ -651,23 +675,18 @@ async fn local_run(path: String, conf_content: String) -> Result<()> {
         config_cache.clone(),
     );
     let sinks = patrolli_sink::WorkerGroup::new(sink_admin);
-    let sink_reporter = sinks
-        .clone()
-        .spawn_metrics_reporter(local_conf.global.internal_metrics_interval)
-        .await;
+    let sink_reporter = sinks.clone().spawn_metrics_reporter(metrics.clone()).await;
     let monitor_reporter = monitors
         .clone()
-        .spawn_metrics_reporter(local_conf.global.internal_metrics_interval)
+        .spawn_metrics_reporter(metrics.clone())
         .await;
     let listener_reporter = listeners
         .clone()
-        .spawn_metrics_reporter(local_conf.global.internal_metrics_interval)
+        .spawn_metrics_reporter(metrics.clone())
         .await;
     let sink_supervisor = sinks.clone().spawn_supervisor();
     let listener_supervisor = listeners.clone().spawn_supervisor();
-    processors
-        .spawn_metrics_reporter(local_conf.global.internal_metrics_interval)
-        .await;
+    processors.spawn_metrics_reporter(metrics).await;
     for sink in &local_conf.sinks {
         sinks.add(sink.clone()).await?;
     }
@@ -686,6 +705,8 @@ async fn local_run(path: String, conf_content: String) -> Result<()> {
         "startup complete"
     );
     local::Runtime {
+        logging,
+        metrics_tx,
         cache: &config_cache,
         listeners: &listeners,
         monitors: &monitors,
@@ -724,7 +745,7 @@ async fn local_run(path: String, conf_content: String) -> Result<()> {
     Ok(())
 }
 
-async fn backend_run(global_conf: config::global::Global) -> Result<()> {
+async fn backend_run(global_conf: config::global::Global, logging: Logging) -> Result<()> {
     let backend_conf = global_conf.backend.clone().unwrap();
     let api_conf = backend_conf.api.clone();
     // Before the database: a missing secret must not get as far as migrations or the
@@ -765,13 +786,26 @@ async fn backend_run(global_conf: config::global::Global) -> Result<()> {
     db::check_server_version(&db_pool, backend_conf.db_skip_version_check).await?;
     db::run_migrations(&db_pool).await?;
     db::reencrypt_secrets(&db_pool, &secret_keys).await?;
+    let jwt = jwt.map(Arc::new);
+    let auth = jwt.clone();
+    let dynamic = patrolli_cluster::dynamic_config::DynamicConfig::load(
+        &db_pool,
+        &global_conf,
+        move |policy| logging.apply(OutputPolicy::new(policy)),
+        move |policy| {
+            if let Some(jwt) = &auth {
+                jwt.apply_policy(policy);
+            }
+        },
+    )
+    .await?;
     let shutdown = setup_shutdown(global_conf.shutdown_timeout);
     let token = shutdown.token();
     // its own token: it reports until the pool closes, past the teardown that uses it
     let db_pool_reporter_token = CancellationToken::new();
     let db_pool_reporter = db::pool::spawn_metrics_reporter(
         db_pool.clone(),
-        global_conf.internal_metrics_interval,
+        dynamic.metrics.clone(),
         db_pool_reporter_token.clone(),
     );
     let prometheus_server = global_conf
@@ -794,6 +828,7 @@ async fn backend_run(global_conf: config::global::Global) -> Result<()> {
         &global_conf,
         shutdown.clone(),
         secret_keys.clone(),
+        dynamic,
     )
     .await?;
 
@@ -802,7 +837,7 @@ async fn backend_run(global_conf: config::global::Global) -> Result<()> {
             db_pool.clone(),
             cache::get_cache(),
             cluster.inter_comm(),
-            Arc::new(jwt),
+            jwt,
             secret_keys,
         );
         let app = api::create_router(app_state, &api_conf.cors);
@@ -947,8 +982,8 @@ async fn main() -> Result<()> {
     // held here rather than by the run functions, so the fatal-error event
     // below is still flushed to the configured output, and so is a forced
     // exit's
-    *LOG_GUARD.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(init_logging(&local_conf.global.logger));
+    let (guard, logging) = init_logging(&local_conf.global.logger);
+    *LOG_GUARD.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
     common::panic::install();
     // DEFAULT_TZ was already forced above, before logging existed, so its
     // fallback can only be reported now
@@ -977,9 +1012,9 @@ async fn main() -> Result<()> {
         chan::init_database(&local_conf.global.disk_channel)?;
         if let Some(backend) = &local_conf.global.backend {
             _ = config::NODE_ID.set(backend.cluster.node_id);
-            backend_run(local_conf.global).await
+            backend_run(local_conf.global, logging).await
         } else {
-            local_run(args.config, content).await
+            local_run(args.config, content, logging).await
         }
     }
     .await;
@@ -1034,39 +1069,74 @@ mod logging_tests {
         }
     }
 
-    #[test]
-    fn throttle_keeps_the_targets_level_hint() {
+    #[tokio::test]
+    async fn throttle_keeps_the_targets_level_hint() {
         use tracing_subscriber::Registry;
         fn hint<F: Filter<Registry>>(f: &F) -> Option<LevelFilter> {
             f.max_level_hint()
         }
-        let targets = || Targets::default().with_target("patrolli", LevelFilter::INFO);
-        // Unwrapped, the throttle erases the hint and `log` falls back to TRACE.
-        assert_eq!(hint(&targets().and(Some(build_throttle(false)))), None);
-        assert_eq!(
-            hint(&targets().and(NoLevelBound(Some(build_throttle(false))))),
-            Some(LevelFilter::INFO)
-        );
-        // `disable_throttle`: a `None` filter has no hint either.
-        assert_eq!(
-            hint(&targets().and(NoLevelBound(None::<TracingRateLimitLayer>))),
-            Some(LevelFilter::INFO)
-        );
+        for disable_throttle in [true, false] {
+            let filter = Logging::new(&LoggingPolicy {
+                disable_throttle,
+                ..Default::default()
+            });
+            assert_eq!(hint(&filter), Some(LevelFilter::INFO));
+        }
     }
 
     /// Builds the same filter stack `init_logging` installs, over a capturing writer.
     fn capturing_subscriber() -> (impl subscriber::Subscriber, Capture) {
         let capture = Capture::default();
-        let targets = Targets::default().with_target("patrolli", LevelFilter::TRACE);
-        let throttle = build_throttle(true);
+        let filter = Logging::new(&LoggingPolicy {
+            level: config::global::Level::Trace,
+            ..Default::default()
+        });
         let layer = tracing_subscriber::fmt::layer()
             .with_writer(capture.clone())
             .with_ansi(false)
-            .with_filter(targets.and(throttle));
+            .with_filter(filter);
         (tracing_subscriber::registry().with(layer), capture)
     }
 
     const BURST: usize = 500;
+
+    #[tokio::test]
+    async fn reloading_output_preserves_export_and_reuses_the_throttle() {
+        let _guard = SUBSCRIBER.lock().unwrap();
+        let capture = Capture::default();
+        let mut policy = LoggingPolicy::default();
+        let filter = Logging::new(&policy);
+        let export = log_export::LogExport::new();
+        let targets = Targets::default().with_target("patrolli", LevelFilter::DEBUG);
+        let (_registration, events) = export.register(targets, BURST * 4, false);
+        let sub = tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(capture.clone())
+                    .with_filter(filter.clone()),
+            )
+            .with(log_export::layer(export.clone()).with_filter(log_export::filter(export)));
+        subscriber::with_default(sub, || {
+            let emit = || {
+                let before = capture.lines();
+                for _ in 0..BURST {
+                    tracing::debug!(target: "patrolli::x", "test repeated event");
+                }
+                capture.lines() - before
+            };
+            assert_eq!(emit(), 0);
+            policy.level = config::global::Level::Debug;
+            filter.apply(OutputPolicy::new(&policy));
+            assert!((1..BURST / 2).contains(&emit()));
+            policy.disable_throttle = true;
+            filter.apply(OutputPolicy::new(&policy));
+            assert_eq!(emit(), BURST);
+            policy.disable_throttle = false;
+            filter.apply(OutputPolicy::new(&policy));
+            assert!(emit() < BURST / 2);
+        });
+        assert_eq!(events.len(), BURST * 4);
+    }
 
     /// `enable_throttle` of an `internal_logs` listener: the one export
     /// throttle holds a burst back from the registration that asked for it and

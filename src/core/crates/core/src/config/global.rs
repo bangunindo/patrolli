@@ -23,6 +23,25 @@ pub struct Logger {
     pub disable_throttle: bool,
 }
 
+/// The output filter can change independently of the writer and log export.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LoggingPolicy {
+    pub level: Level,
+    pub modules: Vec<LogModule>,
+    pub disable_throttle: bool,
+}
+
+impl Logger {
+    pub fn policy(&self) -> LoggingPolicy {
+        LoggingPolicy {
+            level: self.level,
+            modules: self.modules.clone(),
+            disable_throttle: self.disable_throttle,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LogModule {

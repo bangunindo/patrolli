@@ -107,6 +107,66 @@ async fn probe(daemon: &Patrolli, stream: &mut TcpStream, body: &str, site: &str
 }
 
 #[tokio::test]
+async fn live_globals_reschedule_reporters_and_filter_an_existing_tcp_listener() {
+    let port = free_tcp_port();
+    let metrics_port = free_tcp_port();
+    let yaml = pipeline(port).replace("global:", &format!(
+        "global:\n  prometheus: {{address: '127.0.0.1:{metrics_port}'}}\n  internal_metrics_interval: 60000"
+    ));
+    let mut daemon = start(&yaml).await;
+    let mut session = connect(port).await;
+    probe(&daemon, &mut session, "before", "london").await;
+    let debug = yaml.replace(
+        "disable_throttle: true",
+        "disable_throttle: false, modules: [{name: patrolli_listener, level: debug}]",
+    );
+    daemon
+        .reload(
+            &debug.replace("disable_color: true", "disable_color: false"),
+            REJECTED,
+        )
+        .await;
+    assert!(daemon.stderr_contains("global.logger.disable_color requires a restart"));
+    daemon
+        .reload(
+            &debug.replace("path: stdout", "path: missing/out"),
+            REJECTED,
+        )
+        .await;
+    daemon.reload(&yaml, "configuration reload unchanged").await;
+    daemon.reload(&debug, COMPLETE).await;
+    drop(connect(port).await);
+    eventually(async || {
+        ensure!(
+            daemon.stderr_contains("stream closed"),
+            "debug override did not reach syslog"
+        );
+        Ok(())
+    })
+    .await;
+    let metrics = format!("http://127.0.0.1:{metrics_port}/metrics");
+    let fast = debug.replace("60000", "100");
+    daemon.reload(&fast, COMPLETE).await;
+    eventually(async || {
+        let snapshot = reqwest::get(&metrics).await?.text().await?;
+        ensure!(
+            snapshot
+                .lines()
+                .any(|l| l.starts_with("patrolli_listener_workers{") && l.contains("syslog")),
+            "waiting for listener snapshot"
+        );
+        Ok(())
+    })
+    .await;
+    daemon.reload(&fast, "configuration reload unchanged").await;
+    daemon
+        .reload(&yaml.replace("london", "tokyo"), COMPLETE)
+        .await;
+    probe(&daemon, &mut session, "after", "tokyo").await;
+    daemon.stop().await;
+}
+
+#[tokio::test]
 async fn otel_dials_only_after_the_reload_is_accepted() {
     let destination = TcpListener::bind("127.0.0.1:0").unwrap();
     destination.set_nonblocking(true).unwrap();

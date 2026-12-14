@@ -4,6 +4,7 @@
 
 pub mod backoff;
 pub mod internal_metrics;
+pub mod interval;
 pub mod log_export;
 pub mod mib;
 pub mod panic;

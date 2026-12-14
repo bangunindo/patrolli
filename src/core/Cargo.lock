@@ -5174,6 +5174,7 @@ name = "patrolli-api"
 version = "0.1.0-beta.19"
 dependencies = [
  "anyhow",
+ "arc-swap",
  "async-recursion",
  "axum",
  "axum-extra",

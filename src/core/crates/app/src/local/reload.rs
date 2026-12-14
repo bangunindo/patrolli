@@ -35,6 +35,7 @@ async fn read(path: &str, current: &LocalFileConfig) -> Result<LocalFileConfig> 
 }
 
 struct Prepared {
+    logging: Option<crate::OutputPolicy>,
     graph: Option<CompiledGraph>,
     sinks: Vec<patrolli_sink::SinkUpdate>,
 }
@@ -143,7 +144,14 @@ impl Runtime<'_> {
                     .with_context(|| format!("prepare sink {}", sink.id))?,
             );
         }
-        Ok(Prepared { graph, sinks })
+        let logging = diff
+            .logger
+            .then(|| crate::OutputPolicy::new(&next.global.logger.policy()));
+        Ok(Prepared {
+            graph,
+            sinks,
+            logging,
+        })
     }
 
     async fn publish(
@@ -170,6 +178,13 @@ impl Runtime<'_> {
         update_sources(self.cache, next, diff);
         if diff.monitor {
             self.monitors.apply_config(&next.monitor).await;
+        }
+        if let Some(policy) = prepared.logging {
+            self.logging.apply(policy);
+        }
+        if diff.metrics_interval {
+            self.metrics_tx
+                .send_replace(next.global.internal_metrics_interval);
         }
         Ok(())
     }
