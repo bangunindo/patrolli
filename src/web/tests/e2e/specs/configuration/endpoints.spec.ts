@@ -184,18 +184,54 @@ test.describe('Configuration Management - Endpoints', () => {
 			}
 		})
 
-		test('displays inline type and host filters beside search', async ({ endpointPage }) => {
-			await endpointPage.gotoEndpoints()
+		test('supports collapsible sidebar filters with deferred apply and reset', async ({
+			endpointPage,
+			page
+		}) => {
+			const endpointRequests: string[] = []
+			const onRequest = (req: { url: () => string }) => {
+				if (req.url().includes('/api/endpoints')) {
+					endpointRequests.push(req.url())
+				}
+			}
 
-			await expect(endpointPage.typeFilterInput).toBeVisible({ timeout: 5_000 })
-			await expect(endpointPage.hostFilterInput).toBeVisible({ timeout: 5_000 })
+			try {
+				await endpointPage.gotoEndpoints()
 
-			await endpointPage.typeFilterInput.click()
-			const listbox = endpointPage.page.locator('[role="listbox"]')
-			await expect(listbox).toBeVisible({ timeout: 5_000 })
+				await expect(endpointPage.filterSidebar).toBeVisible()
+				await endpointPage.minimizeSidebarButton.click()
+				await expect(endpointPage.filterSidebar).not.toBeVisible()
+				await endpointPage.filtersToggleButton.click()
+				await expect(endpointPage.filterSidebar).toBeVisible()
 
-			await endpointPage.page.keyboard.press('Escape')
-			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
+				endpointRequests.length = 0
+				page.on('request', onRequest)
+
+				await endpointPage.selectStatusFilter('Active')
+				await endpointPage.selectTypeFilter('SNMP_V2C')
+
+				await expect(endpointPage.applyFilterButton).toBeEnabled()
+				expect(endpointRequests).toHaveLength(0)
+
+				await endpointPage.applySidebarFilters()
+
+				expect(
+					endpointRequests.some((url) => {
+						const parsed = new URL(url)
+						return (
+							parsed.searchParams.get('adm_status') === '1' &&
+							parsed.searchParams.getAll('types').includes('snmp_v2c')
+						)
+					})
+				).toBe(true)
+				await expect(endpointPage.filtersToggleButton).toContainText('2')
+
+				await endpointPage.resetSidebarFilters()
+				await expect(endpointPage.applyFilterButton).toBeDisabled()
+				await expect(endpointPage.filtersToggleButton).not.toContainText('2')
+			} finally {
+				page.off('request', onRequest)
+			}
 		})
 	})
 

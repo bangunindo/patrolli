@@ -60,7 +60,6 @@ import TemplateTable from '@/components/configuration/templates/Table.vue'
 import TemplateItemsTable from '@/components/configuration/template-items/Table.vue'
 import PipelineTable from '@/components/pipeline/Table.vue'
 import UserToolbar from '@/components/users/UserToolbar.vue'
-import EndpointIndex from '@/pages/configuration/endpoint/index.vue'
 import HostIndex from '@/pages/configuration/host/index.vue'
 import ListenerIndex from '@/pages/configuration/listener/index.vue'
 import ItemIndex from '@/pages/configuration/item/index.vue'
@@ -302,120 +301,6 @@ describe('Configuration Filters', () => {
 			expect(store.filter.limit).toBe(initialLimit)
 			expect(store.currentHost).toBeNull()
 			expect(fetchHostsSpy).not.toHaveBeenCalled()
-		})
-	})
-
-	describe('Endpoints Filter', () => {
-		it('should render inline AppInputAutocomplete for Status, Type, and Host beside search in EndpointTable', async () => {
-			const pageWrapper = mount(EndpointIndex, { global: { stubs: globalStubs } })
-			await flushPromises()
-			expect(pageWrapper.findComponent({ name: 'AppFilterDropdown' }).exists()).toBe(false)
-
-			const wrapper = mount(EndpointTable, { global: { stubs: globalStubs } })
-			await flushPromises()
-
-			const autocompletes = wrapper.findAllComponents({ name: 'AppInputAutocomplete' })
-			expect(autocompletes.length).toBe(3)
-
-			expect(autocompletes[0].props('placeholder')).toBe('All Status')
-			expect(autocompletes[0].props('multiple')).toBe(false)
-			expect(autocompletes[0].props('clearable')).toBe(true)
-
-			expect(autocompletes[1].props('placeholder')).toBe('All Types')
-			expect(autocompletes[1].props('maxVisibleTags')).toBe(1)
-			expect(autocompletes[1].props('multiple')).toBe(true)
-			expect(autocompletes[1].props('remote')).toBe(false)
-			expect(autocompletes[1].props('clearable')).toBe(true)
-
-			expect(autocompletes[2].props('placeholder')).toBe('All Hosts')
-			expect(autocompletes[2].props('subLabelKey')).toBe('cluster_name')
-			expect(autocompletes[2].props('maxVisibleTags')).toBe(1)
-			expect(autocompletes[2].props('multiple')).toBe(true)
-			expect(autocompletes[2].props('remote')).toBe(true)
-			expect(autocompletes[2].props('clearable')).toBe(true)
-		})
-
-		it('should update endpointsStore.filter, trigger remote host search, and reset Name, Status, Type, and Host together', async () => {
-			const store = useEndpointsStore()
-			const fetchHostsSpy = vi.spyOn(store, 'fetchHosts')
-			const fetchEndpointsSpy = vi.spyOn(store, 'fetchEndpoints')
-			const wrapper = mount(EndpointTable, { global: { stubs: globalStubs } })
-			await flushPromises()
-
-			const findResetButton = () =>
-				wrapper.findAll('button').find((btn) => btn.text().trim() === 'Reset')
-
-			expect(findResetButton()).toBeUndefined()
-
-			const autocompletes = wrapper.findAllComponents({ name: 'AppInputAutocomplete' })
-
-			await autocompletes[0].vm.$emit('update:modelValue', 0)
-			await flushPromises()
-			expect(store.filter.adm_status).toBe(0)
-
-			await autocompletes[0].vm.$emit('update:modelValue', 1)
-			await autocompletes[1].vm.$emit('update:modelValue', ['snmp_v2c', 'http'])
-			await autocompletes[2].vm.$emit('update:modelValue', ['host-1', 'host-2'])
-			await flushPromises()
-
-			expect(findResetButton()).toBeDefined()
-			expect(store.filter.adm_status).toBe(1)
-			expect(store.filter.types).toEqual(['snmp_v2c', 'http'])
-			expect(store.filter.host_ids).toEqual(['host-1', 'host-2'])
-
-			await autocompletes[2].vm.$emit('search', 'alpha')
-			await flushPromises()
-			expect(fetchHostsSpy).toHaveBeenCalledWith(undefined, 'alpha', ['host-1', 'host-2'])
-
-			store.filter.name = 'router'
-			store.pagination.currentPage = 2
-			store.filter.offset = 10
-			await flushPromises()
-
-			fetchEndpointsSpy.mockClear()
-			await findResetButton()!.trigger('click')
-			await flushPromises()
-
-			expect(findResetButton()).toBeUndefined()
-			expect(store.filter.name).toBeUndefined()
-			expect(store.filter.adm_status).toBeUndefined()
-			expect(store.filter.types).toBeUndefined()
-			expect(store.filter.host_ids).toBeUndefined()
-			expect(store.pagination.currentPage).toBe(1)
-			expect(store.filter.offset).toBe(0)
-			expect(fetchEndpointsSpy).toHaveBeenCalledTimes(1)
-		})
-
-		it('should reset endpointsStore filter and query state on unmount without extra fetch', async () => {
-			const store = useEndpointsStore()
-			const fetchEndpointsSpy = vi.spyOn(store, 'fetchEndpoints')
-			const wrapper = mount(EndpointIndex, { global: { stubs: globalStubs } })
-			await flushPromises()
-
-			store.filter.adm_status = 1
-			store.filter.types = ['snmp_v2c' as any]
-			store.filter.host_ids = ['host-1']
-			store.filter.name = 'router'
-			store.filter.order_by = 'name'
-			store.filter.order_dir = 'asc'
-			store.filter.offset = 20
-			store.pagination.currentPage = 3
-			const initialLimit = store.filter.limit
-
-			fetchEndpointsSpy.mockClear()
-			wrapper.unmount()
-			await flushPromises()
-
-			expect(store.filter.adm_status).toBeUndefined()
-			expect(store.filter.types).toBeUndefined()
-			expect(store.filter.host_ids).toBeUndefined()
-			expect(store.filter.name).toBeUndefined()
-			expect(store.filter.order_by).toBeUndefined()
-			expect(store.filter.order_dir).toBeUndefined()
-			expect(store.filter.offset).toBe(0)
-			expect(store.pagination.currentPage).toBe(1)
-			expect(store.filter.limit).toBe(initialLimit)
-			expect(fetchEndpointsSpy).not.toHaveBeenCalled()
 		})
 	})
 
