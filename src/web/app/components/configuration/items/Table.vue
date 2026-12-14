@@ -5,32 +5,36 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import { useItemsStore } from '@/stores/items.store'
 
-import AppFilterLabels from '@/components/app/AppFilterLabels.vue'
-import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
 import AppTable from '@/components/app/AppTable.vue'
+import ItemsFilterSidebar, {
+	type ItemSidebarFilterValue
+} from '@/components/configuration/items/FilterSidebar.vue'
 import ModalItemsForm from '@/components/configuration/items/ModalForm.vue'
 import ModalItemsTemplateForm from '@/components/configuration/items/ModalFormTemplate.vue'
 
 import appHelper from '@/app/helpers/app.helper'
+import {
+	areStringArraysEqual,
+	countActiveSidebarFilters,
+	normalizeStringArray
+} from '@/app/helpers/filter.helper'
 import { getItemExecuteDisabledReason } from '@/app/helpers/item.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
 import ModalDetail from '@/components/configuration/items/ModalDetail.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import {
 	Tooltip as UiTooltip,
 	TooltipContent as UiTooltipContent,
 	TooltipProvider as UiTooltipProvider,
 	TooltipTrigger as UiTooltipTrigger
 } from '@/components/ui/tooltip'
-import { useFilterModel } from '@/composables/useFilterModel'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
-import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
 import itemsConstant, {
-	ITEM_HEALTH_FILTER_OPTIONS,
 	ITEM_HEALTH_FILTER_STATES,
 	STATE_META_MAP,
 	type ItemHealthFilterState
@@ -274,34 +278,35 @@ function getIconFromState(state?: string) {
 
 const formatCount = (val?: number | null) => (val ?? 0).toLocaleString()
 
-// Tracks endpoint_id -> host_id across remote searches so host changes can prune invalid endpoints
-const endpointHostMap = new Map<string, string>()
+const {
+	desktopOpen: desktopSidebarOpen,
+	mobileOpen: mobileSidebarOpen,
+	isOpen: isFilterSidebarOpen,
+	toggle: toggleFilterSidebar
+} = useFilterSidebar()
+const filterSidebarRef = ref<InstanceType<typeof ItemsFilterSidebar> | null>(null)
 
-watch(
-	() => itemsStore.selection.endpoints,
-	(endpoints) => {
-		for (const endpoint of endpoints ?? []) {
-			if (endpoint.endpoint_id && endpoint.host_id) {
-				endpointHostMap.set(endpoint.endpoint_id, endpoint.host_id)
-			}
-		}
-	},
-	{ immediate: true }
+const appliedSidebarFilters = computed<ItemSidebarFilterValue>(() => ({
+	monitored_by: itemsStore.filter.monitored_by,
+	adm_status: itemsStore.filter.adm_status,
+	states: itemsStore.filter.states,
+	types: itemsStore.filter.types,
+	host_ids: itemsStore.filter.host_ids,
+	endpoint_ids: itemsStore.filter.endpoint_ids,
+	listener_ids: itemsStore.filter.listener_ids,
+	template_ids: itemsStore.filter.template_ids,
+	labels: itemsStore.filter.labels
+}))
+
+const activeSidebarFilterCount = computed(() =>
+	countActiveSidebarFilters(appliedSidebarFilters.value)
+)
+
+const hasAnyActiveFilter = computed(
+	() => Boolean(itemsStore.filter.name?.trim()) || activeSidebarFilterCount.value > 0
 )
 
 let lastFetchedName = itemsStore.filter.name ?? ''
-
-const hasActiveFilter = computed(
-	() =>
-		Boolean(itemsStore.filter.name?.trim()) ||
-		hasHealthIncompatibleFilter.value ||
-		isHealthFilterActive.value ||
-		Boolean(itemsStore.filter.monitored_by?.trim()) ||
-		(itemsStore.filter.types?.length ?? 0) > 0 ||
-		(itemsStore.filter.host_ids?.length ?? 0) > 0 ||
-		(itemsStore.filter.endpoint_ids?.length ?? 0) > 0 ||
-		(itemsStore.filter.listener_ids?.length ?? 0) > 0
-)
 
 function onFilter() {
 	lastFetchedName = (itemsStore.filter.name ?? '').trim()
@@ -311,11 +316,6 @@ function onFilter() {
 	itemsStore.fetchItems(getClusterUrls())
 }
 
-const { statusModel, stringModel, optionalStringModel, arrayModel } = useFilterModel(
-	itemsStore.filter,
-	onFilter
-)
-
 function clearHealthIncompatibleFilters() {
 	itemsStore.filter.order_by = undefined
 	itemsStore.filter.order_dir = undefined
@@ -324,65 +324,55 @@ function clearHealthIncompatibleFilters() {
 	itemsStore.filter.labels = undefined
 }
 
-const selectedStatus = statusModel()
-const selectedStates = arrayModel<ItemHealthFilterState>('states', {
-	onChange: (next) => {
-		if (next?.length) {
-			clearHealthIncompatibleFilters()
-		}
+function applySidebarFilters(next: ItemSidebarFilterValue) {
+	itemsStore.filter.monitored_by = next.monitored_by
+	itemsStore.filter.adm_status = next.adm_status
+	itemsStore.filter.states = next.states?.length ? [...next.states] : undefined
+	itemsStore.filter.types = next.types?.length ? [...next.types] : undefined
+	itemsStore.filter.host_ids = next.host_ids?.length ? [...next.host_ids] : undefined
+	itemsStore.filter.endpoint_ids = next.endpoint_ids?.length ? [...next.endpoint_ids] : undefined
+	itemsStore.filter.listener_ids = next.listener_ids?.length ? [...next.listener_ids] : undefined
+	itemsStore.filter.template_ids = next.template_ids?.length ? [...next.template_ids] : undefined
+	itemsStore.filter.labels = next.labels
+	if (itemsStore.filter.states?.length) {
+		clearHealthIncompatibleFilters()
 	}
-})
-const selectedNode = stringModel('monitored_by')
-const selectedTypes = arrayModel<ItemType>('types')
-const selectedHostIds = arrayModel('host_ids', {
-	onChange: (nextHostIds) => {
-		if (nextHostIds?.length && itemsStore.filter.endpoint_ids?.length) {
-			const selectedHostSet = new Set(nextHostIds)
-			const pruned = itemsStore.filter.endpoint_ids.filter((endpointId) => {
-				const hostId = endpointHostMap.get(endpointId)
-				return hostId === undefined || selectedHostSet.has(hostId)
-			})
-			itemsStore.filter.endpoint_ids = pruned.length > 0 ? pruned : undefined
-		}
-
-		itemsStore.fetchEndpoints(
-			getClusterUrls(),
-			undefined,
-			nextHostIds,
-			itemsStore.filter.endpoint_ids
-		)
-	}
-})
-const selectedEndpointIds = arrayModel('endpoint_ids')
-const selectedListenerIds = arrayModel('listener_ids')
-const selectedTemplateIds = arrayModel('template_ids')
-const selectedLabels = optionalStringModel('labels')
-
-function onSearchHosts(query: string) {
-	itemsStore.fetchHosts(getClusterUrls(), query, itemsStore.filter.host_ids)
+	onFilter()
 }
 
-function onSearchEndpoints(query: string) {
-	itemsStore.fetchEndpoints(
-		getClusterUrls(),
-		query,
-		itemsStore.filter.host_ids,
-		itemsStore.filter.endpoint_ids
-	)
+let lastFetchedEndpointHostIds: string[] | undefined
+
+function fetchEndpointsForHosts(
+	urls: string[] | undefined,
+	query?: string,
+	hostIds?: string[],
+	...rest: [selectedIds?: string[]]
+) {
+	lastFetchedEndpointHostIds = normalizeStringArray(hostIds)
+	return itemsStore.fetchEndpoints(urls, query, hostIds, ...rest)
 }
 
-function onSearchListeners(query: string) {
-	itemsStore.fetchListeners(getClusterUrls(), query, itemsStore.filter.listener_ids)
+function onDraftHostsChange(hostIds?: string[], endpointIds?: string[]) {
+	fetchEndpointsForHosts(getClusterUrls(), undefined, hostIds, endpointIds)
 }
 
-function onSearchTemplates(query: string) {
-	itemsStore.fetchFilterTemplates(getClusterUrls(), query, itemsStore.filter.template_ids)
+function onSearchHosts(query: string, selectedIds?: string[]) {
+	itemsStore.fetchHosts(getClusterUrls(), query, selectedIds)
 }
 
-function resetFilter() {
-	const hadHostFilter = (itemsStore.filter.host_ids?.length ?? 0) > 0
-	itemsStore.filter.name = undefined
-	lastFetchedName = ''
+function onSearchEndpoints(query: string, hostIds?: string[], selectedIds?: string[]) {
+	fetchEndpointsForHosts(getClusterUrls(), query, hostIds, selectedIds)
+}
+
+function onSearchListeners(query: string, selectedIds?: string[]) {
+	itemsStore.fetchListeners(getClusterUrls(), query, selectedIds)
+}
+
+function onSearchTemplates(query: string, selectedIds?: string[]) {
+	itemsStore.fetchFilterTemplates(getClusterUrls(), query, selectedIds)
+}
+
+function clearSidebarFilterFields() {
 	itemsStore.filter.adm_status = undefined
 	itemsStore.filter.states = undefined
 	itemsStore.filter.monitored_by = undefined
@@ -392,8 +382,28 @@ function resetFilter() {
 	itemsStore.filter.listener_ids = undefined
 	itemsStore.filter.template_ids = undefined
 	itemsStore.filter.labels = undefined
-	if (hadHostFilter) {
-		itemsStore.fetchEndpoints(getClusterUrls(), undefined, undefined)
+}
+
+function resetSidebarFilters() {
+	const hadSidebarFilter = activeSidebarFilterCount.value > 0
+	const hasScopedEndpoints = (lastFetchedEndpointHostIds?.length ?? 0) > 0
+	clearSidebarFilterFields()
+	if (hasScopedEndpoints) {
+		fetchEndpointsForHosts(getClusterUrls(), undefined, undefined)
+	}
+	if (hadSidebarFilter) {
+		onFilter()
+	}
+}
+
+function resetAllFilters() {
+	const hasScopedEndpoints = (lastFetchedEndpointHostIds?.length ?? 0) > 0
+	itemsStore.filter.name = undefined
+	lastFetchedName = ''
+	clearSidebarFilterFields()
+	filterSidebarRef.value?.resetDraft()
+	if (hasScopedEndpoints) {
+		fetchEndpointsForHosts(getClusterUrls(), undefined, undefined)
 	}
 	onFilter()
 }
@@ -430,14 +440,24 @@ function applyRouteState(parsed: ReturnType<typeof itemUrlSync.readFromRoute>) {
 
 itemUrlSync.watchExternalRouteChange((parsed) => {
 	const hadHostFilter = (itemsStore.filter.host_ids?.length ?? 0) > 0
+	const hasStaleEndpointHostScope = !areStringArraysEqual(
+		lastFetchedEndpointHostIds,
+		parsed.filters.host_ids
+	)
 	applyRouteState(parsed)
+	filterSidebarRef.value?.syncFromApplied()
 	const urls = getClusterUrls()
 	itemsStore.fetchItems(urls)
 	if (parsed.filters.host_ids?.length) {
 		itemsStore.fetchHosts(urls, undefined, parsed.filters.host_ids)
 	}
-	if (parsed.filters.endpoint_ids?.length || parsed.filters.host_ids?.length || hadHostFilter) {
-		itemsStore.fetchEndpoints(
+	if (
+		parsed.filters.endpoint_ids?.length ||
+		parsed.filters.host_ids?.length ||
+		hadHostFilter ||
+		hasStaleEndpointHostScope
+	) {
+		fetchEndpointsForHosts(
 			urls,
 			undefined,
 			parsed.filters.host_ids,
@@ -459,12 +479,7 @@ onMounted(() => {
 	itemsStore.fetchItems(urls)
 	itemsStore.fetchNodes(urls)
 	itemsStore.fetchHosts(urls, undefined, parsed.filters.host_ids)
-	itemsStore.fetchEndpoints(
-		urls,
-		undefined,
-		itemsStore.filter.host_ids,
-		parsed.filters.endpoint_ids
-	)
+	fetchEndpointsForHosts(urls, undefined, itemsStore.filter.host_ids, parsed.filters.endpoint_ids)
 	itemsStore.fetchListeners(urls, undefined, parsed.filters.listener_ids)
 	itemsStore.fetchFilterTemplates(urls, undefined, itemsStore.filter.template_ids)
 })
@@ -487,11 +502,9 @@ watchDebounced(
 </script>
 
 <template>
-	<div class="w-full flex flex-col gap-4 lg:min-h-0">
-		<div
-			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
-		>
-			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+	<div class="w-full flex flex-col gap-4 flex-1 lg:min-h-0">
+		<div data-testid="items-filter-toolbar" class="shrink-0 flex items-center gap-3 w-full">
+			<div class="relative flex-1 sm:max-w-[320px]">
 				<UiIcon
 					name="magnify"
 					size="18px"
@@ -504,368 +517,327 @@ watchDebounced(
 				/>
 			</div>
 
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedNode"
-					placeholder="All Nodes"
-					:options="itemsStore.selection.nodes"
-					sub-label-key="cluster_name"
-					:loading="itemsStore.loading.nodes"
-					clearable
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedStatus"
-					placeholder="All Status"
-					:options="ADM_STATUS_OPTIONS"
-					:disabled="isHealthFilterActive"
-					clearable
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedStates"
-					placeholder="All Health"
-					:options="ITEM_HEALTH_FILTER_OPTIONS"
-					:max-visible-tags="1"
-					:disabled="hasHealthIncompatibleFilter"
-					multiple
-					clearable
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedTypes"
-					placeholder="All Types"
-					:options="itemsStore.selection.types"
-					:max-visible-tags="1"
-					multiple
-					clearable
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedHostIds"
-					placeholder="All Hosts"
-					:options="itemsStore.selection.hosts"
-					sub-label-key="cluster_name"
-					:max-visible-tags="1"
-					multiple
-					remote
-					:loading="itemsStore.loading.hosts"
-					clearable
-					@search="onSearchHosts"
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedEndpointIds"
-					placeholder="All Endpoints"
-					:options="itemsStore.selection.endpoints"
-					sub-label-key="cluster_name"
-					:max-visible-tags="1"
-					multiple
-					remote
-					:loading="itemsStore.loading.endpoints"
-					clearable
-					@search="onSearchEndpoints"
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedListenerIds"
-					placeholder="All Listeners"
-					:options="itemsStore.selection.listeners"
-					sub-label-key="cluster_name"
-					:max-visible-tags="1"
-					multiple
-					remote
-					:loading="itemsStore.loading.listeners"
-					clearable
-					@search="onSearchListeners"
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedTemplateIds"
-					placeholder="All Templates"
-					:options="itemsStore.selection.filterTemplates"
-					sub-label-key="cluster_name"
-					:max-visible-tags="1"
-					multiple
-					remote
-					:loading="itemsStore.loading.filterTemplates"
-					:disabled="isHealthFilterActive"
-					clearable
-					@search="onSearchTemplates"
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppFilterLabels
-					v-model="selectedLabels"
-					placeholder="All Labels"
-					:disabled="isHealthFilterActive"
-					clearable
-				/>
-			</div>
+			<UiButton
+				:variant="activeSidebarFilterCount > 0 ? 'default' : 'outline'"
+				size="sm"
+				class="h-9 gap-2 shrink-0"
+				:aria-expanded="isFilterSidebarOpen"
+				@click="toggleFilterSidebar"
+			>
+				<UiIcon name="filter-outline" size="16px" />
+				<span>Filters</span>
+				<UiBadge
+					v-if="activeSidebarFilterCount > 0"
+					variant="secondary"
+					class="h-5 px-1.5 text-xs font-medium bg-primary-foreground/20 text-primary-foreground border-transparent hover:bg-primary-foreground/20"
+				>
+					{{ activeSidebarFilterCount }}
+				</UiBadge>
+			</UiButton>
 
 			<UiButton
-				v-if="hasActiveFilter"
+				v-if="hasAnyActiveFilter"
 				variant="ghost"
 				size="sm"
-				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
-				@click="resetFilter"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground"
+				@click="resetAllFilters"
 			>
 				<UiIcon name="close" size="16px" />
 				<span>Reset</span>
 			</UiButton>
 		</div>
 
-		<AppTable
-			v-bind="{
-				columns: headerTable,
-				data: itemsStore.items,
-				loading: itemsStore.loading.table,
-				hasError: Boolean(itemsStore.error),
-				pagination: itemsStore.pagination
-			}"
-			:sort-key="itemsStore.filter.order_by ?? null"
-			:sort-order="itemsStore.filter.order_dir ?? null"
-			@update:page="onChangePage"
-			@update:sort="onSort"
-		>
-			<template #col.name="prop">
-				<section class="flex items-center gap-2">
-					<UiIcon
-						:name="getIconFromState(getRowStats(prop.data)?.snapshot?.state)"
-						size="20px"
-						class="text-muted-foreground shrink-0"
-					/>
-					<div>
+		<div class="w-full flex flex-row gap-4 items-start lg:items-stretch flex-1 lg:min-h-0">
+			<ItemsFilterSidebar
+				ref="filterSidebarRef"
+				v-model:desktop-open="desktopSidebarOpen"
+				v-model:mobile-open="mobileSidebarOpen"
+				:applied-filters="appliedSidebarFilters"
+				:active-count="activeSidebarFilterCount"
+				:nodes="itemsStore.selection.nodes"
+				:types="itemsStore.selection.types ?? []"
+				:hosts="itemsStore.selection.hosts ?? []"
+				:endpoints="itemsStore.selection.endpoints ?? []"
+				:listeners="itemsStore.selection.listeners ?? []"
+				:templates="itemsStore.selection.filterTemplates"
+				:loading-nodes="itemsStore.loading.nodes"
+				:loading-hosts="itemsStore.loading.hosts"
+				:loading-endpoints="itemsStore.loading.endpoints"
+				:loading-listeners="itemsStore.loading.listeners"
+				:loading-templates="itemsStore.loading.filterTemplates"
+				@apply="applySidebarFilters"
+				@reset="resetSidebarFilters"
+				@hosts-change="onDraftHostsChange"
+				@search-hosts="onSearchHosts"
+				@search-endpoints="onSearchEndpoints"
+				@search-listeners="onSearchListeners"
+				@search-templates="onSearchTemplates"
+			/>
+
+			<div class="flex-1 min-w-0 flex flex-col gap-3 lg:min-h-0 max-h-full">
+				<AppTable
+					v-bind="{
+						columns: headerTable,
+						data: itemsStore.items,
+						loading: itemsStore.loading.table,
+						hasError: Boolean(itemsStore.error),
+						pagination: itemsStore.pagination
+					}"
+					:sort-key="itemsStore.filter.order_by ?? null"
+					:sort-order="itemsStore.filter.order_dir ?? null"
+					@update:page="onChangePage"
+					@update:sort="onSort"
+				>
+					<template #col.name="prop">
+						<section class="flex items-center gap-2">
+							<UiIcon
+								:name="getIconFromState(getRowStats(prop.data)?.snapshot?.state)"
+								size="20px"
+								class="text-muted-foreground shrink-0"
+							/>
+							<div>
+								<div class="whitespace-nowrap font-medium text-foreground">
+									{{ prop.data.resolved_name || prop.data.name || '-' }}
+								</div>
+								<div class="text-xs text-muted-foreground">
+									{{ formatSchedule(prop.data.resolved_schedule) }}
+								</div>
+							</div>
+						</section>
+					</template>
+
+					<template #col.type="prop">
+						<UiBadge
+							v-if="prop.data.type"
+							variant="secondary"
+							class="font-normal text-xs uppercase tracking-wide"
+						>
+							{{ String(prop.data.type).replaceAll('_', ' ') }}
+						</UiBadge>
+						<span v-else class="text-muted-foreground">-</span>
+					</template>
+
+					<template #col.host_name="prop">
 						<div class="whitespace-nowrap font-medium text-foreground">
-							{{ prop.data.resolved_name || prop.data.name || '-' }}
+							{{ prop.data.host_name ?? '-' }}
 						</div>
-						<div class="text-xs text-muted-foreground">
-							{{ formatSchedule(prop.data.resolved_schedule) }}
+						<span class="text-xs text-muted-foreground">{{
+							prop.data.cluster_name
+						}}</span>
+					</template>
+
+					<template #col.template="prop">
+						<UiButton
+							v-if="prop.data?.template_name"
+							variant="link"
+							size="sm"
+							class="h-auto p-0 text-primary gap-1 font-normal"
+							@click="navigateToItems(prop.data)"
+						>
+							<UiIcon name="format-list-bulleted" size="14px" />
+							<span class="whitespace-nowrap">{{ prop.data?.template_name }}</span>
+						</UiButton>
+						<span v-else class="text-muted-foreground">-</span>
+					</template>
+
+					<template #col.resolved_adm_status="prop">
+						<div class="flex flex-row whitespace-nowrap items-center gap-2">
+							<div
+								class="w-2.5 h-2.5 rounded-full shrink-0"
+								:class="
+									Number(prop.data.resolved_adm_status) === 1
+										? 'bg-emerald-500'
+										: 'bg-rose-500'
+								"
+							/>
+							<span class="text-sm">
+								{{
+									Number(prop.data.resolved_adm_status) === 1
+										? 'Active'
+										: 'Inactive'
+								}}
+							</span>
 						</div>
-					</div>
-				</section>
-			</template>
+					</template>
 
-			<template #col.type="prop">
-				<UiBadge
-					v-if="prop.data.type"
-					variant="secondary"
-					class="font-normal text-xs uppercase tracking-wide"
-				>
-					{{ String(prop.data.type).replaceAll('_', ' ') }}
-				</UiBadge>
-				<span v-else class="text-muted-foreground">-</span>
-			</template>
-
-			<template #col.host_name="prop">
-				<div class="whitespace-nowrap font-medium text-foreground">
-					{{ prop.data.host_name ?? '-' }}
-				</div>
-				<span class="text-xs text-muted-foreground">{{ prop.data.cluster_name }}</span>
-			</template>
-
-			<template #col.template="prop">
-				<UiButton
-					v-if="prop.data?.template_name"
-					variant="link"
-					size="sm"
-					class="h-auto p-0 text-primary gap-1 font-normal"
-					@click="navigateToItems(prop.data)"
-				>
-					<UiIcon name="format-list-bulleted" size="14px" />
-					<span class="whitespace-nowrap">{{ prop.data?.template_name }}</span>
-				</UiButton>
-				<span v-else class="text-muted-foreground">-</span>
-			</template>
-
-			<template #col.resolved_adm_status="prop">
-				<div class="flex flex-row whitespace-nowrap items-center gap-2">
-					<div
-						class="w-2.5 h-2.5 rounded-full shrink-0"
-						:class="
-							Number(prop.data.resolved_adm_status) === 1
-								? 'bg-emerald-500'
-								: 'bg-rose-500'
-						"
-					/>
-					<span class="text-sm">
-						{{ Number(prop.data.resolved_adm_status) === 1 ? 'Active' : 'Inactive' }}
-					</span>
-				</div>
-			</template>
-
-			<template #col.health="prop">
-				<section v-if="getRowStats(prop.data)?.snapshot">
-					<div class="flex flex-row whitespace-nowrap items-center gap-1.5">
+					<template #col.health="prop">
+						<section v-if="getRowStats(prop.data)?.snapshot">
+							<div class="flex flex-row whitespace-nowrap items-center gap-1.5">
+								<div
+									class="w-2.5 h-2.5 rounded-full shrink-0"
+									:class="
+										STATE_META_MAP[
+											getRowStats(prop.data)?.snapshot?.state ?? 'unknown'
+										]?.dotClass ?? 'bg-slate-400'
+									"
+								/>
+								<span class="font-medium text-xs uppercase">
+									{{ getRowStats(prop.data)?.snapshot?.state }}
+								</span>
+							</div>
+							<div class="text-xs text-muted-foreground mt-0.5">
+								Last: {{ getRowStats(prop.data)?.snapshot?.last_attempt ?? '-' }}
+							</div>
+							<div class="text-xs font-medium text-foreground">
+								Checks:
+								{{ formatCount(getRowStats(prop.data)?.snapshot?.total_checks) }}
+							</div>
+						</section>
 						<div
-							class="w-2.5 h-2.5 rounded-full shrink-0"
-							:class="
-								STATE_META_MAP[getRowStats(prop.data)?.snapshot?.state ?? 'unknown']
-									?.dotClass ?? 'bg-slate-400'
-							"
-						/>
-						<span class="font-medium text-xs uppercase">
-							{{ getRowStats(prop.data)?.snapshot?.state }}
-						</span>
-					</div>
-					<div class="text-xs text-muted-foreground mt-0.5">
-						Last: {{ getRowStats(prop.data)?.snapshot?.last_attempt ?? '-' }}
-					</div>
-					<div class="text-xs font-medium text-foreground">
-						Checks:
-						{{ formatCount(getRowStats(prop.data)?.snapshot?.total_checks) }}
-					</div>
-				</section>
-				<div
-					v-else-if="getRowStats(prop.data)?.connectionIssue === 'reconnecting'"
-					class="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap"
-				>
-					<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
-					<span>Reconnecting</span>
-				</div>
-				<div
-					v-else-if="getRowStats(prop.data)?.connectionIssue === 'disconnected'"
-					class="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap"
-				>
-					<span class="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
-					<span>Offline</span>
-				</div>
-				<div v-else-if="getRowStats(prop.data)?.isPending" class="space-y-1.5 py-0.5">
-					<div class="h-3 w-16 rounded bg-muted animate-pulse" />
-					<div class="h-2.5 w-24 rounded bg-muted animate-pulse" />
-				</div>
-				<span v-else class="text-muted-foreground">-</span>
-			</template>
+							v-else-if="getRowStats(prop.data)?.connectionIssue === 'reconnecting'"
+							class="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap"
+						>
+							<span
+								class="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0"
+							/>
+							<span>Reconnecting</span>
+						</div>
+						<div
+							v-else-if="getRowStats(prop.data)?.connectionIssue === 'disconnected'"
+							class="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap"
+						>
+							<span class="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+							<span>Offline</span>
+						</div>
+						<div
+							v-else-if="getRowStats(prop.data)?.isPending"
+							class="space-y-1.5 py-0.5"
+						>
+							<div class="h-3 w-16 rounded bg-muted animate-pulse" />
+							<div class="h-2.5 w-24 rounded bg-muted animate-pulse" />
+						</div>
+						<span v-else class="text-muted-foreground">-</span>
+					</template>
 
-			<template #col.output="prop">
-				<section v-if="getRowStats(prop.data)?.snapshot" class="text-xs space-y-0.5">
-					<div>
-						Records:
-						{{ formatCount(getRowStats(prop.data)?.snapshot?.total_records) }}
-					</div>
-					<div>
-						Dropped:
-						{{ formatCount(getRowStats(prop.data)?.snapshot?.total_dropped) }}
-					</div>
-					<div>
-						Fails:
-						{{ formatCount(getRowStats(prop.data)?.snapshot?.total_failures) }}
-					</div>
-				</section>
-				<div v-else-if="getRowStats(prop.data)?.isPending" class="space-y-1.5 py-0.5">
-					<div class="h-2.5 w-20 rounded bg-muted animate-pulse" />
-					<div class="h-2.5 w-16 rounded bg-muted animate-pulse" />
-				</div>
-				<span v-else class="text-muted-foreground">-</span>
-			</template>
+					<template #col.output="prop">
+						<section
+							v-if="getRowStats(prop.data)?.snapshot"
+							class="text-xs space-y-0.5"
+						>
+							<div>
+								Records:
+								{{ formatCount(getRowStats(prop.data)?.snapshot?.total_records) }}
+							</div>
+							<div>
+								Dropped:
+								{{ formatCount(getRowStats(prop.data)?.snapshot?.total_dropped) }}
+							</div>
+							<div>
+								Fails:
+								{{ formatCount(getRowStats(prop.data)?.snapshot?.total_failures) }}
+							</div>
+						</section>
+						<div
+							v-else-if="getRowStats(prop.data)?.isPending"
+							class="space-y-1.5 py-0.5"
+						>
+							<div class="h-2.5 w-20 rounded bg-muted animate-pulse" />
+							<div class="h-2.5 w-16 rounded bg-muted animate-pulse" />
+						</div>
+						<span v-else class="text-muted-foreground">-</span>
+					</template>
 
-			<template #col.action="prop">
-				<div class="flex flex-row justify-end">
-					<UiDropdownMenu>
-						<UiDropdownMenuTrigger as-child>
-							<UiButton
-								variant="ghost"
-								size="icon"
-								class="h-8 w-8 text-muted-foreground hover:text-foreground"
-							>
-								<UiIcon name="dots-vertical" size="18px" />
-							</UiButton>
-						</UiDropdownMenuTrigger>
+					<template #col.action="prop">
+						<div class="flex flex-row justify-end">
+							<UiDropdownMenu>
+								<UiDropdownMenuTrigger as-child>
+									<UiButton
+										variant="ghost"
+										size="icon"
+										class="h-8 w-8 text-muted-foreground hover:text-foreground"
+									>
+										<UiIcon name="dots-vertical" size="18px" />
+									</UiButton>
+								</UiDropdownMenuTrigger>
 
-						<UiDropdownMenuContent align="end" class="w-44">
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2"
-								@click="toggleModalDetail(prop.data)"
-							>
-								<UiIcon name="eye-outline" size="16px" />
-								<span>View Detail</span>
-							</UiDropdownMenuItem>
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2"
-								@click="toggleDrawer(prop.data)"
-							>
-								<UiIcon name="chart-line" size="16px" />
-								<span>View Stats</span>
-							</UiDropdownMenuItem>
-							<UiTooltipProvider
-								v-if="getItemExecuteDisabledReason(prop.data)"
-								:delay-duration="200"
-							>
-								<UiTooltip>
-									<UiTooltipTrigger as-child>
-										<div class="w-full">
-											<UiDropdownMenuItem
-												class="gap-2 opacity-50 cursor-not-allowed"
-												disabled
-											>
-												<UiIcon name="play-circle-outline" size="16px" />
-												<span>Execute Now</span>
-											</UiDropdownMenuItem>
-										</div>
-									</UiTooltipTrigger>
-									<UiTooltipContent side="left" class="max-w-56">
-										{{ getItemExecuteDisabledReason(prop.data) }}
-									</UiTooltipContent>
-								</UiTooltip>
-							</UiTooltipProvider>
-							<UiDropdownMenuItem
-								v-else
-								class="cursor-pointer gap-2 text-emerald-600 focus:text-emerald-700 focus:bg-emerald-500/10 dark:text-emerald-400 dark:focus:text-emerald-300"
-								@click="itemsStore.openExecuteModal(prop.data)"
-							>
-								<UiIcon name="play-circle-outline" size="16px" />
-								<span>Execute Now</span>
-							</UiDropdownMenuItem>
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2"
-								@click="
-									itemsStore.toggleItemsModalForm(
-										true,
-										FormMode.UPDATE,
-										prop.data
-									)
-								"
-							>
-								<UiIcon name="pencil-outline" size="16px" />
-								<span>Edit Item</span>
-							</UiDropdownMenuItem>
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2"
-								@click="
-									itemsStore.toggleItemsModalForm(true, FormMode.CLONE, prop.data)
-								"
-							>
-								<UiIcon name="content-copy" size="16px" />
-								<span>Clone Item</span>
-							</UiDropdownMenuItem>
-							<UiDropdownMenuSeparator />
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
-								@click="toggleModalDelete(prop.data)"
-							>
-								<UiIcon name="delete-outline" size="16px" />
-								<span>Delete Item</span>
-							</UiDropdownMenuItem>
-						</UiDropdownMenuContent>
-					</UiDropdownMenu>
-				</div>
-			</template>
-		</AppTable>
+								<UiDropdownMenuContent align="end" class="w-44">
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="toggleModalDetail(prop.data)"
+									>
+										<UiIcon name="eye-outline" size="16px" />
+										<span>View Detail</span>
+									</UiDropdownMenuItem>
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="toggleDrawer(prop.data)"
+									>
+										<UiIcon name="chart-line" size="16px" />
+										<span>View Stats</span>
+									</UiDropdownMenuItem>
+									<UiTooltipProvider
+										v-if="getItemExecuteDisabledReason(prop.data)"
+										:delay-duration="200"
+									>
+										<UiTooltip>
+											<UiTooltipTrigger as-child>
+												<div class="w-full">
+													<UiDropdownMenuItem
+														class="gap-2 opacity-50 cursor-not-allowed"
+														disabled
+													>
+														<UiIcon
+															name="play-circle-outline"
+															size="16px"
+														/>
+														<span>Execute Now</span>
+													</UiDropdownMenuItem>
+												</div>
+											</UiTooltipTrigger>
+											<UiTooltipContent side="left" class="max-w-56">
+												{{ getItemExecuteDisabledReason(prop.data) }}
+											</UiTooltipContent>
+										</UiTooltip>
+									</UiTooltipProvider>
+									<UiDropdownMenuItem
+										v-else
+										class="cursor-pointer gap-2 text-emerald-600 focus:text-emerald-700 focus:bg-emerald-500/10 dark:text-emerald-400 dark:focus:text-emerald-300"
+										@click="itemsStore.openExecuteModal(prop.data)"
+									>
+										<UiIcon name="play-circle-outline" size="16px" />
+										<span>Execute Now</span>
+									</UiDropdownMenuItem>
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="
+											itemsStore.toggleItemsModalForm(
+												true,
+												FormMode.UPDATE,
+												prop.data
+											)
+										"
+									>
+										<UiIcon name="pencil-outline" size="16px" />
+										<span>Edit Item</span>
+									</UiDropdownMenuItem>
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="
+											itemsStore.toggleItemsModalForm(
+												true,
+												FormMode.CLONE,
+												prop.data
+											)
+										"
+									>
+										<UiIcon name="content-copy" size="16px" />
+										<span>Clone Item</span>
+									</UiDropdownMenuItem>
+									<UiDropdownMenuSeparator />
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
+										@click="toggleModalDelete(prop.data)"
+									>
+										<UiIcon name="delete-outline" size="16px" />
+										<span>Delete Item</span>
+									</UiDropdownMenuItem>
+								</UiDropdownMenuContent>
+							</UiDropdownMenu>
+						</div>
+					</template>
+				</AppTable>
+			</div>
+		</div>
 	</div>
 
 	<ModalItemsForm v-if="itemsStore.itemsModalShow" />
