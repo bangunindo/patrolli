@@ -27,6 +27,116 @@ test.describe('Configuration Management - Items', () => {
 			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
 		})
 
+		test('filters items via desktop filter sidebar with deferred apply, minimize/expand, and reset', async ({
+			itemsPage,
+			page
+		}) => {
+			const itemRequests: string[] = []
+			const onRequest = (req: { url: () => string }) => {
+				if (req.url().includes('/api/items')) {
+					itemRequests.push(req.url())
+				}
+			}
+
+			await itemsPage.gotoItems()
+			await expect(itemsPage.filterSidebar).toBeVisible()
+			await itemsPage.minimizeSidebarButton.click()
+			await expect(itemsPage.filterSidebar).not.toBeVisible()
+			await itemsPage.filtersToggleButton.click()
+			await expect(itemsPage.filterSidebar).toBeVisible()
+
+			try {
+				itemRequests.length = 0
+				page.on('request', onRequest)
+
+				await itemsPage.selectStatusFilter('Active')
+				await itemsPage.applyLabelsFilter('e2e_item_key', 'e2e_item_val')
+
+				await expect(itemsPage.applyFilterButton).toBeEnabled()
+				await expect(itemsPage.healthFilterInput).toBeDisabled()
+				expect(itemRequests).toHaveLength(0)
+
+				await itemsPage.applySidebarFilters()
+
+				expect(
+					itemRequests.some((url) => {
+						const parsed = new URL(url)
+						return (
+							parsed.searchParams.get('adm_status') === '1' &&
+							Boolean(parsed.searchParams.get('labels')?.includes('e2e_item_key'))
+						)
+					})
+				).toBe(true)
+				await expect(itemsPage.filtersToggleButton).toContainText('2')
+
+				await itemsPage.resetSidebarFilters()
+				await expect(itemsPage.applyFilterButton).toBeDisabled()
+				await expect(itemsPage.healthFilterInput).toBeEnabled()
+				await expect(itemsPage.filtersToggleButton).not.toContainText('2')
+			} finally {
+				page.off('request', onRequest)
+			}
+		})
+
+		test('filters items via mobile filter sheet with teleported popovers, auto-close on apply, and toolbar reset', async ({
+			itemsPage,
+			page
+		}) => {
+			await page.setViewportSize({ width: 768, height: 900 })
+
+			const itemRequests: string[] = []
+			const onRequest = (req: { url: () => string }) => {
+				if (req.url().includes('/api/items')) {
+					itemRequests.push(req.url())
+				}
+			}
+
+			await itemsPage.gotoItems()
+			await expect(itemsPage.filterSidebar).not.toBeVisible()
+			await expect(itemsPage.filterSidebarSheet).not.toBeVisible()
+
+			await itemsPage.filtersToggleButton.click()
+			await expect(itemsPage.filterSidebarSheet).toBeVisible()
+
+			try {
+				itemRequests.length = 0
+				page.on('request', onRequest)
+
+				await itemsPage.selectStatusFilter('Active', itemsPage.filterSidebarSheet)
+				await itemsPage.applyLabelsFilter(
+					'e2e_mobile_key',
+					'e2e_mobile_val',
+					itemsPage.filterSidebarSheet
+				)
+
+				await expect(itemsPage.filterSidebarSheet).toBeVisible()
+				await expect(
+					itemsPage.filterSidebarSheet.getByRole('button', { name: /^apply$/i })
+				).toBeEnabled()
+				expect(itemRequests).toHaveLength(0)
+
+				await itemsPage.applySidebarFilters(itemsPage.filterSidebarSheet)
+				await expect(itemsPage.filterSidebarSheet).not.toBeVisible()
+
+				expect(
+					itemRequests.some((url) => {
+						const parsed = new URL(url)
+						return (
+							parsed.searchParams.get('adm_status') === '1' &&
+							Boolean(parsed.searchParams.get('labels')?.includes('e2e_mobile_key'))
+						)
+					})
+				).toBe(true)
+				await expect(itemsPage.filtersToggleButton).toContainText('2')
+
+				await itemsPage.resetToolbarFilters()
+				await expect(itemsPage.filtersToggleButton).not.toContainText('2')
+				await expect(itemsPage.resetFilterButton).not.toBeVisible()
+			} finally {
+				page.off('request', onRequest)
+			}
+		})
+
 		test('validates required fields in create item form and handles modal cancel', async ({
 			itemsPage
 		}) => {
