@@ -14,7 +14,7 @@ function areArraysEqual<T>(a?: readonly T[], b?: readonly T[]): boolean {
 	return a.every((item, idx) => item === b[idx])
 }
 
-export function useFilterModel<F extends Record<string, any>>(filter: F, onFilter: () => void) {
+export function useFilterModel<F extends Record<string, any>>(filter: F, onFilter?: () => void) {
 	const statusModel = (
 		key: keyof F = 'adm_status' as keyof F
 	): WritableComputedRef<number | ''> =>
@@ -27,7 +27,7 @@ export function useFilterModel<F extends Record<string, any>>(filter: F, onFilte
 				const normalized = value === 0 || value === 1 ? value : undefined
 				if (filter[key] === normalized) return
 				;(filter as Record<string, any>)[key as string] = normalized
-				onFilter()
+				onFilter?.()
 			}
 		})
 
@@ -38,7 +38,7 @@ export function useFilterModel<F extends Record<string, any>>(filter: F, onFilte
 				const normalized = value?.trim() || undefined
 				if (filter[key] === normalized) return
 				;(filter as Record<string, any>)[key as string] = normalized
-				onFilter()
+				onFilter?.()
 			}
 		})
 
@@ -49,7 +49,7 @@ export function useFilterModel<F extends Record<string, any>>(filter: F, onFilte
 				const normalized = value?.trim() || undefined
 				if (filter[key] === normalized) return
 				;(filter as Record<string, any>)[key as string] = normalized
-				onFilter()
+				onFilter?.()
 			}
 		})
 
@@ -66,7 +66,7 @@ export function useFilterModel<F extends Record<string, any>>(filter: F, onFilte
 				if (areArraysEqual(prev, normalized)) return
 				;(filter as Record<string, any>)[key as string] = normalized
 				options?.onChange?.(normalized, prev)
-				onFilter()
+				onFilter?.()
 			}
 		})
 
