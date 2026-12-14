@@ -132,7 +132,7 @@ pub async fn change_password(
         .ctx("revoke refresh tokens")?;
 
     // Re-issue for the caller, so changing your own password is not a logout.
-    let (access_token, refresh_token) = issue_pair(&tx, &state.jwt, user_id, &username)
+    let (access_token, refresh_token, expires_in) = issue_pair(&tx, &state.jwt, user_id, &username)
         .await
         .ctx("issue tokens")?;
 
@@ -143,7 +143,7 @@ pub async fn change_password(
         ResponseData::from_status(StatusCode::OK).with_data(TokenResponse {
             access_token,
             refresh_token,
-            expires_in: state.jwt.access_ttl_secs(),
+            expires_in,
         }),
     )
 }

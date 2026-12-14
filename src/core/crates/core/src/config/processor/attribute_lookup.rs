@@ -27,7 +27,7 @@ use uuid::Uuid;
 /// Default values are not supported; an input key may list fallback
 /// attributes, and may probe with a regex capture of the value instead of the
 /// whole of it ([`AttributeKeys`]).
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeLookup {
     /// Record-selection predicate over incoming attributes, evaluated once for
@@ -54,7 +54,7 @@ pub struct AttributeLookup {
 }
 
 /// One indexed lookup and the attributes to populate from its matched row.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeLookupRule {
     /// UUID of a configured lookup table. Names are not unique identifiers.
@@ -89,7 +89,7 @@ pub struct AttributeLookupRule {
 /// prefix table its partition columns (possibly none) plus `point`, which
 /// finds the longest stored prefix containing that address. Bindings are
 /// named, so YAML map order does not determine tuple order.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AttributeLookupMatch {
     /// Lookup-table key/partition column -> input attribute. Empty only for an
@@ -111,7 +111,7 @@ pub struct AttributeLookupMatch {
 }
 
 /// One exact attribute key supplying a probe input.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeLookupInput {
     /// Defaults to the rule's destination table. A record rule may also read a

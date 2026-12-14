@@ -171,15 +171,30 @@ fn is_orphaned(ids: &HashSet<Uuid>, name: &str) -> bool {
     Uuid::try_parse(name).is_ok_and(|id| id.to_string() == name && !ids.contains(&id))
 }
 
-/// A sink's exporter, built before the sink has a consumer: everything that
-/// can fail to build (a file to open, client settings) is done. `add` builds
-/// it before it touches the running sink or its topic, so a config it cannot
-/// build leaves both as they were.
+/// Do fallible work before touching the running sink or its topic. Leave
+/// infallible construction to `Worker::new`: `Otel::new` starts connection
+/// tasks, and a rejected or cancelled reload may just drop this value.
 enum Prepared {
     File(file::File),
     Kafka(kafka::Kafka),
-    Otel(otap::Otel),
-    Clickhouse(Box<clickhouse::Clickhouse>),
+    Otel(config::sink::OpenTelemetry),
+    Clickhouse,
+}
+
+/// A standalone reload can prepare every changed exporter before handing over
+/// any live topic. Scaling and routing-only edits need no new exporter.
+pub struct SinkUpdate {
+    conf: config::sink::Sink,
+    exporter: Option<Prepared>,
+}
+
+fn needs_exporter(old: &config::sink::Sink, new: &config::sink::Sink) -> bool {
+    old.channel != new.channel
+        || old.config != new.config
+        || old.retry != new.retry
+        || old.batch != new.batch
+        // The name is fixed on the workers' spans and in the sink's metrics.
+        || old.name != new.name
 }
 
 impl Prepared {
@@ -187,10 +202,8 @@ impl Prepared {
         Ok(match &conf.config {
             config::sink::Config::File(_) => Self::File(file::File::new(conf).await?),
             config::sink::Config::Kafka(_) => Self::Kafka(kafka::Kafka::new(conf)?),
-            config::sink::Config::OpenTelemetry(otel) => Self::Otel(otap::Otel::new(otel.clone())),
-            config::sink::Config::Clickhouse(_) => {
-                Self::Clickhouse(Box::new(clickhouse::Clickhouse::new(conf)))
-            }
+            config::sink::Config::OpenTelemetry(otel) => Self::Otel(otel.clone()),
+            config::sink::Config::Clickhouse(_) => Self::Clickhouse,
         })
     }
 }
@@ -205,10 +218,16 @@ impl Worker {
         let sink: Arc<dyn Sink> = match prepared {
             Prepared::File(x) => Arc::new(file::FileSink::with_exporter(c, channel, x)),
             Prepared::Kafka(x) => Arc::new(kafka::KafkaSink::with_exporter(c, channel, x)),
-            Prepared::Otel(x) => Arc::new(otap::PatrolliSink::with_exporter(c, channel, x)),
-            Prepared::Clickhouse(x) => {
-                Arc::new(clickhouse::ClickhouseSink::with_exporter(c, channel, *x))
-            }
+            Prepared::Otel(otel) => Arc::new(otap::PatrolliSink::with_exporter(
+                c,
+                channel,
+                otap::Otel::new(otel),
+            )),
+            Prepared::Clickhouse => Arc::new(clickhouse::ClickhouseSink::with_exporter(
+                c,
+                channel,
+                clickhouse::Clickhouse::new(&conf),
+            )),
         };
         Self::with_sink(conf, sink)
     }
@@ -436,13 +455,14 @@ impl WorkerGroup {
 
     pub async fn spawn_metrics_reporter(
         self: Arc<Self>,
-        metrics_report_duration: Duration,
+        interval: impl Into<patrolli::common::interval::Interval>,
     ) -> JoinHandle<()> {
+        let mut interval = interval.into();
         let token_clone = self.bg_token.clone();
         tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = tokio::time::sleep(metrics_report_duration) => {
+                    _ = interval.tick() => {
                         let metrics = self.metrics().await;
                         INTERNAL_METRICS.sink.store(Arc::new((Instant::now(), metrics)));
                     }
@@ -558,15 +578,49 @@ impl WorkerGroup {
         }
     }
 
+    pub async fn ids(&self) -> Vec<Uuid> {
+        self.sinks.read().await.keys().copied().collect()
+    }
+
+    pub async fn prepare(&self, conf: config::sink::Sink) -> Result<SinkUpdate> {
+        let build = self
+            .sinks
+            .read()
+            .await
+            .get(&conf.id)
+            .is_none_or(|old| needs_exporter(&old.conf, &conf));
+        let exporter = if build {
+            Some(Prepared::new(&conf).await?)
+        } else {
+            None
+        };
+        Ok(SinkUpdate { conf, exporter })
+    }
+
     pub async fn add(&self, conf: config::sink::Sink) -> Result<()> {
+        self.apply(SinkUpdate {
+            conf,
+            exporter: None,
+        })
+        .await
+    }
+
+    pub async fn apply(&self, SinkUpdate { conf, exporter }: SinkUpdate) -> Result<()> {
         let mut sinks = self.sinks.write().await;
         let id = conf.id;
         let worker_count = conf.worker_count;
-        // Each branch builds the exporter first: a config it cannot build
-        // fails there, with the running sink and its topic untouched.
+        if let Some(existing) = sinks.get(&id)
+            && !needs_exporter(&existing.conf, &conf)
+        {
+            existing.adjust(worker_count).await;
+            return Ok(());
+        }
+        let prepared = match exporter {
+            Some(exporter) => exporter,
+            None => Prepared::new(&conf).await?,
+        };
         if let Some(existing) = sinks.get(&id) {
             if existing.conf.channel != conf.channel {
-                let prepared = Prepared::new(&conf).await?;
                 // Producers move to the new topic at once; the old one only
                 // drains into the old consumer from here on.
                 let consumer = self.channel.replace(&id, conf.channel).await?;
@@ -585,14 +639,7 @@ impl WorkerGroup {
                 }
                 info!(sink_id = %id, sink = %sink.conf.name, payloads_moved = moved, "sink channel replaced");
                 sinks.insert(id, sink);
-            } else if existing.conf.config != conf.config
-                || existing.conf.retry != conf.retry
-                || existing.conf.batch != conf.batch
-                // The name is on the workers' spans and in the sink's
-                // metrics, both fixed when it is built: a rename replaces it.
-                || existing.conf.name != conf.name
-            {
-                let prepared = Prepared::new(&conf).await?;
+            } else {
                 // The consumer carries what the old workers requeue on their
                 // way out over to the new ones.
                 let consumer = existing.sink.get_channel();
@@ -601,11 +648,8 @@ impl WorkerGroup {
                 sink.adjust(worker_count).await;
                 info!(sink_id = %id, sink = %sink.conf.name, "sink replaced");
                 sinks.insert(id, sink);
-            } else {
-                existing.adjust(worker_count).await;
             }
         } else {
-            let prepared = Prepared::new(&conf).await?;
             let consumer = self.channel.get_consumer(&id, conf.channel).await?;
             let sink = Worker::new(conf, prepared, consumer);
             sink.adjust(worker_count).await;

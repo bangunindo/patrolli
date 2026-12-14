@@ -97,7 +97,7 @@ impl From<SeverityNumber> for SeverityNumberSchema {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct LogRowOwned {
     pub observed_time: Option<DateTime<Utc>>,
     #[schema(value_type = Option<SeverityNumberSchema>)]

@@ -265,6 +265,95 @@ impl RunningNode {
 }
 
 #[tokio::test]
+async fn live_heartbeat_changes_respect_the_previous_beats_deadlines() -> Result<()> {
+    setup::setup_logging();
+    let (_db, pool) = setup::setup_db().await;
+    let (leader, owner) =
+        start_spare_leader_and_owner(&pool, Duration::from_secs(30), Duration::from_secs(20))
+            .await?;
+    let owner_id = owner.node_id;
+    owner.stop().await?;
+    let conn = pool.get().await?;
+    // Age the old owner's beat beyond the *new* timeout. Its old promise
+    // still holds, even after the leader has used the new policy for a tick.
+    conn.execute(
+        "UPDATE cluster_nodes SET last_heartbeat = now() - interval '6 seconds' WHERE node_id = $1",
+        &[&owner_id],
+    )
+    .await?;
+    conn.execute("INSERT INTO configs (key, val, last_updated) VALUES ('heartbeat', $1, now())",
+        &[&serde_json::json!({"heartbeat_interval":3,"heartbeat_stale_after":5,"heartbeat_timeout":6})]).await?;
+    let peer = RunningNode::start(&pool, Uuid::now_v7(), "peer", Duration::from_secs(30));
+    wait_until_main(&peer.state).await;
+    assert!(peer.state.is(cluster::NodeStateType::Main));
+    let epoch = peer.state.main_epoch();
+    let beat = eventually(async || {
+        let row = conn
+            .query_one(
+                "SELECT last_heartbeat, heartbeat_timeout FROM cluster_nodes WHERE node_id=$1",
+                &[&leader.node_id],
+            )
+            .await?;
+        ensure!(row.get::<_, i64>(1) == 6, "waiting for new timeout");
+        Ok(row.get::<_, chrono::DateTime<chrono::Utc>>(0))
+    })
+    .await;
+    conn.execute("UPDATE configs SET val = '{\"heartbeat_interval\":0,\"heartbeat_stale_after\":1,\"heartbeat_timeout\":1}' WHERE key='heartbeat'", &[]).await?;
+    eventually(async || {
+        let row = conn.query_one("SELECT last_heartbeat > $2, heartbeat_timeout, heartbeat_stale_after FROM cluster_nodes WHERE node_id=$1", &[&leader.node_id, &beat]).await?;
+        ensure!(row.get::<_, bool>(0), "waiting for next beat");
+        assert_eq!((row.get::<_, i64>(1), row.get::<_, i64>(2)), (6,5));
+        Ok(())
+    }).await;
+    assert_eq!(
+        host_counts(&pool).await?,
+        HashMap::from([(Some(owner_id), 2)])
+    );
+    // A node adopting the shorter policy on its next heartbeat must not
+    // trigger a reload just because the preceding interval was longer.
+    conn.execute("UPDATE configs SET val = $1 WHERE key='heartbeat'",
+        &[&serde_json::json!({"heartbeat_interval":1,"heartbeat_stale_after":2,"heartbeat_timeout":2})]).await?;
+    // Wait for a further beat: the epoch decision follows the first commit.
+    let first = eventually(async || {
+        let row = conn
+            .query_one(
+                "SELECT heartbeat_timeout, last_heartbeat FROM cluster_nodes WHERE node_id=$1",
+                &[&peer.node_id],
+            )
+            .await?;
+        ensure!(row.get::<_, i64>(0) == 2, "waiting for shorter timeout");
+        Ok(row.get::<_, chrono::DateTime<chrono::Utc>>(1))
+    })
+    .await;
+    eventually(async || {
+        conn.query_one(
+            "SELECT 1 FROM cluster_nodes WHERE node_id=$1 AND last_heartbeat > $2",
+            &[&peer.node_id, &first],
+        )
+        .await?;
+        Ok(())
+    })
+    .await;
+    assert!(peer.state.is(cluster::NodeStateType::Main));
+    assert_eq!(peer.state.main_epoch(), epoch);
+    peer.stop().await?;
+    let standby = RunningNode::start(&pool, leader.node_id, "standby", Duration::from_secs(30));
+    eventually(async || {
+        let row = conn
+            .query_one(
+                "SELECT heartbeat_timeout FROM cluster_standby_nodes WHERE node_id=$1",
+                &[&leader.node_id],
+            )
+            .await?;
+        ensure!(row.get::<_, i64>(0) == 2, "waiting for standby");
+        Ok(())
+    })
+    .await;
+    standby.stop().await?;
+    leader.stop().await
+}
+
+#[tokio::test]
 async fn test_spare_failover() -> Result<()> {
     setup::setup_logging();
     let (_db, db_pool) = setup::setup_db().await;
@@ -1177,9 +1266,22 @@ async fn test_invalid_cluster_policy_keeps_last_good_policy() -> Result<()> {
         "invalid policy must not reset max_active_nodes to 0 and activate the spare"
     );
 
+    // A deleted row must not activate the spare either. New assignments
+    // show the leader has completed a balancing pass without the row.
+    let conn = db_pool.get().await?;
+    conn.execute("DELETE FROM configs WHERE key = 'cluster'", &[])
+        .await?;
+    create_hosts(&db_pool, 2).await?;
+    wait_for_host_counts(&db_pool, HashMap::from([(Some(active_owner), 8)])).await;
+    assert!(
+        conn.query_opt("SELECT 1 FROM configs WHERE key = 'cluster'", &[])
+            .await?
+            .is_none()
+    );
+
     // Once repaired, the new policy takes effect.
     set_cluster_policy(&db_pool, serde_json::json!({"max_active_nodes": 2})).await?;
-    wait_for_even_spread(&db_pool, 2, 3).await;
+    wait_for_even_spread(&db_pool, 2, 4).await;
 
     node_1.stop().await?;
     node_2.stop().await?;

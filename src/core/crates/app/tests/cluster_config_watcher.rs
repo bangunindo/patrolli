@@ -187,7 +187,7 @@ async fn test_config_initialization() -> Result<()> {
         secret_keys: setup::secret_keys(),
         node_lock: node_1_state.clone(),
         token: token_1.clone(),
-        poll_interval: Duration::from_secs(1),
+        poll_interval: Duration::from_secs(1).into(),
     };
     let node_2_state = Arc::new(cluster::NodeState::default());
     node_2_state.set_state(cluster::NodeStateType::Main);
@@ -204,7 +204,7 @@ async fn test_config_initialization() -> Result<()> {
         secret_keys: setup::secret_keys(),
         node_lock: node_2_state.clone(),
         token: token_2.clone(),
-        poll_interval: Duration::from_secs(1),
+        poll_interval: Duration::from_secs(1).into(),
     };
     let mut conn = db_pool.get().await?;
     let tx = conn.transaction().await?;
@@ -311,7 +311,7 @@ async fn test_config_incremental_update() -> Result<()> {
         secret_keys: setup::secret_keys(),
         node_lock: node_1_state.clone(),
         token: token_1.clone(),
-        poll_interval: Duration::from_secs(1),
+        poll_interval: Duration::from_secs(1).into(),
     };
     let node_2_state = Arc::new(cluster::NodeState::default());
     node_2_state.set_state(cluster::NodeStateType::Main);
@@ -328,7 +328,7 @@ async fn test_config_incremental_update() -> Result<()> {
         secret_keys: setup::secret_keys(),
         node_lock: node_2_state.clone(),
         token: token_2.clone(),
-        poll_interval: Duration::from_secs(1),
+        poll_interval: Duration::from_secs(1).into(),
     };
     let node_1_task = tokio::spawn(async move {
         node_1_watcher.run().await;
@@ -437,7 +437,7 @@ async fn test_listener_item_cache_propagation() -> Result<()> {
         secret_keys: setup::secret_keys(),
         node_lock: node_1_state.clone(),
         token: token_1.clone(),
-        poll_interval: Duration::from_secs(1),
+        poll_interval: Duration::from_secs(1).into(),
     };
     let node_2_state = Arc::new(cluster::NodeState::default());
     node_2_state.set_state(cluster::NodeStateType::Main);
@@ -454,7 +454,7 @@ async fn test_listener_item_cache_propagation() -> Result<()> {
         secret_keys: setup::secret_keys(),
         node_lock: node_2_state.clone(),
         token: token_2.clone(),
-        poll_interval: Duration::from_secs(1),
+        poll_interval: Duration::from_secs(1).into(),
     };
     let mut conn = db_pool.get().await?;
     let tx = conn.transaction().await?;
@@ -660,7 +660,7 @@ async fn test_cluster_node_forwarder() -> Result<()> {
         secret_keys: setup::secret_keys(),
         node_lock: node_1_state.clone(),
         token: token_1.clone(),
-        poll_interval: Duration::from_secs(1),
+        poll_interval: Duration::from_secs(1).into(),
     };
     let node_2_state = Arc::new(cluster::NodeState::default());
     node_2_state.set_state(cluster::NodeStateType::Main);
@@ -677,7 +677,7 @@ async fn test_cluster_node_forwarder() -> Result<()> {
         secret_keys: setup::secret_keys(),
         node_lock: node_2_state.clone(),
         token: token_2.clone(),
-        poll_interval: Duration::from_secs(1),
+        poll_interval: Duration::from_secs(1).into(),
     };
     let node_1_task = tokio::spawn(async move { node_1_watcher.run().await });
     let node_2_task = tokio::spawn(async move { node_2_watcher.run().await });
@@ -798,7 +798,7 @@ async fn the_monitor_config_is_applied_at_runtime() -> Result<()> {
         secret_keys: setup::secret_keys(),
         node_lock: state,
         token: token.clone(),
-        poll_interval: Duration::from_millis(200),
+        poll_interval: Duration::from_millis(200).into(),
     };
     let task = tokio::spawn(async move { watcher.run().await });
     let set_monitor_config = async |val: &str| -> Result<()> {
@@ -855,6 +855,7 @@ async fn the_monitor_config_is_applied_at_runtime() -> Result<()> {
 /// One node's worth of running watcher, registered in `cluster_nodes` so the
 /// triggers have somewhere to fan their log rows to.
 struct WatchedNode {
+    poll_tx: tokio::sync::watch::Sender<Duration>,
     cache: cache::Cache,
     workers: Arc<DummyWorkerManager>,
     state: Arc<cluster::NodeState>,
@@ -923,6 +924,8 @@ async fn start_node_with(
     let state = Arc::new(cluster::NodeState::default());
     state.set_state(cluster::NodeStateType::Leader);
     prepare(&workers, &state);
+    let (poll_tx, poll_interval) =
+        patrolli::common::interval::Interval::channel(Duration::from_millis(200));
     let watcher = cluster::config_watcher::ConfigWatcher {
         initialized: false,
         sinks: workers.clone(),
@@ -936,10 +939,11 @@ async fn start_node_with(
         secret_keys: setup::secret_keys(),
         node_lock: state.clone(),
         token: token.clone(),
-        poll_interval: Duration::from_millis(200),
+        poll_interval,
     };
     let task = tokio::spawn(async move { watcher.run().await });
     Ok(WatchedNode {
+        poll_tx,
         cache,
         workers,
         state,
@@ -1457,10 +1461,15 @@ async fn standby_clears_caches_and_repromotion_reloads_all_resources() -> Result
     assert_eq!(cache_sizes(&node.cache), [1, 1, 1, 1]);
     assert_eq!(node.tables().len(), 1);
 
-    // Drop to Standby: all caches must be cleared.
+    // Change the live inventory period to an hour. Standby teardown and
+    // repromotion must still complete within the normal eventually deadline.
+    node.poll_tx.send_replace(Duration::from_secs(3600));
+    let closes = node.workers.sink_close_alls.load(Ordering::Relaxed);
     node.state.set_state(cluster::NodeStateType::Standby);
     node.wait_for("standby clears all caches", |n| {
-        cache_sizes(&n.cache) == [0, 0, 0, 0] && n.tables().is_empty()
+        cache_sizes(&n.cache) == [0, 0, 0, 0]
+            && n.tables().is_empty()
+            && n.workers.sink_close_alls.load(Ordering::Relaxed) > closes
     })
     .await;
 
@@ -1726,6 +1735,35 @@ async fn op_status(db_pool: &patrolli::db::Pool, node_id: Uuid) -> Result<i16> {
         )
         .await?
         .try_get(0)?)
+}
+
+#[tokio::test]
+async fn shutdown_standby_notification_leaves_the_pipeline_for_ordered_drain() -> Result<()> {
+    setup::setup_logging();
+    setup::setup_mib().await;
+    let (_db, pool) = setup::setup_db().await;
+    let id = Uuid::now_v7();
+    register_node_with_data(&pool, id).await?;
+    let node = start_node(&pool, id, "node_1").await?;
+    node.initialized().await;
+    let closes = node.workers.sink_close_alls.load(Ordering::Relaxed);
+    let token = node.token.clone();
+    let state = node.state.clone();
+    // Interrupt a reload after it publishes the graph. This forces the
+    // NodeLockLost path, which can bypass the wait at the end of a poll.
+    *node.workers.on_close_all_sink.lock() = Some(Box::new(move || {
+        token.cancel();
+        state.set_state(cluster::NodeStateType::Standby);
+    }));
+    node.state.renew_main_epoch();
+    tokio::time::timeout(setup::EVENTUALLY, node.task).await??;
+    // One close from reinitialization; no extra standby teardown.
+    assert_eq!(
+        node.workers.sink_close_alls.load(Ordering::Relaxed),
+        closes + 1
+    );
+    assert_eq!(cache_sizes(&node.cache), [1, 1, 1, 1]);
+    Ok(())
 }
 
 /// Losing the node lock in the middle of `initialize` abandons the load where

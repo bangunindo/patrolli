@@ -79,16 +79,16 @@ pub async fn refresh(
     let user_id: Uuid = row.get(0);
     let username: String = row.get(1);
 
-    let access_token = state
+    let (access_token, expires_in) = state
         .jwt
-        .sign_access(user_id, &username)
+        .issue_access(user_id, &username)
         .ctx("issue access token")?;
 
     Ok(
         ResponseData::from_status(StatusCode::OK).with_data(TokenResponse {
             access_token,
             refresh_token: payload.refresh_token,
-            expires_in: state.jwt.access_ttl_secs(),
+            expires_in,
         }),
     )
 }

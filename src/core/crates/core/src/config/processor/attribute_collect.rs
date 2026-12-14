@@ -28,7 +28,7 @@ use uuid::Uuid;
 /// candidate row and count an error; an explicit null non-key value is stored
 /// as null, and capacity rejections are counted separately. Telemetry always
 /// passes through unchanged.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeCollect {
     /// Record-selection predicate over incoming attributes, evaluated once for
@@ -48,7 +48,7 @@ pub struct AttributeCollect {
 }
 
 /// One mutable lookup table and the source attributes that populate its rows.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeCollectRule {
     /// UUID of a configured lookup table whose source is `processor` (mutable);
@@ -129,7 +129,7 @@ impl AttributeCollectAction {
 
 /// One entry of `columns`: `null` for a pivoted binding with every option
 /// defaulted, otherwise an [`AttributeCollectInput`].
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(transparent)]
 pub struct AttributeCollectBinding(pub Option<AttributeCollectInput>);
 
@@ -154,7 +154,7 @@ impl std::ops::Deref for AttributeCollectBinding {
 ///
 /// Every pivoted column of a rule is looked up in the same array. Two elements
 /// of one record that normalize to the same name resolve to the highest `<n>`.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeCollectPivot {
     /// Dotted key of the flattened array, such as `snmp.data`; its elements are
@@ -175,7 +175,7 @@ pub struct AttributeCollectPivot {
 
 /// Normalization applied to a pivot element's raw name before it is matched to
 /// a column. A raw name that does not fit the format binds no column.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum NameFormat {
     /// The object name out of an OID as the MIB renders it,
@@ -191,7 +191,7 @@ pub enum NameFormat {
 /// The `MODULE::` prefix, when present, is always dropped. A raw name without a
 /// MIB match — a bare numeric OID such as `1.3.6.1.2.1.2.2.1.2.33` — comes out
 /// as its first arc (`1`) and so matches no column, which is the intent.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SnmpObjectFormat {
     /// Also drop the instance suffix after the object name: `ifDescr.33` ->
@@ -203,7 +203,7 @@ pub struct SnmpObjectFormat {
 }
 
 /// Options of the `regex_extract` name format.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegexExtractFormat {
     /// Regular expression in Rust `regex` syntax, searched anywhere in the raw
@@ -251,7 +251,7 @@ impl From<RegexPattern> for String {
 
 /// One column's source: an exact attribute key, or — without `key` and with a
 /// `pivot` on the rule — the field of an array element selected by name.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AttributeCollectInput {
     /// Only with `key`. Defaults to the rule's source table. A record rule may

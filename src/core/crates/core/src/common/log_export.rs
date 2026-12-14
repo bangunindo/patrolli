@@ -260,7 +260,7 @@ pub struct LogExportFilter {
 /// for a `log`-based crate below that level would get nothing. The lock spans
 /// both steps so concurrent changes cannot leave the level computed by the
 /// older one.
-fn rebuild_interest() {
+pub fn rebuild_interest() {
     static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
     let _guard = LOCK.lock();
     tracing::callsite::rebuild_interest_cache();

@@ -12,6 +12,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+arc-swap.workspace = true
 patrolli.workspace = true
 patrolli-cluster.workspace = true
 patrolli-processor.workspace = true

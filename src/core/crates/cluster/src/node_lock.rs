@@ -7,7 +7,7 @@ use super::{NodeState, NodeStateType};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::{ClientWrapper, GenericClient, Transaction};
-use patrolli::config::cluster::{Cluster as ClusterConfig, ClusterPolicy};
+use patrolli::config::cluster::{Cluster as ClusterConfig, ClusterPolicy, Heartbeat};
 use patrolli::db::AdvisoryLock;
 use patrolli::db::Pool;
 use patrolli::db::schema::ConfigKeys;
@@ -27,6 +27,7 @@ pub struct NodeLock {
     /// holds our `(node_id, name)` standby identity, which is unrecoverable.
     app_shutdown: CancellationToken,
     cluster: ClusterConfig,
+    heartbeat: Heartbeat,
     node_lock: Arc<NodeState>,
     /// The connection holding our standby advisory lock, kept alive across retry
     /// ticks. `Some` means this process owns the `(node_id, name)` identity;
@@ -52,6 +53,7 @@ struct Holder {
     name: String,
     /// How old its heartbeat is.
     age: Duration,
+    timeout: Option<Duration>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -155,6 +157,7 @@ impl NodeLock {
             db_pool,
             token,
             app_shutdown,
+            heartbeat: cluster.heartbeat(),
             cluster,
             node_lock,
             standby_client: None,
@@ -162,6 +165,36 @@ impl NodeLock {
             last_heartbeat: None,
             main_watch: HolderWatch::default(),
         }
+    }
+
+    pub(crate) fn with_initial_policies(
+        mut self,
+        heartbeat: Heartbeat,
+        policy: ClusterPolicy,
+    ) -> Self {
+        self.heartbeat = heartbeat;
+        self.policy = policy;
+        self
+    }
+
+    async fn refresh_heartbeat(&mut self, tx: &Transaction<'_>) -> Result<()> {
+        match super::read_config(tx, ConfigKeys::Heartbeat, Heartbeat::validate).await? {
+            Some(Ok(policy)) if policy != self.heartbeat => {
+                self.heartbeat = policy;
+                info!(
+                    interval_s = policy.heartbeat_interval.as_secs(),
+                    stale_after_s = policy.heartbeat_stale_after.as_secs(),
+                    timeout_s = policy.heartbeat_timeout.as_secs(),
+                    "heartbeat config applied"
+                );
+            }
+            Some(Ok(_)) => {}
+            Some(Err(e)) => {
+                error!(error = %format!("{e:#}"), "invalid heartbeat config, keeping the last good one")
+            }
+            None => error!("missing heartbeat config, keeping the last good one"),
+        }
+        Ok(())
     }
 
     fn node_key(&self) -> i64 {
@@ -177,11 +210,11 @@ impl NodeLock {
         )
     }
 
-    /// Re-read `configs.cluster`. A value that does not parse or validate keeps the
+    /// Re-read `configs.cluster`. A missing or invalid row keeps the
     /// last good policy: falling back to the default would put every spare to work.
     async fn refresh_policy(&mut self, tx: &Transaction<'_>) -> Result<()> {
         match super::read_config(tx, ConfigKeys::Cluster, ClusterPolicy::validate).await? {
-            None => self.set_policy(ClusterPolicy::default()),
+            None => error!("missing cluster policy, keeping the last good one"),
             Some(Ok(policy)) => self.set_policy(policy),
             Some(Err(e)) => {
                 error!(error = %format!("{e:#}"), "invalid cluster policy, keeping the last good one")
@@ -210,7 +243,7 @@ impl NodeLock {
             .query_opt(
                 &format!(
                     "SELECT node_id, name, \
-                        EXTRACT(EPOCH FROM clock_timestamp() - last_heartbeat)::float8 \
+                        EXTRACT(EPOCH FROM clock_timestamp() - last_heartbeat)::float8, heartbeat_timeout \
                     FROM cluster_nodes WHERE {filter} LIMIT 1"
                 ),
                 &[&node_id],
@@ -223,6 +256,9 @@ impl NodeLock {
                 node_id: row.try_get(0)?,
                 name: row.try_get(1)?,
                 age: Duration::from_secs_f64(age.max(0.0)),
+                timeout: row
+                    .try_get::<_, Option<i64>>(3)?
+                    .map(|s| Duration::from_secs(s as u64)),
             })
         })
         .transpose()
@@ -246,7 +282,7 @@ impl NodeLock {
         }
         match self
             .main_watch
-            .observe(age, self.cluster.heartbeat_timeout, Instant::now())
+            .observe(age, self.holder_timeout(holder.as_ref()), Instant::now())
         {
             Some(HolderEvent::Silent(silent)) => error!(
                 main_node,
@@ -259,6 +295,13 @@ impl NodeLock {
             None => {}
         }
         Ok(())
+    }
+
+    fn holder_timeout(&self, holder: Option<&Holder>) -> Duration {
+        match holder {
+            Some(h) => h.timeout.unwrap_or(self.cluster.heartbeat_timeout),
+            None => self.heartbeat.heartbeat_timeout,
+        }
     }
 
     /// While main but not leader: notice a leader that keeps the leader lock
@@ -274,7 +317,7 @@ impl NodeLock {
         let leader_node_id = holder.as_ref().map(|h| tracing::field::display(h.node_id));
         match watch.observe(
             holder.as_ref().map(|h| h.age),
-            self.cluster.heartbeat_timeout,
+            self.holder_timeout(holder.as_ref()),
             Instant::now(),
         ) {
             Some(HolderEvent::Silent(silent)) => error!(
@@ -364,6 +407,9 @@ impl NodeLock {
         tx: &Transaction<'_>,
         judged_from: DateTime<Utc>,
     ) -> Result<()> {
+        // A node still sleeping on the old interval must be judged by the
+        // thresholds it committed, even across a change of leader. YAML is
+        // only the fallback for pre-migration rows during a rolling upgrade.
         let expire_after = self.cluster.heartbeat_timeout.as_secs_f64();
         // a node is live while its heartbeat is this fresh; past it, its hosts fail
         // over. An expired node is never live, so its hosts are moved off before
@@ -378,7 +424,7 @@ impl NodeLock {
                 "UPDATE cluster_nodes SET op_status = 0 \
                 WHERE node_id <> $2 \
                   AND op_status <> 0 \
-                  AND last_heartbeat + make_interval(secs := $1) < $3::timestamptz \
+                   AND last_heartbeat + make_interval(secs := COALESCE(heartbeat_stale_after::float8, $1)) < $3::timestamptz \
                 RETURNING node_id, name, \
                     EXTRACT(EPOCH FROM clock_timestamp() - last_heartbeat)::float8",
                 &[&stale_after, &self.cluster.node_id, &judged_from],
@@ -401,7 +447,7 @@ impl NodeLock {
         let rows = tx
             .query(
                 "SELECT cn.node_id, \
-                    cn.node_id = $2 OR cn.last_heartbeat + make_interval(secs := $1) >= $3::timestamptz, \
+                    cn.node_id = $2 OR cn.last_heartbeat + make_interval(secs := COALESCE(cn.heartbeat_stale_after::float8, $1)) >= $3::timestamptz, \
                     COUNT(h.host_id) FILTER (WHERE NOT h.sticky_monitored_by) \
                 FROM cluster_nodes cn \
                 LEFT JOIN hosts h ON h.monitored_by = cn.node_id \
@@ -490,7 +536,7 @@ impl NodeLock {
             WHERE node_id IN (\
             SELECT node_id FROM cluster_nodes \
             WHERE node_id <> $2 \
-              AND last_heartbeat + make_interval(secs := $1) < $3::timestamptz)",
+              AND last_heartbeat + make_interval(secs := COALESCE(heartbeat_timeout::float8, $1)) < $3::timestamptz)",
             &[&expire_after, &self.cluster.node_id, &judged_from],
         )
         .await
@@ -499,7 +545,7 @@ impl NodeLock {
             .query(
                 "DELETE FROM cluster_nodes \
                 WHERE node_id <> $2 \
-                  AND last_heartbeat + make_interval(secs := $1) < $3::timestamptz \
+                  AND last_heartbeat + make_interval(secs := COALESCE(heartbeat_timeout::float8, $1)) < $3::timestamptz \
                   AND NOT EXISTS (SELECT 1 FROM hosts h WHERE h.monitored_by = cluster_nodes.node_id) \
                 RETURNING node_id, name",
                 &[&expire_after, &self.cluster.node_id, &judged_from],
@@ -513,7 +559,7 @@ impl NodeLock {
         }
         tx.execute(
             "DELETE FROM cluster_standby_nodes \
-            WHERE last_heartbeat + make_interval(secs := $1) < $2::timestamptz",
+            WHERE last_heartbeat + make_interval(secs := COALESCE(heartbeat_timeout::float8, $1)) < $2::timestamptz",
             &[&expire_after, &judged_from],
         )
         .await
@@ -537,21 +583,25 @@ impl NodeLock {
     /// Register (or refresh) our entry in `cluster_standby_nodes` so the API can
     /// report this process as a live standby.
     async fn standby_heartbeat(
-        &self,
-        client: &tokio_postgres::Client,
+        &mut self,
+        client: &mut ClientWrapper,
         metadata: &serde_json::Value,
     ) -> Result<()> {
-        client
+        let tx = client.transaction().await?;
+        self.refresh_heartbeat(&tx).await?;
+        tx
             .execute(
-                "INSERT INTO cluster_standby_nodes(node_id, name, last_heartbeat, metadata) \
-                VALUES ($1, $2, now(), $3) \
+                "INSERT INTO cluster_standby_nodes(node_id, name, last_heartbeat, metadata, heartbeat_timeout) \
+                VALUES ($1, $2, now(), $3, $4) \
                 ON CONFLICT (node_id, name) DO UPDATE SET \
                 last_heartbeat = now(), \
+                heartbeat_timeout = EXCLUDED.heartbeat_timeout, \
                 metadata = EXCLUDED.metadata",
-                &[&self.cluster.node_id, &self.cluster.node_name, metadata],
+                &[&self.cluster.node_id, &self.cluster.node_name, metadata, &(self.heartbeat.heartbeat_timeout.as_secs() as i64)],
             )
             .await
             .context("failed to heartbeat standby node")?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -618,7 +668,7 @@ impl NodeLock {
             if fresh && !self.acquire_standby_lock(&client).await? {
                 return Ok(());
             }
-            self.standby_heartbeat(&client, &node_metadata).await?;
+            self.standby_heartbeat(&mut client, &node_metadata).await?;
             self.watch_main(&client, fresh).await?;
             // keep the session, and with it the lock, alive until the next tick
             self.standby_client = Some(client);
@@ -631,8 +681,9 @@ impl NodeLock {
         // when this tenure last committed a heartbeat, on this process's clock
         let mut last_beat: Option<Instant> = None;
         let expire_after = self.cluster.heartbeat_timeout.as_secs_f64();
-        let mut ticker = time::interval(self.cluster.heartbeat_interval);
+        let mut ticker = time::interval(self.heartbeat.heartbeat_interval);
         ticker.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+        ticker.tick().await;
         // the first heartbeat of a tenure decides how it starts (see below); later
         // ones only watch for the leader having expired this node
         let mut first_tick = true;
@@ -653,6 +704,7 @@ impl NodeLock {
                 .transaction()
                 .await
                 .context("failed to start transaction")?;
+            self.refresh_heartbeat(&tx).await?;
             // `prev` reads the statement's snapshot, so it is the heartbeat this one
             // replaces (none: the row was deleted). It is judged against the clock
             // at the time the upsert is done, not the transaction's `now()`, which
@@ -660,19 +712,21 @@ impl NodeLock {
             let row = tx
                 .query_one(
                     "WITH prev AS (\
-                        SELECT last_heartbeat, op_status FROM cluster_nodes WHERE node_id = $1\
+                        SELECT last_heartbeat, op_status, heartbeat_timeout FROM cluster_nodes WHERE node_id = $1\
                     ), beat AS (\
-                        INSERT INTO cluster_nodes(node_id, name, op_status, last_heartbeat, metadata) \
-                        VALUES ($1, $2, 1, now(), $3) \
+                        INSERT INTO cluster_nodes(node_id, name, op_status, last_heartbeat, metadata, heartbeat_stale_after, heartbeat_timeout) \
+                        VALUES ($1, $2, 1, now(), $3, $6, $7) \
                         ON CONFLICT (node_id) DO UPDATE SET \
                         name = EXCLUDED.name, \
                         op_status = CASE WHEN cluster_nodes.op_status = 0 THEN 1 ELSE cluster_nodes.op_status END, \
                         last_heartbeat = EXCLUDED.last_heartbeat, \
+                        heartbeat_stale_after = EXCLUDED.heartbeat_stale_after, \
+                        heartbeat_timeout = EXCLUDED.heartbeat_timeout, \
                         metadata = EXCLUDED.metadata \
                         RETURNING last_heartbeat\
                     ) \
                     SELECT COALESCE(\
-                        (SELECT last_heartbeat FROM prev) + make_interval(secs := $4) < clock_timestamp(), \
+                        (SELECT last_heartbeat + make_interval(secs := COALESCE(heartbeat_timeout::float8, $4)) FROM prev) < clock_timestamp(), \
                         true), \
                         COALESCE((SELECT last_heartbeat FROM prev) = $5::timestamptz, false), \
                         beat.last_heartbeat, \
@@ -685,6 +739,8 @@ impl NodeLock {
                         &node_metadata,
                         &expire_after,
                         &self.last_heartbeat,
+                        &(self.heartbeat.heartbeat_stale_after.min(self.heartbeat.heartbeat_timeout).as_secs() as i64),
+                        &(self.heartbeat.heartbeat_timeout.as_secs() as i64),
                     ],
                 )
                 .await
@@ -775,7 +831,12 @@ impl NodeLock {
                 self.watch_leader(&client, &mut leader_watch).await?;
             }
             let elapsed = tick_started.elapsed();
-            if elapsed > self.cluster.heartbeat_interval {
+            let period = self.heartbeat.heartbeat_interval;
+            if ticker.period() != period {
+                ticker = time::interval_at(time::Instant::from_std(tick_started) + period, period);
+                ticker.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+            }
+            if elapsed > period {
                 warn!(
                     elapsed_ms = elapsed.as_millis() as u64,
                     leader = leader_lock,

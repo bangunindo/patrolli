@@ -384,6 +384,142 @@ fn file_sink(name: &str, path: &Path, adm_status: i16) -> Value {
 }
 
 #[tokio::test]
+async fn worker_first_upgrade_leaves_token_lifetimes_to_the_api() -> Result<()> {
+    use patrolli::config::BackendFileConfig;
+    use patrolli_cluster::dynamic_config::DynamicConfig;
+
+    let (_db, pool) = setup::setup_db().await;
+    let mut config: BackendFileConfig =
+        serde_yaml_ng::from_str(include_str!("../../../config-backend.yaml"))?;
+    let global = &mut config.global;
+    global.backend.as_mut().unwrap().api = Default::default();
+    let _worker =
+        DynamicConfig::load(&pool, global, |_| {}, |_| panic!("worker applied auth")).await?;
+    let conn = pool.get().await?;
+    assert!(
+        conn.query_opt("SELECT val FROM configs WHERE key='auth'", &[])
+            .await?
+            .is_none()
+    );
+
+    let api = &mut global.backend.as_mut().unwrap().api;
+    api.enabled = true;
+    api.auth.local.access_token_ttl = Duration::from_secs(60);
+    api.auth.local.refresh_token_ttl = Duration::from_secs(1800);
+    let applied = Arc::new(Mutex::new(None));
+    let record = applied.clone();
+    let _api = DynamicConfig::load(
+        &pool,
+        global,
+        |_| {},
+        move |policy| *record.lock() = Some(policy),
+    )
+    .await?;
+    let expected = json!({"access_token_ttl":60,"refresh_token_ttl":1800});
+    let stored: Value = conn
+        .query_one("SELECT val FROM configs WHERE key='auth'", &[])
+        .await?
+        .get(0);
+    assert_eq!(stored, expected);
+    assert_eq!(serde_json::to_value(*applied.lock())?, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_policies_reload_independently_and_only_affect_new_tokens() -> Result<()> {
+    setup::setup_logging();
+    let (db, pool) = setup::setup_db().await;
+    let mut node = Node::start(&db.url).await?;
+    let conn = pool.get().await?;
+    let runtime: Value = conn
+        .query_one("SELECT val FROM configs WHERE key='runtime'", &[])
+        .await?
+        .get(0);
+    assert_eq!(
+        runtime,
+        json!({"internal_metrics_interval":200,"watcher_interval":1})
+    );
+    let login = json!({"username":ADMIN_USER, "password":ADMIN_PASSWORD});
+    let before = node.call(Method::POST, "/auth/login", Some(&login)).await?;
+    assert_eq!(before["expires_in"], 900);
+    // Deliberately leave last_updated unchanged. A bad runtime row must not
+    // stop the other policies from being applied in the same poll.
+    conn.batch_execute(r#"
+        UPDATE configs SET val = '{"internal_metrics_interval":0,"watcher_interval":0}' WHERE key='runtime';
+        UPDATE configs SET val = '{"interval":3,"timeout":1}' WHERE key='link_check';
+        UPDATE configs SET val = '{"level":"debug","disable_throttle":true}' WHERE key='logger';
+        UPDATE configs SET val = '{"access_token_ttl":120,"refresh_token_ttl":3600}' WHERE key='auth';
+    "#).await?;
+    eventually(async || {
+        for message in [
+            "invalid runtime config",
+            "link_check",
+            "logger config applied",
+            "token lifetime config applied",
+        ] {
+            ensure!(
+                node.patrolli.stderr_contains(message),
+                "waiting for {message}"
+            );
+        }
+        Ok(())
+    })
+    .await;
+    let after = node.call(Method::POST, "/auth/login", Some(&login)).await?;
+    assert_eq!(after["expires_in"], 120);
+    for (pair, ttl) in [(&before, 604800.), (&after, 3600.)] {
+        let refresh = pair["refresh_token"].as_str().unwrap();
+        let remaining: f64 = conn.query_one("SELECT extract(epoch FROM expires_at - now())::float8 FROM refresh_tokens WHERE token_hash = digest($1::text, 'sha256')", &[&refresh]).await?.get(0);
+        assert!((remaining - ttl).abs() < 60.);
+    }
+    conn.batch_execute(r#"
+        UPDATE configs SET val = '{"access_token_ttl":0,"refresh_token_ttl":0}' WHERE key='auth';
+        UPDATE configs SET val = '{"internal_metrics_interval":100,"watcher_interval":2}' WHERE key='runtime';
+    "#).await?;
+    eventually(async || {
+        ensure!(
+            node.patrolli.stderr_contains("watcher_interval")
+                && node.patrolli.stderr_contains("key=auth"),
+            "waiting for the next policy poll"
+        );
+        Ok(())
+    })
+    .await;
+    let refresh = json!({"refresh_token":before["refresh_token"]});
+    let renewed = node
+        .call(Method::POST, "/auth/refresh", Some(&refresh))
+        .await?;
+    assert_eq!(renewed["expires_in"], 120);
+    assert_eq!(renewed["refresh_token"], before["refresh_token"]);
+    conn.execute(
+        "DELETE FROM configs WHERE key IN ('cluster', 'monitor')",
+        &[],
+    )
+    .await?;
+    eventually(async || {
+        for message in ["missing cluster policy", "missing monitor config"] {
+            ensure!(
+                node.patrolli.stderr_contains(message),
+                "waiting for {message}"
+            );
+        }
+        Ok(())
+    })
+    .await;
+    assert!(
+        conn.query(
+            "SELECT key FROM configs WHERE key IN ('cluster', 'monitor')",
+            &[]
+        )
+        .await?
+        .is_empty()
+    );
+    node.call(Method::GET, "/hosts", None).await?;
+    node.patrolli.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn api_changes_reach_the_running_node() -> Result<()> {
     setup::setup_logging();
     let (db, _pool) = setup::setup_db().await;
@@ -393,6 +529,10 @@ async fn api_changes_reach_the_running_node() -> Result<()> {
     let syslog_port = free_tcp_port();
     let agent = Agent::start().await?;
     let mut node = Node::start(&db.url).await?;
+    // A deployment reload must leave the node serving database-backed changes.
+    node.patrolli
+        .reload("invalid: [", "ignoring SIGHUP in backend mode")
+        .await;
 
     // ---- Inserted disabled: nothing runs --------------------------------
     // The control sink is created last, so once it runs, the node has read

@@ -335,6 +335,23 @@ pub struct Processor {
     pub captures: RwLock<FxHashMap<Uuid, Arc<Capture>>>,
 }
 
+/// Compiled off the read path, ready for a single atomic publication.
+pub struct CompiledGraph(ProcessorData);
+
+impl CompiledGraph {
+    pub fn prepare(processors: &[processor::Processor], sinks: &[sink::Sink]) -> Result<Self> {
+        let mut graph = ProcessorData::new();
+        for processor in processors {
+            graph.insert_processor(processor.clone());
+        }
+        for sink in sinks {
+            graph.insert_sink(sink.clone());
+        }
+        graph.compile()?;
+        Ok(Self(graph))
+    }
+}
+
 type ProcessorWriteGuard<'a> = MutexGuard<'a, RawMutex, Option<ProcessorData>>;
 type ProcessorReadGuard = Guard<Arc<ProcessorData>>;
 
@@ -421,6 +438,11 @@ impl Processor {
             return Ok(());
         };
         draft.compile()?;
+        self.publish(CompiledGraph(draft));
+        Ok(())
+    }
+
+    pub fn publish(&self, CompiledGraph(draft): CompiledGraph) {
         let (processors, sinks, edges) = (
             draft.processors.len(),
             draft.sinks.len(),
@@ -428,7 +450,6 @@ impl Processor {
         );
         self.finalized.store(Arc::new(draft));
         info!(processors, sinks, edges, "processor graph compiled");
-        Ok(())
     }
 }
 

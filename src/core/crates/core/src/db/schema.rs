@@ -16,6 +16,18 @@ pub enum ClusterNodes {
     OpStatus,
     IsLeader,
     LastHeartbeat,
+    HeartbeatStaleAfter,
+    HeartbeatTimeout,
+    Metadata,
+}
+
+#[derive(Iden)]
+pub enum ClusterStandbyNodes {
+    Table,
+    NodeId,
+    Name,
+    LastHeartbeat,
+    HeartbeatTimeout,
     Metadata,
 }
 
@@ -488,6 +500,11 @@ impl TryFrom<i16> for AdmStatus {
 pub enum ConfigKeys {
     Monitor,
     Cluster,
+    Heartbeat,
+    LinkCheck,
+    Logger,
+    Runtime,
+    Auth,
 }
 
 impl From<ConfigKeys> for &str {
@@ -495,6 +512,11 @@ impl From<ConfigKeys> for &str {
         match value {
             ConfigKeys::Monitor => "monitor",
             ConfigKeys::Cluster => "cluster",
+            ConfigKeys::Heartbeat => "heartbeat",
+            ConfigKeys::LinkCheck => "link_check",
+            ConfigKeys::Logger => "logger",
+            ConfigKeys::Runtime => "runtime",
+            ConfigKeys::Auth => "auth",
         }
     }
 }

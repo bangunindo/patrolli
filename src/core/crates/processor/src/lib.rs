@@ -744,14 +744,18 @@ impl WorkerGroup {
         }
     }
 
-    pub async fn spawn_metrics_reporter(&mut self, metrics_report_duration: Duration) {
+    pub async fn spawn_metrics_reporter(
+        &mut self,
+        interval: impl Into<patrolli::common::interval::Interval>,
+    ) {
+        let mut interval = interval.into();
         let token_clone = self.token.clone();
         let internal_metrics_clone = self.internal_metrics.clone();
         let config_cache = self.config_cache.clone();
         let task = tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = tokio::time::sleep(metrics_report_duration) => {
+                    _ = interval.tick() => {
                         // Reconcile on the tick: this is exactly where a label
                         // set that stopped existing needs to stop being rendered.
                         internal_metrics_clone.retain_live(&config_cache);

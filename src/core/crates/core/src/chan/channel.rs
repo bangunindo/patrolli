@@ -1106,24 +1106,22 @@ struct ChannelGroup<T, M> {
 
     internal_metrics: Arc<InternalMetrics<T>>,
     remote_metrics: Arc<ArcSwap<(Instant, internal_metrics::Channel)>>,
-    update_interval: Duration,
 }
 
 impl<T: Topic, M: Message> ChannelGroup<T, M> {
     fn new(
-        update_interval: Duration,
+        update_interval: impl Into<crate::common::interval::Interval>,
         remote_metrics: Arc<ArcSwap<(Instant, internal_metrics::Channel)>>,
     ) -> Arc<Self> {
         let internal_metrics = Arc::new(InternalMetrics::default());
         let im_clone = internal_metrics.clone();
         let group = Arc::new(Self {
-            update_interval,
             remote_metrics,
             internal_metrics,
             inner: ArcSwap::new(Arc::new(Collection::new(im_clone))),
             admin_lock: Default::default(),
         });
-        group.spawn_metrics_reporter();
+        group.spawn_metrics_reporter(update_interval.into());
         group
     }
 
@@ -1133,15 +1131,9 @@ impl<T: Topic, M: Message> ChannelGroup<T, M> {
             .store(Arc::new((Instant::now(), metrics)));
     }
 
-    fn spawn_metrics_reporter(self: &Arc<Self>) {
+    fn spawn_metrics_reporter(self: &Arc<Self>, mut ticker: crate::common::interval::Interval) {
         let weak = Arc::downgrade(self);
-        let update_interval = self.update_interval;
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(update_interval);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // `interval` ticks immediately the first time. The topology paths
-            // already publish an initial snapshot, so wait a full interval.
-            ticker.tick().await;
             loop {
                 ticker.tick().await;
                 let Some(group) = weak.upgrade() else {
@@ -1403,7 +1395,7 @@ impl<T: Topic, M: Message> SenderChannel<T, M> {
 }
 
 pub fn new<T: Topic, M: Message>(
-    update_interval: Duration,
+    update_interval: impl Into<crate::common::interval::Interval>,
     remote_metrics: Arc<ArcSwap<(Instant, internal_metrics::Channel)>>,
 ) -> (AdminChannel<T, M>, SenderChannel<T, M>) {
     let inner = ChannelGroup::<T, M>::new(update_interval, remote_metrics);

@@ -24,7 +24,7 @@ pub use attribute_lookup::AttributeLookup;
 pub use dns_lookup::DnsLookup;
 pub use transform::Transform;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Processor {
     pub id: Uuid,
@@ -42,7 +42,7 @@ impl Processor {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, EnumDiscriminants, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, EnumDiscriminants, ToSchema)]
 #[serde(rename_all = "snake_case", tag = "type", content = "config")]
 #[schema(as = ProcessorConfig)]
 #[strum_discriminants(
@@ -100,7 +100,7 @@ impl Config {
 // Type alias because utoipa doesn't work with types literally named "Value"
 pub type FilterValue = Value;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(as = FilterValue)]
 pub enum Value {
@@ -110,7 +110,7 @@ pub enum Value {
     String(SmolStr),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub enum KeyValueOp {
     #[serde(rename = "=")]
     Equal,
@@ -149,7 +149,7 @@ impl AttributeTable {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeFilterExpr {
     pub table: AttributeTable,
@@ -173,7 +173,7 @@ impl AttributeFilterExpr {
 
 // TODO: array filter. let's say we have [{oid: 1.1.1, val: 2}, {oid: 1.1.2, val: 3}]
 //  and we want to match the value with oid 1.1.1
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttributeFilter {
     #[schema(no_recursion)]
@@ -226,6 +226,13 @@ pub struct DropAttributes {
     #[serde(skip)]
     #[debug(skip)]
     pub transforms: Option<TableTransform>,
+}
+
+// Compare the configuration, not the transforms derived during validation.
+impl PartialEq for DropAttributes {
+    fn eq(&self, other: &Self) -> bool {
+        self.keys == other.keys
+    }
 }
 
 impl Clone for DropAttributes {
@@ -283,6 +290,12 @@ pub struct AddAttributes {
     #[serde(skip)]
     #[debug(skip)]
     pub transforms: Option<TableTransform>,
+}
+
+impl PartialEq for AddAttributes {
+    fn eq(&self, other: &Self) -> bool {
+        self.overwrite == other.overwrite && self.kv_map == other.kv_map
+    }
 }
 
 impl Clone for AddAttributes {
@@ -353,6 +366,12 @@ pub struct RenameAttributes {
     #[serde(skip)]
     #[debug(skip)]
     pub transforms: Option<TableTransform>,
+}
+
+impl PartialEq for RenameAttributes {
+    fn eq(&self, other: &Self) -> bool {
+        self.rename_map == other.rename_map
+    }
 }
 
 impl Clone for RenameAttributes {
