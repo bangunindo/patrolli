@@ -190,6 +190,68 @@ test.describe('Configuration Management - Hosts', () => {
 				await apiHelper.deleteHostByName(hostName)
 			}
 		})
+
+		test('filters hosts via desktop filter sidebar with deferred apply, minimize/expand, and reset', async ({
+			hostPage,
+			page,
+			apiHelper
+		}) => {
+			const hostName = `e2e-filter-host-${Date.now()}`
+			const labelKey = 'e2e_filter_key'
+			const labelValue = `val-${Date.now()}`
+			const hostRequests: string[] = []
+			const onRequest = (req: { url: () => string }) => {
+				if (req.url().includes('/api/hosts')) {
+					hostRequests.push(req.url())
+				}
+			}
+
+			try {
+				await hostPage.gotoHosts()
+				await hostPage.openCreateModal()
+				await hostPage.fillHostName(hostName)
+				await hostPage.setStatus(true)
+				await hostPage.addLabel(labelKey, labelValue)
+				await hostPage.submitForm()
+				await expect(hostPage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await expect(hostPage.filterSidebar).toBeVisible()
+				await hostPage.minimizeSidebarButton.click()
+				await expect(hostPage.filterSidebar).not.toBeVisible()
+				await hostPage.filtersToggleButton.click()
+				await expect(hostPage.filterSidebar).toBeVisible()
+
+				hostRequests.length = 0
+				page.on('request', onRequest)
+
+				await hostPage.selectStatusFilter('Active')
+				await hostPage.applyLabelsFilter(labelKey, labelValue)
+
+				await expect(hostPage.applyFilterButton).toBeEnabled()
+				expect(hostRequests).toHaveLength(0)
+
+				await hostPage.applySidebarFilters()
+
+				expect(
+					hostRequests.some((url) => {
+						const parsed = new URL(url)
+						return (
+							parsed.searchParams.get('adm_status') === '1' &&
+							Boolean(parsed.searchParams.get('labels')?.includes(labelKey))
+						)
+					})
+				).toBe(true)
+				await expect(hostPage.filtersToggleButton).toContainText('2')
+				await expect(await hostPage.getRowByName(hostName)).toBeVisible({ timeout: 10_000 })
+
+				await hostPage.resetSidebarFilters()
+				await expect(hostPage.applyFilterButton).toBeDisabled()
+				await expect(hostPage.filtersToggleButton).not.toContainText('2')
+			} finally {
+				page.off('request', onRequest)
+				await apiHelper.deleteHostByName(hostName)
+			}
+		})
 	})
 
 	test.describe('Single-Cluster Host Form', () => {

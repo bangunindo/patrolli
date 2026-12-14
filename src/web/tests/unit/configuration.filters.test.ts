@@ -52,7 +52,6 @@ vi.mock('vue-router', () => ({
 import AppTable from '@/components/app/AppTable.vue'
 import EndpointForm from '@/components/configuration/endpoint/Form.vue'
 import EndpointTable from '@/components/configuration/endpoint/Table.vue'
-import HostTable from '@/components/configuration/host/Table.vue'
 import ItemsTable from '@/components/configuration/items/Table.vue'
 import ListenerTable from '@/components/configuration/listener/Table.vue'
 import SinkTable from '@/components/configuration/sinks/Table.vue'
@@ -60,7 +59,6 @@ import TemplateTable from '@/components/configuration/templates/Table.vue'
 import TemplateItemsTable from '@/components/configuration/template-items/Table.vue'
 import PipelineTable from '@/components/pipeline/Table.vue'
 import UserToolbar from '@/components/users/UserToolbar.vue'
-import HostIndex from '@/pages/configuration/host/index.vue'
 import ListenerIndex from '@/pages/configuration/listener/index.vue'
 import ItemIndex from '@/pages/configuration/item/index.vue'
 import SinkIndex from '@/pages/configuration/sink/index.vue'
@@ -161,147 +159,6 @@ describe('Configuration Filters', () => {
 		mockRoute.path = '/configuration/item'
 		vi.restoreAllMocks()
 		vi.clearAllMocks()
-	})
-
-	describe('Hosts Filter', () => {
-		it('should render inline filters for Node, Status, Labels, and Templates', async () => {
-			const wrapper = mount(HostTable, { global: { stubs: globalStubs } })
-			await flushPromises()
-
-			const autocompletes = wrapper.findAllComponents({ name: 'AppInputAutocomplete' })
-			expect(autocompletes.length).toBe(3)
-
-			expect(autocompletes[0].props('placeholder')).toBe('All Nodes')
-			expect(autocompletes[0].props('subLabelKey')).toBe('cluster_name')
-			expect(autocompletes[0].props('multiple')).toBe(false)
-			expect(autocompletes[0].props('remote')).toBe(false)
-			expect(autocompletes[0].props('clearable')).toBe(true)
-
-			expect(autocompletes[1].props('placeholder')).toBe('All Status')
-			expect(autocompletes[1].props('multiple')).toBe(false)
-			expect(autocompletes[1].props('clearable')).toBe(true)
-
-			expect(autocompletes[2].props('placeholder')).toBe('All Templates')
-			expect(autocompletes[2].props('subLabelKey')).toBe('cluster_name')
-			expect(autocompletes[2].props('maxVisibleTags')).toBe(1)
-			expect(autocompletes[2].props('multiple')).toBe(true)
-			expect(autocompletes[2].props('remote')).toBe(true)
-			expect(autocompletes[2].props('clearable')).toBe(true)
-
-			const labelsFilter = wrapper.findComponent({ name: 'AppFilterLabels' })
-			expect(labelsFilter.exists()).toBe(true)
-			expect(labelsFilter.props('placeholder')).toBe('All Labels')
-		})
-
-		it('should update hostsStore filters, trigger remote template search, and reset all filters together', async () => {
-			const store = useHostsStore()
-			const fetchHostsSpy = vi.spyOn(store, 'fetchHosts')
-			const fetchFilterTemplatesSpy = vi.spyOn(store, 'fetchFilterTemplates')
-			const wrapper = mount(HostTable, { global: { stubs: globalStubs } })
-			await flushPromises()
-
-			const findResetButton = () =>
-				wrapper.findAll('button').find((btn) => btn.text().trim() === 'Reset')
-
-			expect(findResetButton()).toBeUndefined()
-
-			fetchHostsSpy.mockClear()
-			const autocompletes = wrapper.findAllComponents({ name: 'AppInputAutocomplete' })
-			const labelsFilter = wrapper.findComponent({ name: 'AppFilterLabels' })
-
-			await autocompletes[0].vm.$emit('update:modelValue', 'node-1')
-			await flushPromises()
-			expect(findResetButton()).toBeDefined()
-			expect(store.filter.monitored_by).toBe('node-1')
-			expect(store.pagination.currentPage).toBe(1)
-			expect(store.filter.offset).toBe(0)
-			expect(fetchHostsSpy).toHaveBeenCalledTimes(1)
-
-			await autocompletes[0].vm.$emit('update:modelValue', '')
-			await flushPromises()
-			expect(findResetButton()).toBeUndefined()
-			expect(store.filter.monitored_by).toBeUndefined()
-			expect(fetchHostsSpy).toHaveBeenCalledTimes(2)
-
-			await autocompletes[1].vm.$emit('update:modelValue', 0)
-			await flushPromises()
-			expect(store.filter.adm_status).toBe(0)
-
-			await autocompletes[1].vm.$emit('update:modelValue', 1)
-			await flushPromises()
-			expect(store.filter.adm_status).toBe(1)
-
-			await labelsFilter.vm.$emit('update:modelValue', '{"env":"prod"}')
-			await flushPromises()
-			expect(store.filter.labels).toBe('{"env":"prod"}')
-
-			await autocompletes[2].vm.$emit('update:modelValue', ['tmpl-1', 'tmpl-2'])
-			await flushPromises()
-			expect(store.filter.template_ids).toEqual(['tmpl-1', 'tmpl-2'])
-
-			await autocompletes[2].vm.$emit('search', 'linux')
-			await flushPromises()
-			expect(fetchFilterTemplatesSpy).toHaveBeenCalledWith(undefined, 'linux', [
-				'tmpl-1',
-				'tmpl-2'
-			])
-
-			await autocompletes[0].vm.$emit('update:modelValue', 'node-2')
-			store.filter.name = 'web-01'
-			store.pagination.currentPage = 2
-			store.filter.offset = 10
-			await flushPromises()
-
-			fetchHostsSpy.mockClear()
-			await findResetButton()!.trigger('click')
-			await flushPromises()
-
-			expect(findResetButton()).toBeUndefined()
-			expect(store.filter.name).toBeUndefined()
-			expect(store.filter.monitored_by).toBeUndefined()
-			expect(store.filter.adm_status).toBeUndefined()
-			expect(store.filter.labels).toBeUndefined()
-			expect(store.filter.template_ids).toBeUndefined()
-			expect(store.pagination.currentPage).toBe(1)
-			expect(store.filter.offset).toBe(0)
-			expect(fetchHostsSpy).toHaveBeenCalledTimes(1)
-		})
-
-		it('should reset hostsStore filter and query state on unmount without extra fetch', async () => {
-			const store = useHostsStore()
-			const fetchHostsSpy = vi.spyOn(store, 'fetchHosts')
-			const wrapper = mount(HostIndex, { global: { stubs: globalStubs } })
-			await flushPromises()
-
-			store.filter.monitored_by = 'node-1'
-			store.filter.adm_status = 1
-			store.filter.labels = '{"env":"prod"}'
-			store.filter.template_ids = ['tmpl-1']
-			store.filter.name = 'web-01'
-			store.filter.order_by = 'name'
-			store.filter.order_dir = 'asc'
-			store.filter.offset = 20
-			store.pagination.currentPage = 3
-			store.currentHost = { host_id: 'host-1', name: 'Web 01' } as any
-			const initialLimit = store.filter.limit
-
-			fetchHostsSpy.mockClear()
-			wrapper.unmount()
-			await flushPromises()
-
-			expect(store.filter.monitored_by).toBeUndefined()
-			expect(store.filter.adm_status).toBeUndefined()
-			expect(store.filter.labels).toBeUndefined()
-			expect(store.filter.template_ids).toBeUndefined()
-			expect(store.filter.name).toBeUndefined()
-			expect(store.filter.order_by).toBeUndefined()
-			expect(store.filter.order_dir).toBeUndefined()
-			expect(store.filter.offset).toBe(0)
-			expect(store.pagination.currentPage).toBe(1)
-			expect(store.filter.limit).toBe(initialLimit)
-			expect(store.currentHost).toBeNull()
-			expect(fetchHostsSpy).not.toHaveBeenCalled()
-		})
 	})
 
 	describe('Listeners Filter', () => {
