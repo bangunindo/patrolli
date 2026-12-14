@@ -258,6 +258,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route("/users/{user_id}", get(users::get_user))
         .route("/users/{user_id}", patch(users::update_user))
         .route("/users/{user_id}", delete(users::delete_user))
+        .route("/users/{user_id}/role", put(users::assign_user_role))
         .route("/users/{user_id}/unlink-sso", post(users::unlink_sso));
 
     api_routes = api_routes.layer(axum::middleware::from_fn_with_state(

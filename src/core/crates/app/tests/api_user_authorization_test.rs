@@ -626,3 +626,242 @@ async fn own_password_rejects_a_hash_changed_while_waiting() {
         .unwrap();
     assert_eq!(row.get::<_, i64>(0), 1);
 }
+
+async fn role_id(h: &Harness, builtin: &str) -> uuid::Uuid {
+    h.pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT role_id FROM roles WHERE builtin_key = $1",
+            &[&builtin],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+async fn put_role(
+    h: &Harness,
+    caller: &setup::api::TestUser,
+    target: &setup::api::TestUser,
+    role_id: uuid::Uuid,
+) -> (StatusCode, Value) {
+    send(
+        h.request(
+            Method::PUT,
+            &format!("/api/v1/users/{}/role", target.user_id),
+            caller,
+        )
+        .json(&serde_json::json!({"role_id":role_id})),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn role_assignment_checks_current_protection_destination_and_delegation() {
+    use serde_json::json;
+    let h = Harness::start().await;
+    let member = h.user("member").await;
+    let operator = h.user_with_role("operator", "operator").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let peer = h.user_with_role("peer", "admin").await;
+    let sa = h.user_with_role("sa", "superadmin").await;
+    let target = h.user("target").await;
+    let member_role = role_id(&h, "member").await;
+    let operator_role = role_id(&h, "operator").await;
+    let admin_role = role_id(&h, "admin").await;
+    let sa_role = role_id(&h, "superadmin").await;
+    let equivalent = custom_role(&h, "admin", "equivalent-but-unlabelled").await;
+    for caller in [&member, &operator] {
+        let (status, body) = put_role(&h, caller, &target, member_role).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    for destination in [operator_role, member_role, equivalent] {
+        let (status, body) = put_role(&h, &admin, &target, destination).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["role_id"], destination.to_string());
+        assert!(body["data"].get("permissions").is_none());
+    }
+    // Admin may promote a lower target to its equivalent, but may not manage it afterward.
+    for peer_target in [&peer, &target] {
+        let (status, body) = put_role(&h, &admin, peer_target, member_role).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let (status, body) = put_role(&h, &sa, peer_target, member_role).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let broader = custom_role(&h, "member", "low-level-broader-grant").await;
+    h.pool
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "INSERT INTO role_permissions VALUES ($1, 'users:delete', '{\"kind\":\"all\"}')",
+            &[&broader],
+        )
+        .await
+        .unwrap();
+    for destination in [broader, sa_role] {
+        let (status, body) = put_role(&h, &admin, &target, destination).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let (status, body) = send(
+            h.request(Method::POST, "/api/v1/users", &admin)
+                .json(&json!({"username":format!("denied-{destination}"), "role_id":destination})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    for (caller, destination) in [(&admin, equivalent), (&sa, sa_role), (&sa, broader)] {
+        let (status, body) = send(
+            h.request(Method::POST, "/api/v1/users", caller)
+                .json(&json!({"username":format!("created-{destination}"), "role_id":destination})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["data"]["role_id"], destination.to_string());
+    }
+    let custom_actor = custom_role(&h, "admin", "assignment-action-is-insufficient").await;
+    assign_fixture_role(&h, &admin, custom_actor).await;
+    for action in ["roles:delegate", "users:assign_role"] {
+        let client = h.pool.get().await.unwrap();
+        client
+            .execute(
+                "DELETE FROM role_permissions WHERE role_id = $1 AND action = $2",
+                &[&custom_actor, &action],
+            )
+            .await
+            .unwrap();
+        let (status, body) = put_role(&h, &admin, &target, operator_role).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        client.execute("INSERT INTO role_permissions SELECT $1, action, scope FROM role_permissions WHERE role_id = $2 AND action = $3", &[&custom_actor, &admin_role, &action]).await.unwrap();
+    }
+    h.pool
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "UPDATE users SET adm_status = 0 WHERE user_id = $1",
+            &[&target.user_id],
+        )
+        .await
+        .unwrap();
+    let (status, body) = put_role(&h, &admin, &target, operator_role).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["adm_status"], 0);
+    let path = format!("/api/v1/users/{}/role", target.user_id);
+    for payload in [
+        json!({}),
+        json!({"role_id":null}),
+        json!({"role_id":member_role,"permissions":[]}),
+        json!({"role_id":member_role,"email":"ignored@example.test"}),
+    ] {
+        let (status, _) = send(h.request(Method::PUT, &path, &sa).json(&payload)).await;
+        assert!(status.is_client_error());
+    }
+    let missing = uuid::Uuid::now_v7();
+    let (status, body) = put_role(&h, &sa, &target, missing).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = send(
+        h.request(Method::POST, "/api/v1/users", &sa)
+            .json(&json!({"username":"missing-role", "role_id":missing})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test]
+async fn role_demotion_preserves_last_enabled_builtin_superadmin_and_no_op() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("sole-enabled", "superadmin").await;
+    let disabled = h.user_with_role("disabled-sa", "superadmin").await;
+    let equivalent_user = h.user("equivalent-user").await;
+    let equivalent_role = custom_role(&h, "superadmin", "not-builtin-superadmin").await;
+    assign_fixture_role(&h, &equivalent_user, equivalent_role).await;
+    h.pool
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "UPDATE users SET adm_status = 0 WHERE user_id = $1",
+            &[&disabled.user_id],
+        )
+        .await
+        .unwrap();
+    let sa_role = role_id(&h, "superadmin").await;
+    let member_role = role_id(&h, "member").await;
+    let (status, body) = put_role(&h, &sa, &sa, sa_role).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for destination in [member_role, equivalent_role] {
+        let (status, body) = put_role(&h, &sa, &sa, destination).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    }
+    // An equivalent custom account does not bypass the builtin identity safeguard.
+    let (status, body) = put_role(&h, &equivalent_user, &sa, member_role).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = put_role(&h, &sa, &disabled, member_role).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let other = h.user_with_role("other-enabled", "superadmin").await;
+    let (status, body) = put_role(&h, &sa, &sa, member_role).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["role_id"], member_role.to_string());
+    assert_eq!(body["data"]["allow_sso"], false, "{body}");
+    assert_eq!(body["data"]["sso_linked"], false, "{body}");
+    let (status, body) = put_role(&h, &other, &other, member_role).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+}
+
+#[tokio::test]
+async fn role_assignment_reloads_authority_after_guard_wait() {
+    for disable_caller in [false, true] {
+        let h = Harness::start().await;
+        let admin = h.user_with_role("admin", "admin").await;
+        let target = h.user("target").await;
+        let actor_role = custom_role(&h, "admin", "mutable-authority").await;
+        assign_fixture_role(&h, &admin, actor_role).await;
+        let destination = role_id(&h, "operator").await;
+        let mut blocker = h.pool.get().await.unwrap();
+        let tx = blocker.transaction().await.unwrap();
+        tx.batch_execute("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        let pending = tokio::spawn(send(
+            h.request(
+                Method::PUT,
+                &format!("/api/v1/users/{}/role", target.user_id),
+                &admin,
+            )
+            .json(&serde_json::json!({"role_id":destination})),
+        ));
+        wait_for_account_lock(&h, "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE").await;
+        if disable_caller {
+            tx.execute(
+                "UPDATE users SET adm_status = 0 WHERE user_id = $1",
+                &[&admin.user_id],
+            )
+            .await
+            .unwrap();
+        } else {
+            tx.execute(
+                "DELETE FROM role_permissions WHERE role_id = $1 AND action = 'roles:delegate'",
+                &[&actor_role],
+            )
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let (status, body) = pending.await.unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let row = h
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .query_one(
+                "SELECT role_id FROM users WHERE user_id = $1",
+                &[&target.user_id],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, uuid::Uuid>(0), role_id(&h, "member").await);
+    }
+}

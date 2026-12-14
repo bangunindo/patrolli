@@ -1,0 +1,98 @@
+// SPDX-FileCopyrightText: 2026 PT Bangunindo Teknusa Jaya
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use crate::error::ApiResultExt;
+use crate::handlers::users::update_user::UpdateUserResponse;
+use crate::handlers::users::{
+    AccountWriteLock, USER_COLUMNS, destination_role, forbidden, lock_account_write,
+    protect_last_enabled_superadmin, read_user, row_to_user, user_authorization, user_responses,
+};
+use crate::response::{ResponseData, ResponseError};
+use crate::state::AppState;
+use axum::{
+    Extension, Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use chrono::Utc;
+use patrolli::authz::{Actor, BuiltinRole};
+use patrolli::db::schema::Users;
+use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query};
+use sea_query_postgres::PostgresBinder;
+use serde::Deserialize;
+use std::sync::Arc;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssignUserRoleRequest {
+    pub role_id: Uuid,
+}
+
+/// Assign a role using current target protection and destination delegation limits.
+#[utoipa::path(
+    put,
+    path = "/users/{user_id}/role",
+    params(("user_id" = Uuid, Path, description = "User UUID")),
+    request_body = AssignUserRoleRequest,
+    responses(
+        (status = 200, description = "User role assigned", body = ResponseData<UpdateUserResponse>),
+        (status = 400, description = "Invalid input", body = ResponseError),
+        (status = 403, description = "Forbidden", body = ResponseError),
+        (status = 404, description = "User or role not found", body = ResponseError),
+        (status = 409, description = "Cannot demote the last enabled Superadmin", body = ResponseError),
+        (status = 500, description = "Internal server error", body = ResponseError)
+    ),
+    tag = "users",
+    security(("bearerAuth" = []))
+)]
+pub async fn assign_user_role(
+    State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
+    Path(user_id): Path<Uuid>,
+    Json(payload): Json<AssignUserRoleRequest>,
+) -> Result<ResponseData<UpdateUserResponse>, ResponseError> {
+    let mut client = state.db_pool.get().await.ctx("get database connection")?;
+    let tx = client.transaction().await.ctx("start transaction")?;
+    // The target may become Superadmin while this request waits for the lock.
+    lock_account_write(&tx, actor.user_id(), user_id, AccountWriteLock::Removal).await?;
+    let target = read_user(&*tx, user_id).await?;
+    let snapshot =
+        user_authorization(&*tx, actor.user_id(), &[target.role_id, payload.role_id]).await?;
+    let destination = destination_role(&snapshot, payload.role_id)?;
+    if !snapshot
+        .actor()
+        .can_assign_role(target.target(&snapshot)?, destination)
+    {
+        return Err(forbidden());
+    }
+    let updated = if target.role_id == payload.role_id {
+        target
+    } else {
+        if target.target(&snapshot)?.role.definition().builtin_key == Some(BuiltinRole::Superadmin)
+        {
+            protect_last_enabled_superadmin(&tx, user_id).await?;
+        }
+        let (sql, values) = Query::update()
+            .table(Users::Table)
+            .value(Users::RoleId, payload.role_id)
+            .value(Users::LastUpdated, Utc::now())
+            .and_where(Expr::col(Users::UserId).eq(user_id))
+            .returning(Query::returning().columns(USER_COLUMNS))
+            .build_postgres(PostgresQueryBuilder);
+        let row = tx
+            .query_one(&sql, &values.as_params())
+            .await
+            .ctx("assign user role")?;
+        row_to_user(&row).ctx("parse user")?
+    };
+    // Use the new role's grants for a self-assignment response.
+    let snapshot = user_authorization(&*tx, actor.user_id(), &[updated.role_id]).await?;
+    let response = user_responses(&*tx, &snapshot, vec![updated])
+        .await?
+        .remove(0);
+    tx.commit().await.ctx("commit transaction")?;
+    Ok(ResponseData::from_status(StatusCode::OK).with_data(UpdateUserResponse(response)))
+}

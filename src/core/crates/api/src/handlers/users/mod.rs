@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+pub mod assign_user_role;
 pub mod create_user;
 pub mod delete_user;
 pub mod get_user;
@@ -10,6 +11,7 @@ pub mod list_users;
 pub mod unlink_sso;
 pub mod update_user;
 
+pub use assign_user_role::assign_user_role;
 pub use create_user::create_user;
 pub use delete_user::delete_user;
 pub use get_user::get_user;
@@ -23,7 +25,7 @@ use crate::error::ApiResultExt;
 use crate::response::ResponseError;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, Resource, UserTarget};
+use patrolli::authz::{Action, Actor, Resource, Role, UserTarget};
 use patrolli::db::authz::{AccountAuthorization, AuthorizationSnapshot, load_authorization};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{AdmStatus, Roles, Users};
@@ -32,6 +34,7 @@ use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use utoipa::{OpenApi, ToSchema};
+use uuid::Uuid;
 
 const DEFAULT_USER_ROLE_BUILTIN_KEY: &str = "member";
 
@@ -51,6 +54,7 @@ const USER_COLUMNS: [Users; 9] = [
 #[derive(OpenApi)]
 #[openapi(
     paths(
+        assign_user_role::assign_user_role,
         list_users::list_users,
         create_user::create_user,
         get_user::get_user,
@@ -325,10 +329,7 @@ fn require_create(
     snapshot: &AuthorizationSnapshot,
     role_id: uuid::Uuid,
 ) -> Result<(), ResponseError> {
-    let role = snapshot
-        .role(role_id)
-        .ok_or_else(|| anyhow::anyhow!("destination role is missing"))
-        .ctx("resolve destination role")?;
+    let role = destination_role(snapshot, role_id)?;
     if snapshot.actor().can_create_user(role) {
         Ok(())
     } else {
@@ -357,4 +358,15 @@ where
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(deserializer).map(Some)
+}
+
+fn destination_role(
+    snapshot: &AuthorizationSnapshot,
+    role_id: Uuid,
+) -> Result<&Role, ResponseError> {
+    snapshot.role(role_id).ok_or_else(|| {
+        ResponseError::from_status(StatusCode::NOT_FOUND)
+            .with_title("Role not found")
+            .with_detail("The destination role does not exist.")
+    })
 }

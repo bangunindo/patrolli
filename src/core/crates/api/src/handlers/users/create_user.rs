@@ -29,6 +29,8 @@ pub struct CreateUserRequest {
     pub password: Option<String>,
     pub display_name: Option<String>,
     pub email: Option<String>,
+    /// Omission selects the builtin Member role.
+    pub role_id: Option<Uuid>,
     #[serde(default)]
     pub allow_sso: bool,
     #[serde(default = "default_adm_status")]
@@ -53,6 +55,7 @@ pub struct CreateUserResponse(pub UserResponse);
         (status = 201, description = "User created", body = ResponseData<CreateUserResponse>),
         (status = 400, description = "Validation error", body = ResponseError),
         (status = 403, description = "Forbidden", body = ResponseError),
+        (status = 404, description = "Role not found", body = ResponseError),
         (status = 409, description = "Username already exists", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -89,7 +92,10 @@ pub async fn create_user(
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let connection: &tokio_postgres::Client = &client;
-    let role_id = default_role_id(connection).await?;
+    let role_id = match payload.role_id {
+        Some(role_id) => role_id,
+        None => default_role_id(connection).await?,
+    };
     let snapshot = user_authorization(connection, actor.user_id(), &[role_id]).await?;
     require_create(&snapshot, role_id)?;
     let password_hash = match &payload.password {
