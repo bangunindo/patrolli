@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::attr_write::{self, Write};
-use anyhow::{Result, anyhow};
-use arrow::array::{AsArray, RecordBatch};
-use arrow::compute::cast;
-use arrow::datatypes::{DataType, UInt16Type};
+use anyhow::{Context, Result, anyhow};
+use arrow::array::{ArrayRef, AsArray, BooleanArray, DictionaryArray, PrimitiveArray, RecordBatch};
+use arrow::compute::filter;
+use arrow::datatypes::{ArrowDictionaryKeyType, ArrowNativeType, UInt16Type};
+use arrow::downcast_dictionary_array;
 use otel_arrow_dfe_pdata::schema::consts;
 use patrolli::cache::lookup_table::cell::CellRef;
 use patrolli::config::processor::AttributeTable;
@@ -16,28 +17,16 @@ use patrolli::config::processor::mask_attributes::{
 use patrolli::payload::{Payload, Value, attr};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
+use std::sync::Arc;
 
-/// Errors leave the payload unchanged and never interrupt the processor chain.
-pub(super) fn mask_attributes(mut pl: Payload, config: &MaskAttributes) -> (Payload, bool) {
-    match apply(&mut pl, config) {
-        Ok(()) => (pl, false),
-        Err(_) => (pl, true),
-    }
-}
-
-fn apply(pl: &mut Payload, config: &MaskAttributes) -> Result<()> {
-    let mut data = pl.data.clone();
+pub(super) fn mask_attributes(mut pl: Payload, config: &MaskAttributes) -> Result<Payload> {
     for table in [
         AttributeTable::Record,
         AttributeTable::Scope,
         AttributeTable::Resource,
     ] {
         let payload_type = attr_write::attrs_payload_type(&pl.data, &table);
-        let Some(batch) = pl
-            .data
-            .get(payload_type)
-            .filter(|batch| batch.num_rows() > 0)
-        else {
+        let Some(batch) = pl.data.get(payload_type) else {
             continue;
         };
         let rules: FxHashMap<_, _> = config
@@ -49,88 +38,108 @@ fn apply(pl: &mut Payload, config: &MaskAttributes) -> Result<()> {
         if rules.is_empty() {
             continue;
         }
-        let keys = attr::StrCol::try_new(
-            batch
-                .column_by_name(consts::ATTRIBUTE_KEY)
-                .ok_or_else(|| anyhow!("missing attribute key column"))?
-                .as_ref(),
-        )?;
-        if !keys.may_hold_any(rules.keys().copied()) {
-            continue;
-        }
-        let parents = batch
-            .column_by_name(consts::PARENT_ID)
-            .and_then(|column| column.as_primitive_opt::<UInt16Type>())
-            .ok_or_else(|| anyhow!("missing UInt16 attribute parent column"))?;
-        let needs_strings = rules.values().any(|rule| {
-            rule.preserve_length || matches!(rule.operation, MaskOperation::Partial { .. })
-        });
-        let values = needs_strings
-            .then(|| attr::AttrValueCols::try_new(batch))
-            .transpose()?;
-        let mut replacements = Vec::new();
-        for (row, parent) in parents.iter().enumerate() {
-            if parent.is_none() || !keys.is_valid(row) {
-                continue;
-            }
-            let Some(rule) = rules.get(keys.value(row)) else {
-                continue;
-            };
-            let replacement = match &rule.operation {
-                MaskOperation::Full { mask_with } if !rule.preserve_length => {
-                    Some(Cow::Borrowed(mask_with))
-                }
-                _ => {
-                    let Some(value) = values.as_ref().and_then(|v| v.value_at_or_null(row)) else {
-                        continue;
-                    };
-                    match value {
-                        Value::String(value) => mask_text(value.as_str(), rule)
-                            .map(|value| Cow::Owned(MaskValue::String(value))),
-                        _ => None,
-                    }
-                }
-            };
-            if let Some(replacement) = replacement {
-                replacements.push((row, replacement));
-            }
-        }
-        let rows: Vec<_> = replacements.iter().map(|(row, _)| *row).collect();
-        let writes: Vec<_> = replacements
-            .iter()
-            .map(|(row, value)| Write {
-                parent: parents.value(*row),
-                key: keys.value(*row),
-                cell: match value.as_ref() {
-                    MaskValue::String(v) => CellRef::String(v),
-                    MaskValue::Integer(v) => CellRef::Integer(*v),
-                    MaskValue::Double(v) => CellRef::Double(*v),
-                    MaskValue::Null => CellRef::Null,
-                },
-            })
-            .collect();
-        let Some(merged) = attr_write::replace_rows(batch, &rows, &writes)? else {
-            continue;
-        };
-        // OTAP sends dictionary values too; discard unreferenced plaintext.
-        let columns = merged
+        let merged =
+            mask_rows(batch, &rules).with_context(|| format!("masking {table:?} attributes"))?;
+        // IPC writes entire dictionaries, even for slices with no matching rows.
+        let batch = merged.as_ref().unwrap_or(batch);
+        let columns = batch
             .columns()
             .iter()
             .map(|column| {
-                if let DataType::Dictionary(_, value_type) = column.data_type() {
-                    cast(&cast(column, value_type)?, column.data_type())
-                } else {
-                    Ok(column.clone())
-                }
+                downcast_dictionary_array!(column => compact_dictionary(column), _ => Ok(column.clone()))
             })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let merged = RecordBatch::try_new(merged.schema(), columns)?;
-        data.set(payload_type, merged)
-            .map_err(|e| anyhow!("set masked attributes: {e}"))?;
+            .collect::<Result<Vec<_>>>()
+            .context("compacting masked attribute dictionaries")?;
+        let batch = RecordBatch::try_new(batch.schema(), columns)
+            .context("rebuilding masked attributes")?;
+        pl.data
+            .set(payload_type, batch)
+            .context("setting masked attributes")?;
     }
-    // Commit only after every replacement batch has passed Arrow validation.
-    pl.data = data;
-    Ok(())
+    Ok(pl)
+}
+
+fn compact_dictionary<K: ArrowDictionaryKeyType>(dict: &DictionaryArray<K>) -> Result<ArrayRef> {
+    let used = dict.occupancy();
+    if used.count_set_bits() == dict.values().len() {
+        return Ok(Arc::new(dict.clone()));
+    }
+
+    // Filter in dictionary order so each new index is at most its original index.
+    let mut remap = vec![K::Native::default(); dict.values().len()];
+    for (new, old) in used.set_indices().enumerate() {
+        remap[old] = K::Native::usize_as(new);
+    }
+    let keys: PrimitiveArray<K> = dict.keys_iter().map(|key| key.map(|i| remap[i])).collect();
+    let values = filter(dict.values(), &BooleanArray::new(used, None))?;
+    Ok(Arc::new(DictionaryArray::try_new(keys, values)?))
+}
+
+fn mask_rows(
+    batch: &RecordBatch,
+    rules: &FxHashMap<&str, &MaskRule>,
+) -> Result<Option<RecordBatch>> {
+    let keys = attr::StrCol::try_new(
+        batch
+            .column_by_name(consts::ATTRIBUTE_KEY)
+            .ok_or_else(|| anyhow!("missing attribute key column"))?
+            .as_ref(),
+    )?;
+    if !keys.may_hold_any(rules.keys().copied()) {
+        return Ok(None);
+    }
+    let parents = batch
+        .column_by_name(consts::PARENT_ID)
+        .and_then(|column| column.as_primitive_opt::<UInt16Type>())
+        .ok_or_else(|| anyhow!("missing UInt16 attribute parent column"))?;
+    let needs_strings = rules.values().any(|rule| {
+        rule.preserve_length || matches!(rule.operation, MaskOperation::Partial { .. })
+    });
+    let values = needs_strings
+        .then(|| attr::AttrValueCols::try_new(batch))
+        .transpose()?;
+    let mut replacements = Vec::new();
+    for (row, parent) in parents.iter().enumerate() {
+        if parent.is_none() || !keys.is_valid(row) {
+            continue;
+        }
+        let Some(rule) = rules.get(keys.value(row)) else {
+            continue;
+        };
+        let replacement = match &rule.operation {
+            MaskOperation::Full { mask_with } if !rule.preserve_length => {
+                Some(Cow::Borrowed(mask_with))
+            }
+            _ => {
+                let Some(value) = values.as_ref().and_then(|v| v.value_at_or_null(row)) else {
+                    continue;
+                };
+                match value {
+                    Value::String(value) => mask_text(value.as_str(), rule)
+                        .map(|value| Cow::Owned(MaskValue::String(value))),
+                    _ => None,
+                }
+            }
+        };
+        if let Some(replacement) = replacement {
+            replacements.push((row, replacement));
+        }
+    }
+    let rows: Vec<_> = replacements.iter().map(|(row, _)| *row).collect();
+    let writes: Vec<_> = replacements
+        .iter()
+        .map(|(row, value)| Write {
+            parent: parents.value(*row),
+            key: keys.value(*row),
+            cell: match value.as_ref() {
+                MaskValue::String(v) => CellRef::String(v),
+                MaskValue::Integer(v) => CellRef::Integer(*v),
+                MaskValue::Double(v) => CellRef::Double(*v),
+                MaskValue::Null => CellRef::Null,
+            },
+        })
+        .collect();
+    attr_write::replace_rows(batch, &rows, &writes)
 }
 
 fn mask_text(value: &str, config: &MaskRule) -> Option<String> {
@@ -200,11 +209,11 @@ fn mask_text(value: &str, config: &MaskRule) -> Option<String> {
 mod tests {
     use super::*;
     use crate::test_payloads::{logs_with_attrs, tagged_signals};
+    use arrow::datatypes::DataType;
     use otel_arrow_dfe_pdata::otlp::attributes::AttributeValueType;
     use otel_arrow_dfe_pdata::schema::consts;
     use patrolli::config::processor::{Config, Processor};
     use serde_json::{Value as Json, json};
-    use std::sync::Arc;
     use uuid::Uuid;
 
     fn config(extra: Json) -> MaskAttributes {
@@ -319,8 +328,7 @@ mod tests {
                     &[("email", "")],
                 ],
             );
-            let (out, errored) = mask_attributes(pl, &config);
-            assert!(!errored);
+            let out = mask_attributes(pl, &config).unwrap();
             let batch = out
                 .data
                 .get(attr_write::attrs_payload_type(
@@ -424,8 +432,7 @@ mod tests {
                 .remove(0),
             );
             let ty = attr_write::attrs_payload_type(&pl.data, &config.masks[0].table);
-            let (out, errored) = mask_attributes(pl.clone(), &config);
-            assert!(!errored);
+            let out = mask_attributes(pl.clone(), &config).unwrap();
             assert_eq!(out.num_items(), pl.num_items());
             let batch = out.data.get(ty).unwrap();
             assert_eq!(batch.num_rows(), pl.data.get(ty).unwrap().num_rows());
@@ -470,8 +477,7 @@ mod tests {
         ] {
             let config = config(extra);
             let ty = attr_write::attrs_payload_type(&pl.data, &config.masks[0].table);
-            let (out, errored) = mask_attributes(pl.clone(), &config);
-            assert!(!errored);
+            let out = mask_attributes(pl.clone(), &config).unwrap();
             assert_eq!(out.data.get(ty), pl.data.get(ty));
         }
     }
@@ -487,8 +493,7 @@ mod tests {
         );
         for replacement in [json!(null), json!("[REDACTED]")] {
             let config = config(json!({"mask_with": replacement}));
-            let (out, errored) = mask_attributes(pl.clone(), &config);
-            assert!(!errored);
+            let out = mask_attributes(pl.clone(), &config).unwrap();
             let ty = attr_write::attrs_payload_type(&out.data, &config.masks[0].table);
             let column = out
                 .data
@@ -515,6 +520,93 @@ mod tests {
         }
     }
 
+    fn dictionary_logs(other: &str, repeats: usize) -> Payload {
+        use arrow::array::{StringArray, UInt8Array, UInt16Array};
+        use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType;
+
+        let mut pl = crate::test_payloads::logs(1);
+        let mut indices = vec![1u16; repeats + 1];
+        indices[0] = 0;
+        let indices = UInt16Array::from(indices);
+        let dict = |values: Vec<&str>| -> ArrayRef {
+            Arc::new(
+                DictionaryArray::<UInt16Type>::try_new(
+                    indices.clone(),
+                    Arc::new(StringArray::from(values)),
+                )
+                .unwrap(),
+            )
+        };
+        let batch = RecordBatch::try_from_iter([
+            (consts::ATTRIBUTE_KEY, dict(vec!["email", "other"])),
+            (
+                consts::ATTRIBUTE_STR,
+                dict(vec!["discarded@example.com", other]),
+            ),
+            (
+                consts::PARENT_ID,
+                Arc::new(UInt16Array::from(vec![0; repeats + 1])),
+            ),
+            (
+                consts::ATTRIBUTE_TYPE,
+                Arc::new(UInt8Array::from(vec![
+                    AttributeValueType::Str as u8;
+                    repeats + 1
+                ])),
+            ),
+        ])
+        .unwrap();
+        pl.data.set(ArrowPayloadType::LogAttrs, batch).unwrap();
+        pl
+    }
+
+    #[test]
+    fn no_match_slices_discard_unreferenced_secrets_from_disk_ipc() {
+        use patrolli::chan::Codec;
+
+        let mut pl = dictionary_logs("keep", 1);
+        let ty = attr_write::attrs_payload_type(&pl.data, &AttributeTable::Record);
+        let slice = pl.data.get(ty).unwrap().slice(1, 1);
+        pl.data.set(ty, slice).unwrap();
+        let contains_secret = |pl: &Payload| {
+            let mut ipc = Vec::new();
+            pl.encode(&mut ipc, false).unwrap();
+            let secret = b"discarded@example.com";
+            ipc.windows(secret.len()).any(|bytes| bytes == secret)
+        };
+        assert!(contains_secret(&pl));
+        for extra in [
+            json!({"attribute_key": "absent"}),
+            json!({"attribute_key": "other", "operation": "partial", "value_regex": "nothing"}),
+        ] {
+            let out = mask_attributes(pl.clone(), &config(extra)).unwrap();
+            assert!(!contains_secret(&out));
+            assert_eq!(crate::test_payloads::attr_strs(&out, ty, "other"), ["keep"]);
+        }
+    }
+
+    #[test]
+    fn masking_keeps_large_repeated_values_dictionary_encoded() {
+        let large = "x".repeat(64 * 1024);
+        let repeats = 16_384;
+        let pl = dictionary_logs(&large, repeats);
+        let rules = config(json!({}));
+        let (out, allocated) = crate::test_alloc::measure(|| mask_attributes(pl, &rules).unwrap());
+        // Allow space for Arrow buffers and row selections, but never 1 GiB of repeated text.
+        assert!(
+            allocated.bytes < 16 * large.len() + 128 * repeats,
+            "{allocated:?}"
+        );
+        let values = attr::get_record_attr(&out)
+            .unwrap()
+            .column_by_name(consts::ATTRIBUTE_STR)
+            .unwrap();
+        assert_eq!(values.as_any_dictionary().values().len(), 2);
+        let strings = attr::StrCol::try_new(values.as_ref()).unwrap();
+        assert_eq!(strings.value(0), "*");
+        assert_eq!(strings.value(repeats), large);
+    }
+
     #[test]
     fn multiple_masks_share_a_table_with_fewer_allocations_than_a_chain() {
         let attrs = [
@@ -538,15 +630,12 @@ mod tests {
         };
         combined.validate().unwrap();
         let batched_input = pl.clone();
-        let ((out, errored), batched) =
-            crate::test_alloc::measure(|| mask_attributes(batched_input, &combined));
-        assert!(!errored);
+        let (out, batched) =
+            crate::test_alloc::measure(|| mask_attributes(batched_input, &combined).unwrap());
         let (chained, chain) = crate::test_alloc::measure(|| {
-            configs.iter().fold(pl, |pl, config| {
-                let (out, errored) = mask_attributes(pl, config);
-                assert!(!errored);
-                out
-            })
+            configs
+                .iter()
+                .fold(pl, |pl, config| mask_attributes(pl, config).unwrap())
         });
         assert_eq!(out.data, chained.data);
         assert!(
@@ -585,8 +674,7 @@ mod tests {
         let config = config(json!({"operation": "partial", "value_regex": "secret",
             "mask_with": "[REDACTED]"}));
         let ty = attr_write::attrs_payload_type(&pl.data, &AttributeTable::Record);
-        let (out, errored) = mask_attributes(pl, &config);
-        assert!(!errored);
+        let out = mask_attributes(pl, &config).unwrap();
         assert_eq!(
             crate::test_payloads::attr_strs(&out, ty, "email"),
             ["[REDACTED]", "keep", "keep", "[REDACTED]"]
@@ -610,8 +698,7 @@ mod tests {
         ] {
             let config = config(extra);
             let ty = attr_write::attrs_payload_type(&pl.data, &AttributeTable::Record);
-            let (out, errored) = mask_attributes(pl.clone(), &config);
-            assert!(!errored);
+            let out = mask_attributes(pl.clone(), &config).unwrap();
             assert_eq!(crate::test_payloads::attr_strs(&out, ty, "email"), expected);
         }
     }
@@ -636,8 +723,7 @@ mod tests {
                         })
                         .collect(),
                 };
-                let (out, errored) = mask_attributes(pl.clone(), &config);
-                assert!(!errored);
+                let out = mask_attributes(pl.clone(), &config).unwrap();
                 let processor = Arc::new(Processor {
                     id: Uuid::now_v7(),
                     name: "mask".into(),
@@ -677,19 +763,17 @@ mod tests {
             json!({"operation": "partial", "value_regex": "\\d+"}),
         ] {
             let config = config(extra);
-            let (out, errored) = mask_attributes(pl.clone(), &config);
-            assert!(!errored);
+            let out = mask_attributes(pl.clone(), &config).unwrap();
             let ty = attr_write::attrs_payload_type(&out.data, &config.masks[0].table);
             assert_eq!(out.data.get(ty), pl.data.get(ty));
         }
-        let (number, _) = mask_attributes(pl, &config(json!({"mask_with": 2})));
+        let number = mask_attributes(pl, &config(json!({"mask_with": 2}))).unwrap();
         for extra in [
             json!({"preserve_length": true}),
             json!({"operation": "partial", "value_regex": ".+"}),
         ] {
             let config = config(extra);
-            let (out, errored) = mask_attributes(number.clone(), &config);
-            assert!(!errored);
+            let out = mask_attributes(number.clone(), &config).unwrap();
             let ty = attr_write::attrs_payload_type(&out.data, &config.masks[0].table);
             assert_eq!(out.data.get(ty), number.data.get(ty));
         }

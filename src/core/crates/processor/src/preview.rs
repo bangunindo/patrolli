@@ -61,16 +61,7 @@ impl Chain {
     ) -> Result<Payload> {
         match &processor.config {
             Config::Null => Ok(pl),
-            Config::MaskAttributes(config) => {
-                let (pl, errored) = mask_attributes::mask_attributes(pl, config);
-                if errored && skipped.is_none() {
-                    *skipped = Some(anyhow!(
-                        "processor {}: attribute masking skipped, see the server log",
-                        processor.name
-                    ));
-                }
-                Ok(pl)
-            }
+            Config::MaskAttributes(config) => mask_attributes::mask_attributes(pl, config),
             Config::AttributeFilter(filter) => attribute_filter::attribute_filter(pl, filter),
             Config::DropAttributes(DropAttributes { transforms, .. })
             | Config::AddAttributes(AddAttributes { transforms, .. })
