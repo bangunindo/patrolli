@@ -38,7 +38,7 @@ use otel_arrow_dfe_pdata::proto::opentelemetry::collector::logs::v1::{
 use otel_arrow_dfe_pdata::proto::opentelemetry::common::v1::any_value::Value as AnyVal;
 use otel_arrow_dfe_pdata::proto::opentelemetry::common::v1::{AnyValue, KeyValue};
 use otel_arrow_dfe_pdata::proto::opentelemetry::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
-use setup::patrolli::{Patrolli, free_tcp_port};
+use setup::patrolli::Patrolli;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -403,8 +403,7 @@ async fn collect_and_lookup_through_hash_and_prefix_tables() {
     std::fs::write(&owners_csv, OWNERS_CSV).unwrap();
     std::fs::write(&geo_csv, GEO_CSV).unwrap();
 
-    let port = free_tcp_port();
-    let yaml = config(port, &owners_csv, &geo_csv);
+    let yaml = config(0, &owners_csv, &geo_csv);
     let mut patrolli = Patrolli::start("lookup", &yaml, &[]);
     let started = tokio::time::Instant::now();
     while !patrolli.stderr_contains("startup complete") {
@@ -414,6 +413,13 @@ async fn collect_and_lookup_through_hash_and_prefix_tables() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    let port = setup::eventually(async || {
+        Ok(patrolli
+            .listening_addr("server listening", "listener=otlp", "addr")
+            .context("waiting for OTLP listener")?
+            .port())
+    })
+    .await;
     let mut client = setup::eventually(async || {
         Ok(LogsServiceClient::connect(format!("http://127.0.0.1:{port}")).await?)
     })

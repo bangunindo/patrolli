@@ -17,6 +17,7 @@
 
 mod setup;
 
+use anyhow::Context;
 use hickory_resolver::proto::op::{Message, MessageType, OpCode, ResponseCode};
 use hickory_resolver::proto::rr::rdata::PTR;
 use hickory_resolver::proto::rr::{Name, RData, Record, RecordType};
@@ -27,7 +28,7 @@ use otel_arrow_dfe_pdata::proto::opentelemetry::common::v1::any_value::Value as 
 use otel_arrow_dfe_pdata::proto::opentelemetry::common::v1::{AnyValue, KeyValue};
 use otel_arrow_dfe_pdata::proto::opentelemetry::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
 use parking_lot::Mutex;
-use setup::patrolli::{Patrolli, free_tcp_port};
+use setup::patrolli::Patrolli;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -216,8 +217,7 @@ fn seen(patrolli: &Patrolli, id: &str) -> Option<BTreeMap<String, String>> {
 async fn names_reach_later_records_without_holding_up_the_first() {
     setup::setup_logging();
     let responder = Responder::start(&[("8.8.8.8", "dns.google.")]).await;
-    let (port, metrics_port) = (free_tcp_port(), free_tcp_port());
-    let mut patrolli = Patrolli::start("dns", &config(port, responder.port, metrics_port), &[]);
+    let mut patrolli = Patrolli::start("dns", &config(0, responder.port, 0), &[]);
     let started = tokio::time::Instant::now();
     while !patrolli.stderr_contains("startup complete") {
         assert!(
@@ -226,6 +226,16 @@ async fn names_reach_later_records_without_holding_up_the_first() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    let (port, metrics_port) = setup::eventually(async || {
+        let otlp = patrolli
+            .listening_addr("server listening", "listener=otlp", "addr")
+            .context("waiting for OTLP listener")?;
+        let metrics = patrolli
+            .listening_addr("prometheus endpoint listening", "", "address")
+            .context("waiting for Prometheus")?;
+        Ok((otlp.port(), metrics.port()))
+    })
+    .await;
     let mut client = setup::eventually(async || {
         Ok(LogsServiceClient::connect(format!("http://127.0.0.1:{port}")).await?)
     })

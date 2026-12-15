@@ -6,11 +6,8 @@
 
 mod setup;
 
-use anyhow::ensure;
-use setup::{
-    eventually,
-    patrolli::{Patrolli, free_tcp_port},
-};
+use anyhow::{Context, ensure};
+use setup::{eventually, patrolli::Patrolli};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 
@@ -87,6 +84,16 @@ async fn connect(port: u16) -> TcpStream {
     eventually(async || Ok(TcpStream::connect(("127.0.0.1", port))?)).await
 }
 
+/// Where the `syslog` listener listens, read from stderr line `since` on.
+async fn syslog_address(daemon: &Patrolli, since: usize) -> std::net::SocketAddr {
+    eventually(async || {
+        daemon
+            .listening_addr_since(since, "server listening", "listener=syslog", "addr")
+            .context("waiting for syslog address")
+    })
+    .await
+}
+
 async fn probe(daemon: &Patrolli, stream: &mut TcpStream, body: &str, site: &str) {
     writeln!(
         stream,
@@ -108,12 +115,19 @@ async fn probe(daemon: &Patrolli, stream: &mut TcpStream, body: &str, site: &str
 
 #[tokio::test]
 async fn live_globals_reschedule_reporters_and_filter_an_existing_tcp_listener() {
-    let port = free_tcp_port();
-    let metrics_port = free_tcp_port();
-    let yaml = pipeline(port).replace("global:", &format!(
-        "global:\n  prometheus: {{address: '127.0.0.1:{metrics_port}'}}\n  internal_metrics_interval: 60000"
-    ));
+    let yaml = pipeline(0).replace(
+        "global:",
+        "global:\n  prometheus: {address: '127.0.0.1:0'}\n  internal_metrics_interval: 60000",
+    );
     let mut daemon = start(&yaml).await;
+    let port = syslog_address(&daemon, 0).await.port();
+    let metrics_port = eventually(async || {
+        Ok(daemon
+            .listening_addr("prometheus endpoint listening", "", "address")
+            .context("waiting for Prometheus")?
+            .port())
+    })
+    .await;
     let mut session = connect(port).await;
     probe(&daemon, &mut session, "before", "london").await;
     let debug = yaml.replace(
@@ -206,9 +220,9 @@ sinks:
 
 #[tokio::test]
 async fn rejected_and_noop_reloads_keep_the_pipeline_and_tcp_session() {
-    let port = free_tcp_port();
-    let yaml = pipeline(port);
+    let yaml = pipeline(0);
     let mut daemon = start(&yaml).await;
+    let port = syslog_address(&daemon, 0).await.port();
     let mut stream = connect(port).await;
     probe(&daemon, &mut stream, "before", "london").await;
     daemon.reload(&yaml, "configuration reload unchanged").await;
@@ -245,22 +259,25 @@ async fn rejected_and_noop_reloads_keep_the_pipeline_and_tcp_session() {
 #[tokio::test]
 async fn add_replace_and_remove_live_workers() {
     let mut daemon = start(BASE).await;
-    let port = free_tcp_port();
-    daemon.reload(&pipeline(port), COMPLETE).await;
+    daemon.reload(&pipeline(0), COMPLETE).await;
+    let port = syslog_address(&daemon, 0).await.port();
     probe(&daemon, &mut connect(port).await, "added", "london").await;
-    let new_port = free_tcp_port();
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("out.log");
-    let next = pipeline(new_port)
+    let next = pipeline(0)
+        .replace("127.0.0.1:0", "127.0.0.2:0")
         .replace("path: stdout", &format!("path: {}", output.display()))
         .replace(
             "monitor: {worker_count: 1}",
             "monitor: {worker_count: 2, batch_timeout: 50}",
         );
+    let since = daemon.stderr_len();
     daemon.reload(&next, COMPLETE).await;
+    let new_address = syslog_address(&daemon, since).await;
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    let mut new_stream = eventually(async || Ok(TcpStream::connect(new_address)?)).await;
     writeln!(
-        connect(new_port).await,
+        new_stream,
         "<14>1 2026-05-01T10:20:30Z router test - - - replaced"
     )
     .unwrap();
@@ -273,7 +290,7 @@ async fn add_replace_and_remove_live_workers() {
     })
     .await;
     daemon.reload(BASE, COMPLETE).await;
-    assert!(TcpStream::connect(("127.0.0.1", new_port)).is_err());
+    assert!(TcpStream::connect(new_address).is_err());
     assert!(daemon.stderr_contains("sink removed"));
     daemon.stop().await;
 }

@@ -73,6 +73,8 @@ failing one shows its own logs, `--nocapture` shows everything. `RUST_LOG` sets 
 Third-party images are pinned to exact versions; the Kafka, Redpanda and ClickHouse servers
 the sink tests run against switch to `latest` with `PATROLLI_TEST_UPSTREAM=latest`, for catching an
 upstream release that breaks a sink. Wait for a condition with `setup::eventually`, not a sleep.
+A daemon's TCP servers listen on port 0 and the test reads the bound port from the log
+(`Patrolli::listening_addr`); a port picked free beforehand can be taken before the daemon binds it.
 
 `crates/app/tests/bench_*.rs` are throughput harnesses, not assertions (only `bench_kafka` wants Docker, for a
 disposable broker). Their harness test is
@@ -477,7 +479,8 @@ in the log, not the response body. Explicit 4xx (`NOT_FOUND`, `CONFLICT`) are bu
 the database tests instead of a container each), `PATROLLI_TEST_UPSTREAM` (`latest` to test the sinks
 against the newest Kafka, Redpanda and ClickHouse instead of the pinned versions),
 `PATROLLI_TEST_PANIC` (`processor`: the first processor batch panics; read by debug builds only, for
-`crates/app/tests/shutdown_test.rs`).
+`crates/app/tests/shutdown_test.rs`), `PATROLLI_TEST_EPHEMERAL_PORTS` (`1`: a listen address may use
+port 0; read by debug builds only, set for every daemon `setup::patrolli::Patrolli` starts).
 - hickory logs routine resolution misses at `warn` (thousands per cold batch), so `init_logging`
   pins `hickory_resolver`, `hickory_net` and `hickory_proto` at `error` unless
   `global.logger.modules` names them. Every UDP DNS query opens its own socket, so `main` raises

@@ -849,6 +849,12 @@ async fn backend_run(global_conf: config::global::Global, logging: Logging) -> R
         );
         let app = api::create_router(app_state, &api_conf.cors);
         let handle = axum_server::Handle::new();
+        let listening = handle.clone();
+        tokio::spawn(async move {
+            if let Some(addr) = listening.listening().await {
+                info!(%addr, "API server listening");
+            }
+        });
         let shutdown_handle = handle.clone();
         let backend_shutdown = shutdown.clone();
         tokio::spawn(async move {

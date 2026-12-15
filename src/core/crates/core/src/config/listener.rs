@@ -281,7 +281,10 @@ pub struct TcpListener {
 
 impl TcpListener {
     pub fn validate(&mut self) -> Result<()> {
-        anyhow::ensure!(self.address.port() > 0, "invalid address' port");
+        anyhow::ensure!(
+            self.address.port() > 0 || super::test_ephemeral_ports(),
+            "invalid address' port"
+        );
         anyhow::ensure!(
             self.ip_whitelist.is_empty() || self.ip_blacklist.is_empty(),
             "ip whitelist and blacklist cannot be used together"
@@ -877,8 +880,9 @@ impl Bgp {
             bgp.validate()?;
         }
         if let (Some(bmp), Some(bgp)) = (&self.bmp, &self.bgp) {
+            // two port 0s (tests only, see `TcpListener::validate`) bind two ports
             anyhow::ensure!(
-                bmp.listener.address != bgp.listener.address,
+                bmp.listener.address != bgp.listener.address || bmp.listener.address.port() == 0,
                 "the bmp and bgp sections cannot listen on the same address"
             );
         }

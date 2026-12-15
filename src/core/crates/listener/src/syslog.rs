@@ -506,7 +506,7 @@ impl SyslogTransport {
             let listener = TcpListener::bind(tcp.address)
                 .await
                 .with_context(|| format!("bind tcp {}", tcp.address))?;
-            info!(transport = "tcp", addr = %tcp.address, "server listening");
+            info!(transport = "tcp", addr = %listener.local_addr()?, "server listening");
             let filter = IpFilter::new(&tcp.ip_whitelist, &tcp.ip_blacklist);
             running.servers.spawn(
                 self.clone()
@@ -522,7 +522,7 @@ impl SyslogTransport {
             let listener = TcpListener::bind(tls.address)
                 .await
                 .with_context(|| format!("bind tls {}", tls.address))?;
-            info!(transport = "tls", addr = %tls.address, "server listening");
+            info!(transport = "tls", addr = %listener.local_addr()?, "server listening");
             let filter = IpFilter::new(&tls.ip_whitelist, &tls.ip_blacklist);
             running.servers.spawn(
                 self.clone()

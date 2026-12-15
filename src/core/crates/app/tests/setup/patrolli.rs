@@ -9,7 +9,7 @@
 
 use parking_lot::Mutex;
 use std::io::{BufRead, BufReader, Read};
-use std::net::{TcpListener, UdpSocket};
+use std::net::{SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,6 +44,7 @@ impl Patrolli {
             .current_dir(dir.path())
             .env("PATROLLI_SECRET_KEYS", super::SECRET_KEYS)
             .env("PATROLLI_SECRET_ACTIVE_KEY", super::SECRET_ACTIVE_KEY)
+            .env("PATROLLI_TEST_EPHEMERAL_PORTS", "1")
             .envs(envs.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -79,6 +80,35 @@ impl Patrolli {
     /// Whether any stderr line so far contains `needle` (where the log goes).
     pub fn stderr_contains(&self, needle: &str) -> bool {
         self.stderr.lock().iter().any(|l| l.contains(needle))
+    }
+
+    /// How many stderr lines there are so far, for
+    /// [`Self::listening_addr_since`] to skip.
+    pub fn stderr_len(&self) -> usize {
+        self.stderr.lock().len()
+    }
+
+    /// The address in `field` of the latest stderr line whose message is
+    /// `event` and that holds the `key=value` word `identity` (such as
+    /// `listener=otlp`; empty for any): where a server configured with port 0
+    /// actually listens.
+    pub fn listening_addr(&self, event: &str, identity: &str, field: &str) -> Option<SocketAddr> {
+        self.listening_addr_since(0, event, identity, field)
+    }
+
+    /// [`Self::listening_addr`] among the stderr lines from `since` on, for a
+    /// server started again: it binds a new port.
+    pub fn listening_addr_since(
+        &self,
+        since: usize,
+        event: &str,
+        identity: &str,
+        field: &str,
+    ) -> Option<SocketAddr> {
+        self.stderr.lock()[since..]
+            .iter()
+            .rev()
+            .find_map(|line| listening_addr_in(line, event, identity, field))
     }
 
     /// Replace the file as a deployment would, and wait for this signal's
@@ -146,16 +176,27 @@ fn read_lines(name: &str, pipe: impl Read + Send + 'static) -> Lines {
     lines
 }
 
-/// A TCP port nothing listens on right now. Another process can still take it
-/// before the caller binds it, which is rare enough for tests.
-pub fn free_tcp_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|s| s.local_addr())
-        .expect("failed to find a free tcp port")
-        .port()
+/// [`Patrolli::listening_addr`] for one line of the log, which reads
+/// `<time> <LEVEL> <span>{<key>=<value> ...}: <target>: <message> <key>=<value> ...`.
+/// The message, `identity` and `field` are compared whole, so `listener=otlp`
+/// does not pick the line of `listener=otlp-2`.
+fn listening_addr_in(line: &str, event: &str, identity: &str, field: &str) -> Option<SocketAddr> {
+    let (_, fields) = line.split_once(&format!(": {event}"))?;
+    let mut fields = fields.split(' ').peekable();
+    // The message ends at the line's end or at its first `key=value`: any
+    // other word means `event` only begins it.
+    if fields.next() != Some("") || fields.peek().is_some_and(|f| !f.contains('=')) {
+        return None;
+    }
+    let mut words = line.split(|c: char| c.is_whitespace() || c == '{' || c == '}');
+    if !identity.is_empty() && !words.any(|word| word == identity) {
+        return None;
+    }
+    fields.find_map(|f| f.strip_prefix(field)?.strip_prefix('=')?.parse().ok())
 }
 
-/// A UDP port nothing is bound to right now; see [`free_tcp_port`].
+/// A UDP port nothing is bound to right now. Another process can still take it
+/// before the caller binds it.
 pub fn free_udp_port() -> u16 {
     UdpSocket::bind("127.0.0.1:0")
         .and_then(|s| s.local_addr())

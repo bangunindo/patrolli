@@ -22,13 +22,14 @@
 
 mod setup;
 
+use anyhow::{Context, ensure};
 use otel_arrow_dfe_pdata::proto::opentelemetry::collector::logs::v1::{
     ExportLogsServiceRequest, logs_service_client::LogsServiceClient,
 };
 use otel_arrow_dfe_pdata::proto::opentelemetry::common::v1::any_value::Value as AnyVal;
 use otel_arrow_dfe_pdata::proto::opentelemetry::common::v1::{AnyValue, KeyValue};
 use otel_arrow_dfe_pdata::proto::opentelemetry::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
-use setup::patrolli::{Patrolli, free_tcp_port};
+use setup::patrolli::Patrolli;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -206,9 +207,8 @@ async fn wait_for(what: &str, mut check: impl AsyncFnMut() -> bool) {
     }
 }
 
-async fn start(section: &str) -> (Patrolli, u16, u16) {
-    let (otlp, prometheus) = (free_tcp_port(), free_tcp_port());
-    let patrolli = Patrolli::start("bgp", &config(otlp, section, prometheus), &[]);
+async fn start(section: &str, transport: &str) -> (Patrolli, u16, u16, u16) {
+    let patrolli = Patrolli::start("bgp", &config(0, section, 0), &[]);
     let started = tokio::time::Instant::now();
     while !patrolli.stderr_contains("startup complete") {
         assert!(
@@ -217,7 +217,31 @@ async fn start(section: &str) -> (Patrolli, u16, u16) {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    (patrolli, otlp, prometheus)
+    let (otlp, prometheus, route) = setup::eventually(async || {
+        let otlp = patrolli
+            .listening_addr("server listening", "listener=otlp", "addr")
+            .context("waiting for OTLP listener")?
+            .port();
+        let prometheus = patrolli
+            .listening_addr("prometheus endpoint listening", "", "address")
+            .context("waiting for Prometheus")?
+            .port();
+        let route = patrolli
+            .listening_addr(
+                "server listening",
+                &format!("transport=\"{transport}\""),
+                "addr",
+            )
+            .context("waiting for BGP transport")?
+            .port();
+        ensure!(
+            otlp != 0 && prometheus != 0 && route != 0,
+            "listener reported port zero"
+        );
+        Ok((otlp, prometheus, route))
+    })
+    .await;
+    (patrolli, otlp, prometheus, route)
 }
 
 /// One probe: a name, a destination, and the origin AS, AS path (if
@@ -294,9 +318,8 @@ async fn scrape(prometheus: u16, series: &[(&str, &str)]) {
 
 #[tokio::test]
 async fn a_bmp_feed_enriches_records() {
-    let bmp = free_tcp_port();
-    let section = format!("      bmp:\n        listener:\n          address: 127.0.0.1:{bmp}");
-    let (mut patrolli, otlp, prometheus) = start(&section).await;
+    let section = "      bmp:\n        listener:\n          address: 127.0.0.1:0";
+    let (mut patrolli, otlp, prometheus, bmp) = start(section, "bmp").await;
 
     // the router: kept connected, so its routes are live
     let mut router =
@@ -362,11 +385,9 @@ fn update_body(path: &[u32], mut attrs: Vec<u8>, nlri: &[u8]) -> Vec<u8> {
 
 #[tokio::test]
 async fn a_bgp_peer_enriches_records() {
-    let bgp = free_tcp_port();
-    let section = format!(
-        "      bgp:\n        listener:\n          address: 127.0.0.1:{bgp}\n        hold_time: 30"
-    );
-    let (mut patrolli, otlp, prometheus) = start(&section).await;
+    let section =
+        "      bgp:\n        listener:\n          address: 127.0.0.1:0\n        hold_time: 30";
+    let (mut patrolli, otlp, prometheus, bgp) = start(section, "bgp").await;
 
     // the router, from its own loopback address
     let mut router = setup::eventually(async || {

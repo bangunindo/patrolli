@@ -32,7 +32,7 @@ mod setup;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use setup::patrolli::{Patrolli, free_tcp_port, free_udp_port};
+use setup::patrolli::{Patrolli, free_udp_port};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -310,10 +310,10 @@ impl Bed {
         // a row that matches nothing until the router's address is known
         std::fs::write(&exporters_csv, "exporter,router\n192.0.2.250,192.0.2.251\n").unwrap();
         let ports = Ports {
-            bmp: free_tcp_port(),
-            bgp: free_tcp_port(),
+            bmp: 0,
+            bgp: 0,
             netflow: free_udp_port(),
-            prometheus: free_tcp_port(),
+            prometheus: 0,
         };
         let patrolli = Patrolli::start("interop", &config(ports, &exporters_csv, bmp_keep), &[]);
         let started = tokio::time::Instant::now();
@@ -324,6 +324,24 @@ impl Bed {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        let ports = wait_for("patrolli listener addresses", async || {
+            Ok(Ports {
+                bmp: patrolli
+                    .listening_addr("server listening", "transport=\"bmp\"", "addr")
+                    .context("waiting for BMP listener")?
+                    .port(),
+                bgp: patrolli
+                    .listening_addr("server listening", "transport=\"bgp\"", "addr")
+                    .context("waiting for BGP listener")?
+                    .port(),
+                netflow: ports.netflow,
+                prometheus: patrolli
+                    .listening_addr("prometheus endpoint listening", "", "address")
+                    .context("waiting for Prometheus")?
+                    .port(),
+            })
+        })
+        .await;
         let flows = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         flows.connect(("127.0.0.1", ports.netflow)).await.unwrap();
         Self {

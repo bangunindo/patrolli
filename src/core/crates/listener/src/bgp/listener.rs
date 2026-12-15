@@ -179,6 +179,7 @@ impl BgpListener {
         let intake = CancellationToken::new();
         let mut tasks = JoinSet::new();
         if let (Some(socket), Some(bmp)) = (bmp_socket, &self.bgp.bmp) {
+            let addr = socket.local_addr()?;
             let filter = IpFilter {
                 whitelist: bmp.listener.ip_whitelist.clone(),
                 blacklist: bmp.listener.ip_blacklist.clone(),
@@ -193,9 +194,10 @@ impl BgpListener {
                 )
                 .instrument(Span::current()),
             );
-            info!(transport = "bmp", addr = %bmp.listener.address, "server listening");
+            info!(transport = "bmp", %addr, "server listening");
         }
         if let (Some(socket), Some(bgp)) = (bgp_socket, &self.bgp.bgp) {
+            let addr = socket.local_addr()?;
             let filter = IpFilter {
                 whitelist: bgp.listener.ip_whitelist.clone(),
                 blacklist: bgp.listener.ip_blacklist.clone(),
@@ -210,7 +212,7 @@ impl BgpListener {
                 )
                 .instrument(Span::current()),
             );
-            info!(transport = "bgp", addr = %bgp.listener.address, "server listening");
+            info!(transport = "bgp", %addr, "server listening");
         }
         let expiry_intake = intake.clone();
         tasks.spawn(

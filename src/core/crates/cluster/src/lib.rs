@@ -32,12 +32,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time;
 use tokio_util::sync::CancellationToken;
+use tonic::transport::server::TcpIncoming;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-/// How long to wait for the inter-node gRPC server to fail before declaring
-/// the bind successful (same idiom as the OTAP listener transport).
-const GRPC_STARTUP_GRACE: time::Duration = time::Duration::from_millis(300);
 /// How long shutdown waits for the inter-node gRPC server to close its
 /// connections. Its streaming calls end as soon as it is told to stop, so this
 /// only bounds a call stuck in a handler.
@@ -311,7 +309,7 @@ impl Cluster {
     }
 
     pub async fn new(
-        cluster_config: ClusterConfig,
+        mut cluster_config: ClusterConfig,
         db_pool: Pool,
         global_conf: &Global,
         app_shutdown: Shutdown,
@@ -357,8 +355,15 @@ impl Cluster {
             dynamic.metrics.clone(),
             grpc_token.clone(),
         )?;
-        let grpc_server =
+        let (grpc_server, grpc_addr) =
             Self::spawn_grpc_server(grpc_service, &cluster_config, grpc_token.clone()).await?;
+        // A test that lets the OS pick the gRPC port advertises port 0 to mean
+        // the port it got.
+        if patrolli::config::test_ephemeral_ports()
+            && let Some(host) = cluster_config.metadata.advertise_address.strip_suffix(":0")
+        {
+            cluster_config.metadata.advertise_address = format!("{host}:{}", grpc_addr.port());
+        }
         let mut processors = patrolli_processor::WorkerGroup::new(
             sink_send,
             processor_admin
@@ -454,14 +459,13 @@ impl Cluster {
         self.inter_comm.clone()
     }
 
-    /// Serve the inter-node gRPC service, bound on all interfaces at the port
-    /// this node advertises to its peers (`metadata.advertise_address`).
+    /// Serve the inter-node gRPC service on `inter_node.grpc.address`; returns
+    /// the address it bound.
     async fn spawn_grpc_server(
         service: inter::InterCommService,
         cluster_config: &ClusterConfig,
         token: CancellationToken,
-    ) -> Result<JoinHandle<()>> {
-        let addr = cluster_config.inter_node.grpc.address;
+    ) -> Result<(JoinHandle<()>, std::net::SocketAddr)> {
         // Same timing as the client side (`inter::comm::build_channel`). A peer
         // that vanishes without closing (power loss, partition) otherwise
         // leaves its streams open here forever: the handler only waits on the
@@ -473,40 +477,29 @@ impl Cluster {
             builder = builder.tls_config(common::tls::build_tonic_server_tls(tls_conf)?)?;
         }
         let router = builder.add_service(service);
-        // Forward the serve outcome over a oneshot. A bind failure (e.g. port
-        // in use) makes `serve_with_shutdown` return almost immediately, so if
-        // no error arrives within the grace window the bind succeeded.
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<Result<()>>();
+        // Bound here rather than inside serve, so a bind failure is returned
+        // and the caller learns the port the OS assigned to port 0. `nodelay`
+        // is what tonic sets when it binds itself.
+        let incoming = TcpIncoming::bind(cluster_config.inter_node.grpc.address)
+            .context("inter-node grpc server failed to start")?
+            .with_nodelay(Some(true));
+        let addr = incoming.local_addr()?;
         let server_task = tokio::spawn(async move {
-            let res = router.serve_with_shutdown(addr, token.cancelled()).await;
-            // a failed send means the startup grace window already passed and
-            // spawn_grpc_server returned, so nobody else will report this outcome
-            if let Err(res) = started_tx.send(res.map_err(anyhow::Error::from)) {
-                match res {
-                    Ok(()) => info!(addr = %addr, "inter-node grpc server stopped"),
-                    Err(e) => error!(
-                        error = %format!("{e:#}"),
-                        addr = %addr,
-                        "inter-node grpc server failed"
-                    ),
-                }
+            let res = router
+                .serve_with_incoming_shutdown(incoming, token.cancelled())
+                .await
+                .map_err(anyhow::Error::from);
+            match res {
+                Ok(()) => info!(addr = %addr, "inter-node grpc server stopped"),
+                Err(e) => error!(
+                    error = %format!("{e:#}"),
+                    addr = %addr,
+                    "inter-node grpc server failed"
+                ),
             }
         });
-        match tokio::time::timeout(GRPC_STARTUP_GRACE, started_rx).await {
-            // Serve returned within the grace window → startup failed.
-            Ok(Ok(Err(e))) => Err(e.context("inter-node grpc server failed to start")),
-            Ok(Ok(Ok(()))) => Err(anyhow::anyhow!(
-                "inter-node grpc server stopped immediately after start"
-            )),
-            Ok(Err(_)) => Err(anyhow::anyhow!(
-                "inter-node grpc server task ended unexpectedly"
-            )),
-            // Still serving after the grace window → bind succeeded.
-            Err(_) => {
-                info!(addr = %addr, "inter-node grpc server listening");
-                Ok(server_task)
-            }
-        }
+        info!(addr = %addr, "inter-node grpc server listening");
+        Ok((server_task, addr))
     }
 
     async fn shutdown(self) {

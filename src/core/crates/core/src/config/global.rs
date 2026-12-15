@@ -185,7 +185,7 @@ impl Default for Prometheus {
 
 impl Prometheus {
     pub fn validate(&self) -> Result<()> {
-        if self.address.port() == 0 {
+        if self.address.port() == 0 && !super::test_ephemeral_ports() {
             anyhow::bail!("Prometheus address must use a non-zero port");
         }
 
@@ -294,6 +294,15 @@ mod tests {
         assert!(config.bearer_token.is_none());
         assert!(config.tls.is_none());
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn prometheus_rejects_port_zero() {
+        let config = Prometheus {
+            address: "127.0.0.1:0".parse().unwrap(),
+            ..Default::default()
+        };
+        assert!(config.validate().is_err());
     }
 
     #[test]

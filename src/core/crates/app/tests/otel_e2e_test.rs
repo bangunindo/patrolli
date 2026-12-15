@@ -30,10 +30,10 @@
 
 mod setup;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use setup::patrolli::{Patrolli, free_tcp_port};
+use setup::patrolli::Patrolli;
 use std::sync::Arc;
 use testcontainers::core::logs::LogFrame;
 use testcontainers::core::logs::consumer::LogConsumer;
@@ -399,10 +399,24 @@ async fn test_otel_arrow_e2e() -> Result<()> {
         &receiver_address(&collector_c).await,
         &receiver_address(&collector_d).await,
     ];
-    // Pick ports after Docker publishes its own, and just before Patrolli starts.
-    let listener_ports: ListenerPorts = [free_tcp_port(), free_tcp_port(), free_tcp_port()];
-    let patrolli_config = generate_patrolli_config(listener_ports, collectors);
+    let patrolli_config = generate_patrolli_config([0; 3], collectors);
     let mut patrolli = Patrolli::start("patrolli", &patrolli_config, &[]);
+    let listener_ports: ListenerPorts = setup::eventually(async || {
+        let mut ports = [0; 3];
+        for (port, name) in
+            ports
+                .iter_mut()
+                .zip(["otap-listener", "otlp-listener", "both-listener"])
+        {
+            let address = patrolli
+                .listening_addr("server listening", &format!("listener={name}"), "addr")
+                .with_context(|| format!("waiting for {name}"))?;
+            ensure!(address.port() != 0, "{name} reported port zero");
+            *port = address.port();
+        }
+        Ok(ports)
+    })
+    .await;
 
     // Collector-a only starts sending once patrolli listens.
     setup::eventually(async || {

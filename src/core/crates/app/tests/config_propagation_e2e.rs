@@ -30,7 +30,7 @@ use parking_lot::Mutex;
 use reqwest::Method;
 use serde_json::{Value, json};
 use setup::eventually;
-use setup::patrolli::{Patrolli, free_tcp_port};
+use setup::patrolli::Patrolli;
 use std::io::Write;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -56,9 +56,6 @@ struct Node {
 
 impl Node {
     async fn start(db_url: &str) -> Result<Self> {
-        let api_port = free_tcp_port();
-        let prometheus_port = free_tcp_port();
-        let inter_port = free_tcp_port();
         let node_id = Uuid::now_v7();
         let config = format!(
             r#"
@@ -70,24 +67,24 @@ global:
   mib:
     disabled: true
   prometheus:
-    address: "127.0.0.1:{prometheus_port}"
+    address: "127.0.0.1:0"
   disk_channel:
     data_dir: ./data
   backend:
     db_url: "{db_url}"
     watcher_interval: 1
     api:
-      addr: "127.0.0.1:{api_port}"
+      addr: "127.0.0.1:0"
     cluster:
       node_id: {node_id}
       node_name: node-1
       heartbeat_interval: 1
       heartbeat_timeout: 3
       metadata:
-        advertise_address: "127.0.0.1:{inter_port}"
+        advertise_address: "127.0.0.1:0"
       inter_node:
         grpc:
-          address: "127.0.0.1:{inter_port}"
+          address: "127.0.0.1:0"
 "#
         );
         let patrolli = Patrolli::start(
@@ -99,10 +96,20 @@ global:
                 ("PATROLLI_ADMIN_PASSWORD", ADMIN_PASSWORD),
             ],
         );
+        let (api, prometheus) = eventually(async || {
+            let api = patrolli
+                .listening_addr("API server listening", "", "addr")
+                .context("waiting for API address")?;
+            let prometheus = patrolli
+                .listening_addr("prometheus endpoint listening", "", "address")
+                .context("waiting for Prometheus address")?;
+            Ok((api, prometheus))
+        })
+        .await;
         let mut node = Self {
             patrolli,
-            api: format!("http://127.0.0.1:{api_port}"),
-            prometheus: format!("http://127.0.0.1:{prometheus_port}/metrics"),
+            api: format!("http://{api}"),
+            prometheus: format!("http://{prometheus}/metrics"),
             http: reqwest::Client::new(),
             token: String::new(),
         };
@@ -217,6 +224,24 @@ async fn wait_listener(node: &Node, id: Uuid, port: u16, running: bool) {
             "listener {id} running: {has}, accepting on {port}: {accepts}, want {running}"
         );
         Ok(())
+    })
+    .await
+}
+
+/// The port the syslog listener `id` logs it bound after stderr line `since`:
+/// each start binds a new one.
+async fn bound_listener_port(node: &Node, id: Uuid, since: usize) -> u16 {
+    eventually(async || {
+        Ok(node
+            .patrolli
+            .listening_addr_since(
+                since,
+                "server listening",
+                &format!("listener_id={id}"),
+                "addr",
+            )
+            .context("waiting for listener address")?
+            .port())
     })
     .await
 }
@@ -526,7 +551,6 @@ async fn api_changes_reach_the_running_node() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let control: PathBuf = dir.path().join("control.jsonl");
     let toggled: PathBuf = dir.path().join("toggled.jsonl");
-    let syslog_port = free_tcp_port();
     let agent = Agent::start().await?;
     let mut node = Node::start(&db.url).await?;
     // A deployment reload must leave the node serving database-backed changes.
@@ -545,7 +569,7 @@ async fn api_changes_reach_the_running_node() -> Result<()> {
         "batch": { "batch_size": 1000, "batch_timeout": 100 },
         "config": {
             "type": "syslog",
-            "config": { "listener": { "tcp": { "address": format!("127.0.0.1:{syslog_port}") } } },
+            "config": { "listener": { "tcp": { "address": "127.0.0.1:0" } } },
         },
     });
     let listener_id = node.create("/listeners", &listener, "listener_id").await?;
@@ -568,14 +592,23 @@ async fn api_changes_reach_the_running_node() -> Result<()> {
         !node
             .has_series("patrolli_listener_workers", "listener_id", listener_id)
             .await?
-            && TcpStream::connect(("127.0.0.1", syslog_port)).is_err(),
+            && node
+                .patrolli
+                .listening_addr(
+                    "server listening",
+                    &format!("listener_id={listener_id}"),
+                    "addr"
+                )
+                .is_none(),
         "a listener inserted disabled must not run"
     );
 
     // ---- Listener enabled: records flow, matched to nothing --------------
     info!("enabling the listener");
+    let since = node.patrolli.stderr_len();
     node.set_adm_status(&listener_path, &mut listener, 1)
         .await?;
+    let mut syslog_port = bound_listener_port(&node, listener_id, since).await;
     wait_listener(&node, listener_id, syslog_port, true).await;
     let (_, line) = eventually(async || route(syslog_port, &control).await).await;
     assert!(
@@ -750,8 +783,10 @@ async fn api_changes_reach_the_running_node() -> Result<()> {
     node.set_adm_status(&listener_path, &mut listener, 0)
         .await?;
     wait_listener(&node, listener_id, syslog_port, false).await;
+    let since = node.patrolli.stderr_len();
     node.set_adm_status(&listener_path, &mut listener, 1)
         .await?;
+    syslog_port = bound_listener_port(&node, listener_id, since).await;
     wait_listener(&node, listener_id, syslog_port, true).await;
     node.delete(&listener_path).await?;
     wait_listener(&node, listener_id, syslog_port, false).await;

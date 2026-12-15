@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::InternalMetrics;
+use anyhow::Context;
 use async_trait::async_trait;
 use otel_arrow_dfe_pdata::encode::{
     encode_logs_otap_batch, encode_metrics_otap_batch, encode_spans_otap_batch,
@@ -35,20 +36,17 @@ use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 use tokio::time::{MissedTickBehavior, interval};
 use tokio_stream::Stream;
 use tokio_util::sync::CancellationToken;
+use tonic::transport::server::TcpIncoming;
 use tonic::{Request, Response, Status, Streaming};
 use tracing::{Instrument, Span, debug, error, info, warn};
 use uuid::Uuid;
 
-/// `serve_with_shutdown` binds the socket internally with no synchronous
-/// "started" signal, so `init` waits this long for a startup (bind) error to
-/// surface; if none arrives, the listener is treated as up.
-const STARTUP_GRACE: Duration = Duration::from_millis(300);
 /// The status message of a batch no worker took.
 const NOT_HANDED_OVER: &str = "listener closing";
 
@@ -504,11 +502,13 @@ impl OtelTransport {
                 .add_service(TraceServiceServer::new(otap_receiver)),
         };
 
-        let addr = self.conf.listener.address;
-        // Forward the serve outcome over a oneshot. A bind failure (e.g. port in
-        // use) makes `serve_with_shutdown` return almost immediately, so if no
-        // error arrives within the grace window we treat the bind as successful.
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<anyhow::Result<()>>();
+        // Bound here rather than inside serve, so a bind failure is returned
+        // by `start` and the log names the port the OS assigned to port 0.
+        // `nodelay` is what tonic sets when it binds itself.
+        let incoming = TcpIncoming::bind(self.conf.listener.address)
+            .context("OtapArrow server failed to start")?
+            .with_nodelay(Some(true));
+        let addr = incoming.local_addr()?;
         let mut server = JoinSet::new();
         let shutdown = intake.clone();
         server.spawn(
@@ -516,30 +516,19 @@ impl OtelTransport {
                 // However this returns, the transport is done.
                 let _intake_guard = shutdown.clone().drop_guard();
                 let res = router
-                    .serve_with_shutdown(addr, async move { shutdown.cancelled().await })
-                    .await;
-                // Receiver is gone once `start` accepted the startup, so a failure
-                // that can't be handed back is a runtime serve error: log it here.
-                // A startup failure is returned by `start` and logged by its caller.
-                if let Err(Err(e)) = started_tx.send(res.map_err(anyhow::Error::from)) {
+                    .serve_with_incoming_shutdown(
+                        incoming,
+                        async move { shutdown.cancelled().await },
+                    )
+                    .await
+                    .map_err(anyhow::Error::from);
+                if let Err(e) = res {
                     error!(error = %format!("{e:#}"), "server failed");
                 }
             }
             .instrument(Span::current()),
         );
-
-        match tokio::time::timeout(STARTUP_GRACE, started_rx).await {
-            // Serve returned within the grace window → startup failed.
-            Ok(Ok(Err(e))) => return Err(e.context("OtapArrow server failed to start")),
-            Ok(Ok(Ok(()))) => {
-                return Err(anyhow::anyhow!(
-                    "OtapArrow server stopped immediately after start"
-                ));
-            }
-            Ok(Err(_)) => return Err(anyhow::anyhow!("OtapArrow server task ended unexpectedly")),
-            // Still serving after the grace window → bind succeeded.
-            Err(_) => info!(addr = %addr, "server listening"),
-        }
+        info!(%addr, "server listening");
 
         Ok(Running { rx, intake, server })
     }

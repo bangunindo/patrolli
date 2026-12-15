@@ -25,8 +25,9 @@
 mod setup;
 
 use anyhow::{Context, Result, bail};
-use setup::patrolli::{Patrolli, free_tcp_port, free_udp_port};
-use std::net::UdpSocket;
+use setup::patrolli::{Patrolli, free_udp_port};
+use std::net::{Ipv4Addr, UdpSocket};
+use tokio::net::TcpSocket;
 use tracing::info;
 use uuid::Uuid;
 
@@ -35,9 +36,6 @@ const JWT_SECRET: &str = "eiK4eu4hie2oolaiph8eej2eehooNeig";
 struct Node {
     name: String,
     config: String,
-    prometheus_port: u16,
-    /// Where its inter-node gRPC server listens.
-    inter_port: u16,
     patrolli: Patrolli,
 }
 
@@ -54,9 +52,7 @@ impl Node {
         name: &str,
         advertise_port: Option<u16>,
     ) -> Self {
-        let prometheus_port = free_tcp_port();
-        let inter_port = free_tcp_port();
-        let advertise_port = advertise_port.unwrap_or(inter_port);
+        let advertise_port = advertise_port.unwrap_or(0);
         // Heartbeat / watcher tuned aggressively so the test doesn't wait a full
         // 5-second cycle for cluster_nodes registration and config propagation.
         let config = format!(
@@ -68,7 +64,7 @@ global:
   mib:
     disabled: true
   prometheus:
-    address: "127.0.0.1:{prometheus_port}"
+    address: "127.0.0.1:0"
   disk_channel:
     data_dir: ./data
   backend:
@@ -83,7 +79,7 @@ global:
         advertise_address: "127.0.0.1:{advertise_port}"
       inter_node:
         grpc:
-          address: "127.0.0.1:{inter_port}"
+          address: "127.0.0.1:0"
         link_check:
           interval: 2
           timeout: 1
@@ -93,8 +89,6 @@ global:
         Self {
             name: name.to_string(),
             config,
-            prometheus_port,
-            inter_port,
             patrolli,
         }
     }
@@ -112,7 +106,11 @@ global:
     /// Every sample of the series starting with `prefix`, summed, from the
     /// Prometheus endpoint.
     async fn metric_sum(&self, prefix: &str) -> Result<f64> {
-        let url = format!("http://127.0.0.1:{}/metrics", self.prometheus_port);
+        let address = self
+            .patrolli
+            .listening_addr("prometheus endpoint listening", "", "address")
+            .context("waiting for Prometheus address")?;
+        let url = format!("http://{address}/metrics");
         let body = reqwest::get(&url)
             .await
             .and_then(|r| r.error_for_status())
@@ -343,9 +341,10 @@ async fn test_forwarder_e2e_three_node_cluster() -> Result<()> {
     // Each try comes from a fresh socket, so a new source port, which Linux
     // hashes to any of the three nodes. node-1 also writes what it receives
     // itself, so the token in its output alone proves nothing: its forwarder
-    // server has to have taken records from a peer too. The forwarders on
-    // node-2 and node-3 reconnect to the restarted node-1 with backoff, so the
-    // first tries can fail to arrive.
+    // server has to have taken records from a peer too. The restarted node-1
+    // advertises a new inter-node port, and node-2 and node-3 forward to it
+    // only once they have read it from the database, so the first tries can
+    // fail to arrive.
     let token = format!("e2e-token-{}", Uuid::now_v7().simple());
     let syslog_msg = format!("<134>1 2026-05-18T00:00:00Z e2e-host e2e-app 1 ID47 - {token}");
     setup::eventually(async || {
@@ -678,13 +677,16 @@ async fn standby_and_main_follow_live_process_policies() -> Result<()> {
 
 // The production case the link check is for: a node that is up and
 // heartbeating, whose inter-node port no peer can connect to. The closed port
-// here is one node-3 advertises and nothing listens on.
+// here is one node-3 advertises and nothing listens on: a socket bound to it
+// without listening keeps it from anyone else and refuses every connection.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_closed_inter_node_port_shows_in_the_peers_links() -> Result<()> {
     setup::setup_logging();
     let (db, pool) = setup::setup_db().await;
     let ids = [Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()];
-    let closed_port = free_tcp_port();
+    let closed = TcpSocket::new_v4()?;
+    closed.bind((Ipv4Addr::LOCALHOST, 0).into())?;
+    let closed_port = closed.local_addr()?.port();
     let mut nodes = [
         Node::start(&db.url, ids[0], "node-1"),
         Node::start(&db.url, ids[1], "node-2"),
@@ -720,12 +722,19 @@ async fn a_closed_inter_node_port_shows_in_the_peers_links() -> Result<()> {
 
     // node-3 comes back advertising the port it listens on: the links to it
     // turn ok, on the new address, and say since when.
-    let open = format!("127.0.0.1:{}", nodes[2].inter_port);
     nodes[2].config = nodes[2].config.replace(
         &format!("advertise_address: \"127.0.0.1:{closed_port}\""),
-        &format!("advertise_address: \"{open}\""),
+        "advertise_address: \"127.0.0.1:0\"",
     );
     nodes[2].restart().await;
+    let open = setup::eventually(async || {
+        nodes[2]
+            .patrolli
+            .listening_addr("inter-node grpc server listening", "", "addr")
+            .context("waiting for node-3 inter-node address")
+    })
+    .await
+    .to_string();
     let after = links_settled(&pool, 6, ids[2], "ok").await;
     for (was, link) in before.iter().zip(&after) {
         assert_eq!((was.src, was.dst), (link.src, link.dst));

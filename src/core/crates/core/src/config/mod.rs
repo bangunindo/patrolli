@@ -29,6 +29,14 @@ pub mod sensitive;
 pub mod sink;
 pub mod snmp;
 
+/// `PATROLLI_TEST_EPHEMERAL_PORTS=1` lets a listen address use port 0, for the
+/// end-to-end tests to bind whatever port the OS hands out and read it back
+/// from the log. Debug builds only: a release binary does not read it.
+pub fn test_ephemeral_ports() -> bool {
+    cfg!(debug_assertions)
+        && std::env::var_os("PATROLLI_TEST_EPHEMERAL_PORTS").is_some_and(|v| v == "1")
+}
+
 pub static NODE_ID: OnceLock<Uuid> = OnceLock::new();
 
 fn default_worker_count() -> usize {
