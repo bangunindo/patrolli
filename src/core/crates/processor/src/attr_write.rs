@@ -156,14 +156,49 @@ pub(super) fn merge(
         );
     }
 
+    let selection = UInt64Array::from(selection);
+    Ok(Some(select_writes(existing, writes, &keyed, &selection)?))
+}
+
+/// Replace only the specified rows, preserving duplicate keys and row order.
+pub(super) fn replace_rows(
+    existing: &RecordBatch,
+    rows: &[usize],
+    writes: &[Write<'_>],
+) -> Result<Option<RecordBatch>> {
+    if rows.len() != writes.len() {
+        bail!("attribute row and replacement counts differ");
+    }
+    if writes.is_empty() {
+        return Ok(None);
+    }
+    let n = existing.num_rows();
+    let mut selection: Vec<_> = (0..n as u64).collect();
+    for (write, &row) in rows.iter().enumerate() {
+        let source = selection
+            .get_mut(row)
+            .ok_or_else(|| anyhow!("attribute replacement row {row} is out of bounds"))?;
+        *source = (n + write) as u64;
+    }
+    let keyed = KeyRuns::of(writes);
+    let selection = UInt64Array::from(selection);
+    Ok(Some(select_writes(existing, writes, &keyed, &selection)?))
+}
+
+fn select_writes(
+    existing: &RecordBatch,
+    writes: &[Write<'_>],
+    keyed: &KeyRuns<'_>,
+    selection: &UInt64Array,
+) -> Result<RecordBatch> {
+    let n = existing.num_rows();
     let added = write_batch(
         writes,
-        &keyed,
+        keyed,
         existing
             .column_by_name(consts::ATTRIBUTE_KEY)
             .map(|c| c.data_type()),
     )?;
-    let selection = UInt64Array::from(selection);
     let old_schema = existing.schema();
     let added_schema = added.schema();
     let mut fields = old_schema.fields().to_vec();
@@ -183,7 +218,7 @@ pub(super) fn merge(
             .cloned()
             .unwrap_or_else(|| new_null_array(field.data_type(), writes.len()));
         let combined = concat_column(&old, &new)?;
-        let column = take(combined.as_ref(), &selection, None)?;
+        let column = take(combined.as_ref(), selection, None)?;
         *field = Arc::new(
             field
                 .as_ref()
@@ -194,7 +229,7 @@ pub(super) fn merge(
         columns.push(column);
     }
     let schema = Schema::new_with_metadata(fields, old_schema.metadata().clone());
-    Ok(Some(RecordBatch::try_new(Arc::new(schema), columns)?))
+    Ok(RecordBatch::try_new(Arc::new(schema), columns)?)
 }
 
 /// Merge dictionaries in a wide temporary, then retain or widen the original

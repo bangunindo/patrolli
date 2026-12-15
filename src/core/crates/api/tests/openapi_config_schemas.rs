@@ -6,6 +6,24 @@ use serde_json::{Value, json};
 use utoipa::OpenApi;
 
 #[test]
+fn openapi_exposes_multiple_masking_rules() {
+    let api = serde_json::to_value(patrolli_api::ApiDoc::openapi()).unwrap();
+    let schemas = &api["components"]["schemas"];
+    let config = &schemas["MaskAttributes"];
+    assert_eq!(config["required"], json!(["masks"]));
+    assert_eq!(config["additionalProperties"], false);
+    assert_eq!(config["properties"]["masks"]["minItems"], 1);
+    assert_eq!(
+        config["properties"]["masks"]["items"]["$ref"],
+        "#/components/schemas/MaskRule"
+    );
+    assert_eq!(
+        schemas["MaskRule"]["allOf"][0]["$ref"],
+        "#/components/schemas/MaskOperation"
+    );
+}
+
+#[test]
 fn openapi_exposes_the_transform_config_and_its_comments() {
     let api = serde_json::to_value(patrolli_api::ApiDoc::openapi()).unwrap();
     let transform = &api["components"]["schemas"]["Transform"];
