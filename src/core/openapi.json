@@ -2299,6 +2299,55 @@
         ]
       }
     },
+    "/api/v1/nodes/{id}/links": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "List the outgoing links last observed by a node.",
+        "description": "Link observations are trustworthy only while the source node is active\nand its heartbeat is recent. An empty list can also mean no links exist.",
+        "operationId": "get_node_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Source node UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Outgoing links",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_Vec_NodeLink"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/pipelines": {
       "get": {
         "tags": [
@@ -10981,6 +11030,48 @@
           "sink"
         ]
       },
+      "NodeLink": {
+        "type": "object",
+        "required": [
+          "src_node_id",
+          "dst_node_id",
+          "dst_address",
+          "status",
+          "state_since"
+        ],
+        "properties": {
+          "dst_address": {
+            "type": "string"
+          },
+          "dst_node_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "peer_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "src_node_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state_since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
       "NodeMetadata": {
         "type": "object",
         "required": [
@@ -11798,9 +11889,15 @@
           "is_leader",
           "last_heartbeat",
           "metadata",
-          "host_count"
+          "host_count",
+          "fail_count",
+          "warning_count"
         ],
         "properties": {
+          "fail_count": {
+            "type": "integer",
+            "format": "int64"
+          },
           "host_count": {
             "type": "integer",
             "format": "int64"
@@ -11824,6 +11921,10 @@
           },
           "op_status": {
             "$ref": "#/components/schemas/NodeStatus"
+          },
+          "warning_count": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -14461,6 +14562,70 @@
                 "type": "integer",
                 "format": "int32",
                 "minimum": 0
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResponseData_Vec_NodeLink": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "src_node_id",
+                "dst_node_id",
+                "dst_address",
+                "status",
+                "state_since"
+              ],
+              "properties": {
+                "dst_address": {
+                  "type": "string"
+                },
+                "dst_node_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "peer_version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "src_node_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "state_since": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string"
+                }
               }
             }
           },
