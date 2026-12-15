@@ -225,5 +225,66 @@ test.describe('Configuration Management - Template Items', () => {
 				await apiHelper.deleteTemplateByName(parentName)
 			}
 		})
+
+		test('supports collapsible sidebar filters with deferred apply and reset', async ({
+			templatePage,
+			templateItemsPage,
+			apiHelper,
+			page
+		}) => {
+			const parentName = `e2e-tp-filter-${Date.now()}`
+			const itemRequests: string[] = []
+			const onRequest = (req: { url: () => string }) => {
+				if (req.url().includes('/api/items')) {
+					itemRequests.push(req.url())
+				}
+			}
+
+			try {
+				await templatePage.gotoTemplates()
+				await templatePage.openCreateModal()
+				await templatePage.fillTemplateName(parentName)
+				await templatePage.submitForm()
+				await expect(templatePage.modalDialog).not.toBeVisible({ timeout: 15_000 })
+
+				await templatePage.searchTemplate(parentName)
+				await templatePage.clickItemsLink(parentName)
+
+				await expect(templateItemsPage.filterSidebar).toBeVisible()
+				await templateItemsPage.minimizeSidebarButton.click()
+				await expect(templateItemsPage.filterSidebar).not.toBeVisible()
+				await templateItemsPage.filtersToggleButton.click()
+				await expect(templateItemsPage.filterSidebar).toBeVisible()
+
+				itemRequests.length = 0
+				page.on('request', onRequest)
+
+				await templateItemsPage.selectStatusFilter('Active')
+				await templateItemsPage.selectTypeFilter('SNMP')
+
+				await expect(templateItemsPage.applyFilterButton).toBeEnabled()
+				expect(itemRequests).toHaveLength(0)
+
+				await templateItemsPage.applySidebarFilters()
+
+				expect(
+					itemRequests.some((url) => {
+						const parsed = new URL(url)
+						return (
+							parsed.searchParams.get('adm_status') === '1' &&
+							parsed.searchParams.getAll('types').includes('snmp')
+						)
+					})
+				).toBe(true)
+				await expect(templateItemsPage.filtersToggleButton).toContainText('2')
+
+				await templateItemsPage.resetSidebarFilters()
+				await expect(templateItemsPage.applyFilterButton).toBeDisabled()
+				await expect(templateItemsPage.filtersToggleButton).not.toContainText('2')
+			} finally {
+				page.off('request', onRequest)
+				await apiHelper.deleteTemplateByName(parentName)
+			}
+		})
 	})
 })

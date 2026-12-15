@@ -5,7 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
+import { FILTER_SIDEBAR_LABEL_CACHE_KEY } from '@/composables/useFilterSidebar'
 import { useValidation } from '@/composables/useValidation'
 import { cn } from '@/app/lib/utils'
 import AppInputError from '@/components/app/input/AppInputError.vue'
@@ -41,6 +42,8 @@ export interface AutocompleteProps {
 	helperClass?: string
 	multiple?: boolean
 	maxVisibleTags?: number
+	showSelectedBadges?: boolean
+	cacheKey?: string
 	allowCustomValue?: boolean
 	remote?: boolean
 	loading?: boolean
@@ -76,6 +79,7 @@ const props = withDefaults(defineProps<AutocompleteProps>(), {
 	helperClass: '',
 	multiple: false,
 	maxVisibleTags: 2,
+	showSelectedBadges: false,
 	allowCustomValue: false,
 	remote: false,
 	loading: false,
@@ -102,8 +106,13 @@ const inputId = useId()
 
 const isOpen = ref(false)
 const searchTerm = ref('')
-// Preserves display labels across remote option reloads
-const labelCache = reactive(new Map<any, string>())
+// Preserves display labels across remote option reloads and mobile sheet unmount/remount
+const getSharedLabelCache = inject(FILTER_SIDEBAR_LABEL_CACHE_KEY, null)
+const cacheKey = props.cacheKey?.trim() || props.label || props.placeholder
+const labelCache =
+	getSharedLabelCache && cacheKey
+		? getSharedLabelCache(cacheKey)
+		: reactive(new Map<any, string>())
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let cancelNextClose = false
 
@@ -377,7 +386,13 @@ const handleKeydown = (event: KeyboardEvent) => {
 	// Prevent parent DropdownMenu typeahead from stealing focus while typing
 	event.stopPropagation()
 
-	if (event.key === 'Backspace' && props.multiple && !searchTerm.value && hasValue.value) {
+	if (
+		event.key === 'Backspace' &&
+		props.multiple &&
+		!props.showSelectedBadges &&
+		!searchTerm.value &&
+		hasValue.value
+	) {
 		const lastVal = selectedValues.value[selectedValues.value.length - 1]
 		removeSelectedValue(lastVal)
 		return
@@ -459,12 +474,17 @@ const { elRef, errorMessage, showMessages, resetFormSubmitState, handleAlertClos
 					/>
 
 					<div class="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">
-						<template v-if="props.multiple && hasValue">
+						<template v-if="props.multiple && hasValue && !props.showSelectedBadges">
 							<UiBadge
 								v-for="val in tagDisplay.visible"
 								:key="String(val)"
 								variant="secondary"
-								class="h-6 min-w-0 shrink gap-1 pr-1 font-normal"
+								:class="
+									cn(
+										'h-6 min-w-0 shrink gap-1 font-normal',
+										isInteractive && 'pr-1'
+									)
+								"
 							>
 								<span class="truncate">{{ getLabelForValue(val) }}</span>
 								<button
@@ -512,13 +532,17 @@ const { elRef, errorMessage, showMessages, resetFormSubmitState, handleAlertClos
 							:id="inputId"
 							:model-value="searchTerm"
 							:display-value="() => searchTerm"
-							:placeholder="props.multiple && hasValue ? '' : props.placeholder"
+							:placeholder="
+								props.multiple && hasValue && !props.showSelectedBadges
+									? ''
+									: props.placeholder
+							"
 							:disabled="props.disabled"
 							:readonly="props.readonly"
 							:class="
 								cn(
 									'h-7 border-0 p-0 shadow-none focus-visible:ring-0',
-									props.multiple && hasValue
+									props.multiple && hasValue && !props.showSelectedBadges
 										? 'w-auto min-w-[24px] flex-1'
 										: 'w-full min-w-0 flex-1'
 								)
@@ -619,6 +643,30 @@ const { elRef, errorMessage, showMessages, resetFormSubmitState, handleAlertClos
 				</template>
 			</UiComboboxList>
 		</UiCombobox>
+
+		<div
+			v-if="props.multiple && props.showSelectedBadges && hasValue"
+			data-testid="autocomplete-selected-badges"
+			class="flex flex-wrap gap-1.5 pt-0.5"
+		>
+			<UiBadge
+				v-for="val in selectedValues"
+				:key="String(val)"
+				variant="secondary"
+				:class="cn('h-6 max-w-full gap-1 text-xs font-normal', isInteractive && 'pr-1')"
+			>
+				<span class="truncate">{{ getLabelForValue(val) }}</span>
+				<button
+					v-if="isInteractive"
+					type="button"
+					class="ml-0.5 shrink-0 rounded-sm p-0.5 hover:bg-muted-foreground/20 focus:outline-none"
+					:aria-label="`Remove ${getLabelForValue(val)}`"
+					@click="removeSelectedValue(val)"
+				>
+					<UiIcon name="close" size="12px" />
+				</button>
+			</UiBadge>
+		</div>
 
 		<p v-if="props.helper" :class="cn('text-xs text-muted-foreground', props.helperClass)">
 			{{ props.helper }}

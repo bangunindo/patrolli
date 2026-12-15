@@ -10,16 +10,17 @@ import { computed, onMounted, ref } from 'vue'
 import { useTemplateItemsStore } from '@/stores/template-items.store'
 
 import appHelper from '@/app/helpers/app.helper'
+import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
-import AppFilterLabels from '@/components/app/AppFilterLabels.vue'
-import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
 import AppTable from '@/components/app/AppTable.vue'
+import TemplateItemsFilterSidebar, {
+	type TemplateItemsSidebarFilterValue
+} from '@/components/configuration/template-items/FilterSidebar.vue'
 import ModalDetail from '@/components/configuration/template-items/ModalDetail.vue'
 import ModalForm from '@/components/configuration/template-items/ModalForm.vue'
 import { useConfirm } from '@/composables/useConfirm'
-import { useFilterModel } from '@/composables/useFilterModel'
+import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
-import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
 import { FormMode } from '@@/shared/types/app.type'
 import { ItemType, type IItem } from '@@/shared/types/item.type'
 import { watchDebounced } from '@vueuse/core'
@@ -141,15 +142,29 @@ async function fetchItems() {
 	templateItemsStore.fetchItems(appHelper.getClusterUrls(route.query.cluster as string))
 }
 
-let lastFetchedName = templateItemsStore.filter.name ?? ''
+const {
+	desktopOpen: desktopSidebarOpen,
+	mobileOpen: mobileSidebarOpen,
+	isOpen: isFilterSidebarOpen,
+	toggle: toggleFilterSidebar
+} = useFilterSidebar()
+const filterSidebarRef = ref<InstanceType<typeof TemplateItemsFilterSidebar> | null>(null)
 
-const hasActiveFilter = computed(
-	() =>
-		Boolean(templateItemsStore.filter.name?.trim()) ||
-		templateItemsStore.filter.adm_status !== undefined ||
-		(templateItemsStore.filter.types?.length ?? 0) > 0 ||
-		Boolean(templateItemsStore.filter.labels?.trim())
+const appliedSidebarFilters = computed<TemplateItemsSidebarFilterValue>(() => ({
+	adm_status: templateItemsStore.filter.adm_status,
+	types: templateItemsStore.filter.types,
+	labels: templateItemsStore.filter.labels
+}))
+
+const activeSidebarFilterCount = computed(() =>
+	countActiveSidebarFilters(appliedSidebarFilters.value)
 )
+
+const hasAnyActiveFilter = computed(
+	() => Boolean(templateItemsStore.filter.name?.trim()) || activeSidebarFilterCount.value > 0
+)
+
+let lastFetchedName = templateItemsStore.filter.name ?? ''
 
 function onFilter() {
 	lastFetchedName = (templateItemsStore.filter.name ?? '').trim()
@@ -159,20 +174,32 @@ function onFilter() {
 	fetchItems()
 }
 
-const { statusModel, optionalStringModel, arrayModel } = useFilterModel(
-	templateItemsStore.filter,
-	onFilter
-)
-const selectedStatus = statusModel()
-const selectedTypes = arrayModel<ItemType>('types')
-const selectedLabels = optionalStringModel('labels')
+function applySidebarFilters(next: TemplateItemsSidebarFilterValue) {
+	templateItemsStore.filter.adm_status = next.adm_status
+	templateItemsStore.filter.types = next.types?.length ? [...next.types] : undefined
+	templateItemsStore.filter.labels = next.labels
+	onFilter()
+}
 
-function resetFilter() {
+function resetSidebarFilters() {
+	const hadSidebarFilter = activeSidebarFilterCount.value > 0
+
+	templateItemsStore.filter.adm_status = undefined
+	templateItemsStore.filter.types = undefined
+	templateItemsStore.filter.labels = undefined
+
+	if (hadSidebarFilter) {
+		onFilter()
+	}
+}
+
+function resetAllFilters() {
 	templateItemsStore.filter.name = undefined
 	lastFetchedName = ''
 	templateItemsStore.filter.adm_status = undefined
 	templateItemsStore.filter.types = undefined
 	templateItemsStore.filter.labels = undefined
+	filterSidebarRef.value?.resetDraft()
 	onFilter()
 }
 
@@ -192,6 +219,7 @@ function applyRouteState(parsed: ReturnType<typeof templateItemUrlSync.readFromR
 
 templateItemUrlSync.watchExternalRouteChange((parsed) => {
 	applyRouteState(parsed)
+	filterSidebarRef.value?.syncFromApplied()
 	fetchItems()
 })
 
@@ -218,11 +246,12 @@ watchDebounced(
 </script>
 
 <template>
-	<div class="w-full flex flex-col gap-4 lg:min-h-0">
+	<div class="w-full flex flex-col gap-4 flex-1 lg:min-h-0">
 		<div
-			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
+			data-testid="template-items-filter-toolbar"
+			class="shrink-0 flex items-center gap-3 w-full"
 		>
-			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+			<div class="relative flex-1 sm:max-w-[320px]">
 				<UiIcon
 					name="magnify"
 					size="18px"
@@ -235,155 +264,174 @@ watchDebounced(
 				/>
 			</div>
 
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedStatus"
-					placeholder="All Status"
-					:options="ADM_STATUS_OPTIONS"
-					clearable
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedTypes"
-					placeholder="All Types"
-					:options="templateItemsStore.selection.types"
-					:max-visible-tags="1"
-					multiple
-					clearable
-				/>
-			</div>
-
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppFilterLabels v-model="selectedLabels" placeholder="All Labels" clearable />
-			</div>
+			<UiButton
+				:variant="activeSidebarFilterCount > 0 ? 'default' : 'outline'"
+				size="sm"
+				class="h-9 gap-2 shrink-0"
+				:aria-expanded="isFilterSidebarOpen"
+				@click="toggleFilterSidebar"
+			>
+				<UiIcon name="filter-outline" size="16px" />
+				<span>Filters</span>
+				<UiBadge
+					v-if="activeSidebarFilterCount > 0"
+					variant="secondary"
+					class="h-5 px-1.5 text-xs font-medium bg-primary-foreground/20 text-primary-foreground border-transparent hover:bg-primary-foreground/20"
+				>
+					{{ activeSidebarFilterCount }}
+				</UiBadge>
+			</UiButton>
 
 			<UiButton
-				v-if="hasActiveFilter"
+				v-if="hasAnyActiveFilter"
 				variant="ghost"
 				size="sm"
-				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
-				@click="resetFilter"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground"
+				@click="resetAllFilters"
 			>
 				<UiIcon name="close" size="16px" />
 				<span>Reset</span>
 			</UiButton>
 		</div>
 
-		<AppTable
-			v-bind="{
-				columns: headerTable,
-				data: templateItemsStore.items,
-				loading: templateItemsStore.loading.table,
-				hasError: Boolean(templateItemsStore.error),
-				pagination: templateItemsStore.pagination
-			}"
-			:sort-key="templateItemsStore.filter.order_by === 'name' ? 'resolved_name' : null"
-			:sort-order="templateItemsStore.filter.order_dir ?? null"
-			@update:page="onChangePage"
-			@update:sort="onSort"
-		>
-			<template #col.resolved_name="prop">
-				<div class="whitespace-nowrap font-medium text-foreground">
-					{{ prop.data.resolved_name || prop.data.name || '-' }}
-				</div>
-				<span class="text-xs text-muted-foreground">{{ prop.data.cluster_name }}</span>
-			</template>
+		<div class="w-full flex flex-row gap-4 items-start lg:items-stretch flex-1 lg:min-h-0">
+			<TemplateItemsFilterSidebar
+				ref="filterSidebarRef"
+				v-model:desktop-open="desktopSidebarOpen"
+				v-model:mobile-open="mobileSidebarOpen"
+				:applied-filters="appliedSidebarFilters"
+				:active-count="activeSidebarFilterCount"
+				:types="templateItemsStore.selection.types ?? []"
+				@apply="applySidebarFilters"
+				@reset="resetSidebarFilters"
+			/>
 
-			<template #col.resolved_schedule="prop">
-				<div class="whitespace-nowrap">
-					<UiBadge
-						v-if="prop.data.resolved_schedule"
-						variant="outline"
-						class="font-normal text-xs"
-					>
-						{{ formatSchedule(prop.data.resolved_schedule) }}
-					</UiBadge>
-					<span v-else class="text-muted-foreground">-</span>
-				</div>
-			</template>
-
-			<template #col.type="prop">
-				<UiBadge
-					v-if="prop.data.type"
-					variant="secondary"
-					class="font-normal text-xs uppercase tracking-wide"
+			<div class="flex-1 min-w-0 flex flex-col gap-3 lg:min-h-0 max-h-full">
+				<AppTable
+					v-bind="{
+						columns: headerTable,
+						data: templateItemsStore.items,
+						loading: templateItemsStore.loading.table,
+						hasError: Boolean(templateItemsStore.error),
+						pagination: templateItemsStore.pagination
+					}"
+					:sort-key="
+						templateItemsStore.filter.order_by === 'name' ? 'resolved_name' : null
+					"
+					:sort-order="templateItemsStore.filter.order_dir ?? null"
+					@update:page="onChangePage"
+					@update:sort="onSort"
 				>
-					{{ String(prop.data.type).replaceAll('_', ' ') }}
-				</UiBadge>
-				<span v-else class="text-muted-foreground">-</span>
-			</template>
+					<template #col.resolved_name="prop">
+						<div class="whitespace-nowrap font-medium text-foreground">
+							{{ prop.data.resolved_name || prop.data.name || '-' }}
+						</div>
+						<span class="text-xs text-muted-foreground">{{
+							prop.data.cluster_name
+						}}</span>
+					</template>
 
-			<template #col.resolved_adm_status="prop">
-				<div class="flex flex-row whitespace-nowrap gap-2 items-center">
-					<div
-						class="w-2.5 h-2.5 rounded-full shrink-0"
-						:class="
-							Number(prop.data.resolved_adm_status) === 1
-								? 'bg-emerald-500'
-								: 'bg-rose-500'
-						"
-					/>
-					<div class="text-sm">
-						{{ Number(prop.data.resolved_adm_status) === 1 ? 'Active' : 'Inactive' }}
-					</div>
-				</div>
-			</template>
-
-			<template #col.resolved_outputs="prop">
-				<span>{{
-					prop.data.resolved_outputs ? prop.data.resolved_outputs?.length || 0 : '-'
-				}}</span>
-			</template>
-
-			<template #col.action="prop">
-				<div class="flex flex-row justify-end">
-					<UiDropdownMenu>
-						<UiDropdownMenuTrigger as-child>
-							<UiButton
-								variant="ghost"
-								size="icon"
-								class="h-8 w-8 text-muted-foreground hover:text-foreground"
+					<template #col.resolved_schedule="prop">
+						<div class="whitespace-nowrap">
+							<UiBadge
+								v-if="prop.data.resolved_schedule"
+								variant="outline"
+								class="font-normal text-xs"
 							>
-								<UiIcon name="dots-vertical" size="18px" />
-							</UiButton>
-						</UiDropdownMenuTrigger>
+								{{ formatSchedule(prop.data.resolved_schedule) }}
+							</UiBadge>
+							<span v-else class="text-muted-foreground">-</span>
+						</div>
+					</template>
 
-						<UiDropdownMenuContent align="end" class="w-48">
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2"
-								@click="toggleModalDetail(prop.data)"
-							>
-								<UiIcon name="eye-outline" size="16px" />
-								<span>View Detail</span>
-							</UiDropdownMenuItem>
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2"
-								@click="
-									templateItemsStore.toggleItemsModalForm(
-										true,
-										FormMode.UPDATE,
-										prop.data
-									)
+					<template #col.type="prop">
+						<UiBadge
+							v-if="prop.data.type"
+							variant="secondary"
+							class="font-normal text-xs uppercase tracking-wide"
+						>
+							{{ String(prop.data.type).replaceAll('_', ' ') }}
+						</UiBadge>
+						<span v-else class="text-muted-foreground">-</span>
+					</template>
+
+					<template #col.resolved_adm_status="prop">
+						<div class="flex flex-row whitespace-nowrap gap-2 items-center">
+							<div
+								class="w-2.5 h-2.5 rounded-full shrink-0"
+								:class="
+									Number(prop.data.resolved_adm_status) === 1
+										? 'bg-emerald-500'
+										: 'bg-rose-500'
 								"
-							>
-								<UiIcon name="pencil-outline" size="16px" />
-								<span>Edit Template Item</span>
-							</UiDropdownMenuItem>
-							<UiDropdownMenuSeparator />
-							<UiDropdownMenuItem
-								class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
-								@click="toggleModalDelete(prop.data)"
-							>
-								<UiIcon name="delete-outline" size="16px" />
-								<span>Delete Template Item</span>
-							</UiDropdownMenuItem>
-						</UiDropdownMenuContent>
-					</UiDropdownMenu>
-				</div>
-			</template>
-		</AppTable>
+							/>
+							<div class="text-sm">
+								{{
+									Number(prop.data.resolved_adm_status) === 1
+										? 'Active'
+										: 'Inactive'
+								}}
+							</div>
+						</div>
+					</template>
+
+					<template #col.resolved_outputs="prop">
+						<span>{{
+							prop.data.resolved_outputs
+								? prop.data.resolved_outputs?.length || 0
+								: '-'
+						}}</span>
+					</template>
+
+					<template #col.action="prop">
+						<div class="flex flex-row justify-end">
+							<UiDropdownMenu>
+								<UiDropdownMenuTrigger as-child>
+									<UiButton
+										variant="ghost"
+										size="icon"
+										class="h-8 w-8 text-muted-foreground hover:text-foreground"
+									>
+										<UiIcon name="dots-vertical" size="18px" />
+									</UiButton>
+								</UiDropdownMenuTrigger>
+
+								<UiDropdownMenuContent align="end" class="w-48">
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="toggleModalDetail(prop.data)"
+									>
+										<UiIcon name="eye-outline" size="16px" />
+										<span>View Detail</span>
+									</UiDropdownMenuItem>
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="
+											templateItemsStore.toggleItemsModalForm(
+												true,
+												FormMode.UPDATE,
+												prop.data
+											)
+										"
+									>
+										<UiIcon name="pencil-outline" size="16px" />
+										<span>Edit Template Item</span>
+									</UiDropdownMenuItem>
+									<UiDropdownMenuSeparator />
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
+										@click="toggleModalDelete(prop.data)"
+									>
+										<UiIcon name="delete-outline" size="16px" />
+										<span>Delete Template Item</span>
+									</UiDropdownMenuItem>
+								</UiDropdownMenuContent>
+							</UiDropdownMenu>
+						</div>
+					</template>
+				</AppTable>
+			</div>
+		</div>
 	</div>
 
 	<ModalForm v-if="templateItemsStore.itemsModalShow" />

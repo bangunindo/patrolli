@@ -9,10 +9,15 @@ import { BasePage } from './base.page'
 export class EndpointPage extends BasePage {
 	readonly createEndpointButton: Locator
 	readonly searchInput: Locator
+	readonly filterSidebar: Locator
+	readonly filtersToggleButton: Locator
+	readonly minimizeSidebarButton: Locator
 	readonly statusFilterInput: Locator
 	readonly typeFilterInput: Locator
 	readonly hostFilterInput: Locator
 	readonly resetFilterButton: Locator
+	readonly applyFilterButton: Locator
+	readonly sidebarResetFilterButton: Locator
 	readonly table: Locator
 	readonly tableRows: Locator
 	readonly modalDialog: Locator
@@ -43,54 +48,51 @@ export class EndpointPage extends BasePage {
 
 		this.createEndpointButton = page.getByRole('button', { name: /create endpoint/i })
 		this.searchInput = page.getByPlaceholder(/search by name/i)
-		this.statusFilterInput = page.getByPlaceholder(/all status/i)
-		this.typeFilterInput = page.getByPlaceholder(/all types/i)
-		this.hostFilterInput = page.getByPlaceholder(/all hosts/i)
-		this.resetFilterButton = page.getByRole('button', { name: /^reset$/i })
+		this.filterSidebar = page.getByRole('complementary', { name: /filters/i })
+		this.filtersToggleButton = page
+			.getByTestId('endpoint-filter-toolbar')
+			.getByRole('button', { name: /^filters/i })
+		this.minimizeSidebarButton = this.filterSidebar.getByRole('button', {
+			name: /^minimize$/i
+		})
+		this.statusFilterInput = this.filterSidebar.getByPlaceholder(/all status/i)
+		this.typeFilterInput = this.filterSidebar.getByPlaceholder(/all types/i)
+		this.hostFilterInput = this.filterSidebar.getByPlaceholder(/all hosts/i)
+		this.resetFilterButton = page
+			.getByTestId('endpoint-filter-toolbar')
+			.getByRole('button', { name: /^reset$/i })
+		this.applyFilterButton = this.filterSidebar.getByRole('button', { name: /^apply$/i })
+		this.sidebarResetFilterButton = this.filterSidebar.getByRole('button', { name: /^reset$/i })
 		this.table = page.locator('table')
 		this.tableRows = page.locator('table tbody tr')
-		this.modalDialog = page.locator('[role="dialog"]')
-		this.modalDetail = page.locator('[role="dialog"]').filter({ hasText: /read one endpoint/i })
-		this.modalDeleteConfirm = page
-			.locator('[role="dialog"]')
-			.filter({ hasText: /delete endpoint/i })
+		this.modalDialog = page.locator('[role="dialog"]:not([data-testid="filter-sidebar-sheet"])')
+		this.modalDetail = this.modalDialog.filter({ hasText: /read one endpoint/i })
+		this.modalDeleteConfirm = this.modalDialog.filter({ hasText: /delete endpoint/i })
 
 		this.formNameInput = page.getByPlaceholder(/name of endpoint/i)
-		this.formClusterInput = page
-			.locator('[role="dialog"]')
+		this.formClusterInput = this.modalDialog
 			.locator('div:has(> label:has-text("Cluster")) .select-trigger')
 			.first()
-		this.formHostTrigger = page
-			.locator('[role="dialog"]')
+		this.formHostTrigger = this.modalDialog
 			.locator('div:has(> label:has-text("Host"))')
 			.locator('.cursor-pointer')
 			.first()
-		this.formStatusSwitch = page.locator('[role="dialog"]').getByRole('switch')
-		this.formProtocolSelect = page
-			.locator('[role="dialog"]')
+		this.formStatusSwitch = this.modalDialog.getByRole('switch')
+		this.formProtocolSelect = this.modalDialog
 			.locator('div:has(> label:has-text("Protocol")) .select-trigger')
 			.first()
 		this.formAddressInput = page.getByPlaceholder(/192\.168\.1\.1:161/i)
-		this.formCommunityInput = page
-			.locator('[role="dialog"]')
-			.locator('input[type="password"]')
-			.first()
+		this.formCommunityInput = this.modalDialog.locator('input[type="password"]').first()
 		this.formUrlInput = page.getByPlaceholder(/http:\/\/localhost:8080/i)
-		this.formSaveButton = page
-			.locator('[role="dialog"]')
-			.getByRole('button', { name: /^save$/i })
-		this.formSaveCloneButton = page
-			.locator('[role="dialog"]')
-			.getByRole('button', { name: /^save clone$/i })
-		this.formCancelButton = page
-			.locator('[role="dialog"]')
-			.getByRole('button', { name: /^cancel$/i })
-		this.cloneWarningBanner = page.locator('[role="dialog"] [role="alert"]')
+		this.formSaveButton = this.modalDialog.getByRole('button', { name: /^save$/i })
+		this.formSaveCloneButton = this.modalDialog.getByRole('button', { name: /^save clone$/i })
+		this.formCancelButton = this.modalDialog.getByRole('button', { name: /^cancel$/i })
+		this.cloneWarningBanner = this.modalDialog.locator('[role="alert"]')
 
 		// Host selection modal (has specific heading 'Select Host' inside UiDialogTitle)
-		this.selectHostDialog = page
-			.locator('[role="dialog"]')
-			.filter({ has: page.getByRole('heading', { name: /select host/i }) })
+		this.selectHostDialog = this.modalDialog.filter({
+			has: page.getByRole('heading', { name: /select host/i })
+		})
 		this.selectHostSearchInput = this.selectHostDialog.getByPlaceholder(/search by host name/i)
 		this.selectHostApplyButton = this.selectHostDialog.getByRole('button', { name: /^apply$/i })
 	}
@@ -304,5 +306,40 @@ export class EndpointPage extends BasePage {
 		const confirmDeleteBtn = this.modalDeleteConfirm.getByRole('button', { name: /^delete$/i })
 		await confirmDeleteBtn.click()
 		await this.modalDeleteConfirm.waitFor({ state: 'hidden', timeout: 15_000 })
+	}
+
+	async selectStatusFilter(label: 'Active' | 'Inactive') {
+		await this.statusFilterInput.click()
+		const option = this.page.getByRole('option', { name: new RegExp(`^${label}$`, 'i') })
+		await option.waitFor({ state: 'visible', timeout: 5_000 })
+		await option.click()
+	}
+
+	async selectTypeFilter(label: string) {
+		await this.typeFilterInput.click()
+		const option = this.page.getByRole('option', { name: new RegExp(`^${label}$`, 'i') })
+		await option.waitFor({ state: 'visible', timeout: 5_000 })
+		await option.click()
+		await this.page.keyboard.press('Escape')
+	}
+
+	async applySidebarFilters() {
+		const responsePromise = this.page.waitForResponse(
+			(res) => res.url().includes('/api/endpoints') && res.status() < 400,
+			{ timeout: 10_000 }
+		)
+		await this.applyFilterButton.click()
+		await responsePromise
+		await this.table.waitFor({ state: 'visible' })
+	}
+
+	async resetSidebarFilters() {
+		const responsePromise = this.page.waitForResponse(
+			(res) => res.url().includes('/api/endpoints') && res.status() < 400,
+			{ timeout: 10_000 }
+		)
+		await this.sidebarResetFilterButton.click()
+		await responsePromise
+		await this.table.waitFor({ state: 'visible' })
 	}
 }

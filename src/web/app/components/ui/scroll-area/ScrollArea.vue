@@ -12,8 +12,11 @@ const delegatedProps = reactiveOmit(props, 'class')
 </script>
 
 <template>
-	<ScrollAreaRoot v-bind="delegatedProps" :class="cn('relative overflow-hidden', props.class)">
-		<ScrollAreaViewport class="h-full w-full rounded-[inherit]">
+	<ScrollAreaRoot
+		v-bind="delegatedProps"
+		:class="cn('relative overflow-hidden flex flex-col', props.class)"
+	>
+		<ScrollAreaViewport class="flex-1 min-h-0 w-full rounded-[inherit]">
 			<slot />
 		</ScrollAreaViewport>
 		<ScrollBar />

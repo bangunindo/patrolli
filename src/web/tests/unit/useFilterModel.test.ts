@@ -104,4 +104,31 @@ describe('useFilterModel', () => {
 		expect(onChange).toHaveBeenCalledTimes(2)
 		expect(onFilter).toHaveBeenCalledTimes(2)
 	})
+
+	it('updates filter state when onFilter callback is omitted', () => {
+		const filter = reactive<{
+			adm_status?: number
+			monitored_by?: string
+			labels?: string
+			types?: string[]
+		}>({})
+
+		const { statusModel, stringModel, optionalStringModel, arrayModel } = useFilterModel(filter)
+		const status = statusModel()
+		const node = stringModel('monitored_by')
+		const labels = optionalStringModel('labels')
+		const types = arrayModel('types')
+
+		status.value = 1
+		node.value = ' node-1 '
+		labels.value = '{"env":"prod"}'
+		types.value = ['snmp']
+
+		expect(filter).toEqual({
+			adm_status: 1,
+			monitored_by: 'node-1',
+			labels: '{"env":"prod"}',
+			types: ['snmp']
+		})
+	})
 })

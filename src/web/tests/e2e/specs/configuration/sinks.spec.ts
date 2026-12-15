@@ -178,17 +178,54 @@ test.describe('Configuration Management - Sinks', () => {
 			}
 		})
 
-		test('displays inline type filter beside search', async ({ sinkPage }) => {
-			await sinkPage.gotoSinks()
+		test('supports collapsible sidebar filters with deferred apply and reset', async ({
+			sinkPage,
+			page
+		}) => {
+			const sinkRequests: string[] = []
+			const onRequest = (req: { url: () => string }) => {
+				if (req.url().includes('/api/sinks')) {
+					sinkRequests.push(req.url())
+				}
+			}
 
-			await expect(sinkPage.typeFilterInput).toBeVisible({ timeout: 5_000 })
+			try {
+				await sinkPage.gotoSinks()
 
-			await sinkPage.typeFilterInput.click()
-			const listbox = sinkPage.page.locator('[role="listbox"]')
-			await expect(listbox).toBeVisible({ timeout: 5_000 })
+				await expect(sinkPage.filterSidebar).toBeVisible()
+				await sinkPage.minimizeSidebarButton.click()
+				await expect(sinkPage.filterSidebar).not.toBeVisible()
+				await sinkPage.filtersToggleButton.click()
+				await expect(sinkPage.filterSidebar).toBeVisible()
 
-			await sinkPage.page.keyboard.press('Escape')
-			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
+				sinkRequests.length = 0
+				page.on('request', onRequest)
+
+				await sinkPage.selectStatusFilter('Active')
+				await sinkPage.selectTypeFilter('KAFKA')
+
+				await expect(sinkPage.applyFilterButton).toBeEnabled()
+				expect(sinkRequests).toHaveLength(0)
+
+				await sinkPage.applySidebarFilters()
+
+				expect(
+					sinkRequests.some((url) => {
+						const parsed = new URL(url)
+						return (
+							parsed.searchParams.get('adm_status') === '1' &&
+							parsed.searchParams.getAll('types').includes('kafka')
+						)
+					})
+				).toBe(true)
+				await expect(sinkPage.filtersToggleButton).toContainText('2')
+
+				await sinkPage.resetSidebarFilters()
+				await expect(sinkPage.applyFilterButton).toBeDisabled()
+				await expect(sinkPage.filtersToggleButton).not.toContainText('2')
+			} finally {
+				page.off('request', onRequest)
+			}
 		})
 	})
 
