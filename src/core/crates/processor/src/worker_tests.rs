@@ -150,6 +150,79 @@ fn filter(op: KeyValueOp, value: &str) -> Config {
 }
 
 #[tokio::test]
+async fn mask_attributes_reaches_the_sink_without_losing_records() {
+    let mut h = Harness::new();
+    let config = serde_json::from_value(serde_json::json!({
+        "type": "mask_attributes", "config": {
+            "masks": [{"table": "resource", "attribute_key": "host", "operation": "full",
+                "preserve_length": true, "mask_with": "*"},
+                {"table": "resource", "attribute_key": "absent", "operation": "full",
+                    "mask_with": "[REDACTED]"}]
+        }
+    }))
+    .unwrap();
+    let p = h.processor(config, &[]);
+    let s = h.sink(&[p]).await;
+    for pl in signals() {
+        h.send(Some(p), pl);
+    }
+    let rx = h.topics.get(&s).unwrap();
+    let batches: Vec<_> = rx.try_iter().collect();
+    assert_eq!(batches.len(), 3);
+    for pl in batches {
+        assert_eq!(crate::test_payloads::attr_strs(&pl,
+            otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType::ResourceAttrs,
+            "host"), vec!["*"]);
+    }
+    assert_eq!(h.node(p), (6, 0, 0));
+    assert_eq!(h.metrics().total_records_sent, 6);
+}
+
+#[tokio::test]
+async fn masking_failure_after_record_replacement_drops_the_batch_and_fails_preview() {
+    use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType::ScopeAttrs;
+    use otel_arrow_dfe_pdata::schema::consts;
+
+    let mut h = Harness::new();
+    let config = serde_json::from_value(serde_json::json!({
+        "type": "mask_attributes", "config": {"masks": [
+            {"table": "record", "attribute_key": "email", "operation": "full", "mask_with": "*"},
+            {"table": "scope", "attribute_key": "token", "operation": "full", "mask_with": "*"}
+        ]}
+    }))
+    .unwrap();
+    let p = h.processor(config, &[]);
+    let sink = h.sink(&[p]).await;
+    let mut pl = crate::test_payloads::logs_with_attrs(
+        &[],
+        &[("token", "private")],
+        &[&[("email", "a")], &[("email", "b")]],
+    );
+    // OTAP counts required columns, so a duplicate type can hide a missing parent.
+    let scope = pl.data.get(ScopeAttrs).unwrap();
+    let schema = scope.schema();
+    let key = schema.index_of(consts::ATTRIBUTE_KEY).unwrap();
+    let ty = schema.index_of(consts::ATTRIBUTE_TYPE).unwrap();
+    let value = schema.index_of(consts::ATTRIBUTE_STR).unwrap();
+    let malformed = scope.project(&[key, ty, ty, value]).unwrap();
+    pl.data.set(ScopeAttrs, malformed).unwrap();
+
+    h.send(Some(p), pl.clone());
+    assert!(h.received(sink).is_empty());
+    assert_eq!(h.node(p), (2, 0, 2));
+    assert_eq!(h.metrics().total_records_errored, 2);
+    assert_eq!(h.metrics().total_records_sent, 0);
+
+    let graph = h.cache.processor.read();
+    let Node::Processor(processor) = &graph.get_step(p).unwrap().node else {
+        unreachable!()
+    };
+    let preview = preview::Chain::new(vec![processor.clone()]);
+    let error = preview.run(pl, &h.cache).unwrap_err();
+    assert!(format!("{error:#}").contains("masking Scope attributes"));
+}
+
+#[tokio::test]
 async fn fan_out_counts_input_once_and_sends_once_per_sink() {
     let mut h = Harness::new();
     let p = h.processor(Config::Null, &[]);

@@ -67,6 +67,7 @@ export default defineConfig({
                         ],
                     },
                     { text: "Creating Your First Pipeline", link: "/getting-started/usage/creating-your-first-pipeline" },
+                    { text: "Handling Sensitive Data", link: "/getting-started/usage/handling-sensitive-data" },
                 ],
             },
         ],

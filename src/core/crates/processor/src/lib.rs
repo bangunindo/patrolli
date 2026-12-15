@@ -9,6 +9,7 @@ mod attribute_filter;
 mod attribute_lookup;
 mod attribute_transform;
 mod dns_lookup;
+mod mask_attributes;
 pub mod preview;
 #[cfg(test)]
 mod test_alloc;
@@ -266,6 +267,18 @@ impl Worker {
                 self.log_node(step, n.elapsed(), pl_len, None, None);
                 Some(pl)
             }
+            Config::MaskAttributes(config) => match mask_attributes::mask_attributes(pl, config) {
+                Ok(pl) => {
+                    self.log_node(step, n.elapsed(), pl_len, None, None);
+                    Some(pl)
+                }
+                Err(e) => {
+                    // Only the table context is safe to log, not the underlying Arrow error.
+                    warn!(processor_id = %step.id(), error = %e, "attribute masking failed, batch dropped");
+                    self.log_node(step, n.elapsed(), pl_len, None, Some(pl_len));
+                    None
+                }
+            },
             Config::AttributeFilter(filter) => {
                 let res = attribute_filter::attribute_filter(pl, filter);
                 match res {

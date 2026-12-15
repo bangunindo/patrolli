@@ -631,7 +631,7 @@ impl<'a> AttrValueCols<'a> {
     /// rather than as absent — `attribute_collect` stores a null cell for the
     /// first and skips the whole candidate row for the second. Types this
     /// reader cannot surface stay `None`: unusable inputs, not nulls.
-    pub(crate) fn value_at_or_null(&self, i: usize) -> Option<Value<'a>> {
+    pub fn value_at_or_null(&self, i: usize) -> Option<Value<'a>> {
         match self.type_col {
             Some(t) if t.is_valid(i) => match AttributeValueType::try_from(t.value(i)).ok()? {
                 AttributeValueType::Empty => Some(Value::Null),

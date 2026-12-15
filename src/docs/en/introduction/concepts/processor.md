@@ -8,13 +8,14 @@ A processor changes data on its way from [items](./item) to [sinks](./sink). It 
 
 ## Processor types
 
-Patrolli has eight processor types.
+Available processor types include:
 
 - `null` passes data through unchanged. Use it to join several streams into one, or to split one stream into several paths.
 - `attribute_filter` keeps the records that match a condition and drops the rest. A condition compares an attribute with a value, and you can combine conditions with `and` and `or`.
 - `add_attributes` sets attributes to fixed values, such as `site: hq`.
 - `rename_attributes` renames attributes, such as `host.name` to `device.name`.
 - `drop_attributes` removes attributes that you do not need.
+- `mask_attributes` replaces all or part of one attribute value. It can preserve the selected text's length or limit the number of characters masked. See [Handling Sensitive Data](../../getting-started/usage/handling-sensitive-data) for settings and examples.
 - `attribute_lookup` looks up values in a lookup table and writes them as attributes. It can add GeoIP data to flow records, or interface names to the interface numbers in NetFlow records.
 - `attribute_collect` writes values from incoming records into a lookup table. It can save the interface names from an SNMP walk, for example, so that an `attribute_lookup` processor can add those names to NetFlow records.
 - `transform` runs a short program in OPL, the OpenTelemetry Processing Language. Use it when the other types cannot do what you need. This type is experimental.
