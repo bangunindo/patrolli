@@ -137,7 +137,7 @@ onUnmounted(() => {
 
 <template>
 	<div class="w-full flex flex-col xl:flex-row gap-4 items-start viewport-lock-fill">
-		<AppLayoutPageContainer class="flex-1 min-w-0">
+		<AppLayoutPageContainer class="w-full xl:flex-1 min-w-0">
 			<AppLayoutPageHeader title="Items">
 				<template #actions>
 					<UiButton @click="itemsStore.toggleItemsModalForm(true)">

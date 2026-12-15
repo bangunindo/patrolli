@@ -8,8 +8,15 @@ import { BasePage } from './base.page'
 export class HostPage extends BasePage {
 	readonly createHostButton: Locator
 	readonly searchInput: Locator
+	readonly filterSidebar: Locator
+	readonly filtersToggleButton: Locator
+	readonly minimizeSidebarButton: Locator
 	readonly nodeFilterSelect: Locator
+	readonly statusFilterInput: Locator
+	readonly labelsFilterTrigger: Locator
 	readonly resetFilterButton: Locator
+	readonly applyFilterButton: Locator
+	readonly sidebarResetFilterButton: Locator
 	readonly table: Locator
 	readonly tableRows: Locator
 	readonly modalDialog: Locator
@@ -33,37 +40,43 @@ export class HostPage extends BasePage {
 
 		this.createHostButton = page.getByRole('button', { name: /create host/i })
 		this.searchInput = page.getByPlaceholder(/search by name/i)
-		this.nodeFilterSelect = page.getByPlaceholder(/all nodes/i)
-		this.resetFilterButton = page.getByRole('button', { name: /^reset$/i })
+		this.filterSidebar = page.getByRole('complementary', { name: /filters/i })
+		this.filtersToggleButton = page
+			.getByTestId('host-filter-toolbar')
+			.getByRole('button', { name: /^filters/i })
+		this.minimizeSidebarButton = this.filterSidebar.getByRole('button', {
+			name: /^minimize$/i
+		})
+		this.nodeFilterSelect = this.filterSidebar.getByPlaceholder(/all nodes/i)
+		this.statusFilterInput = this.filterSidebar.getByPlaceholder(/all status/i)
+		this.labelsFilterTrigger = this.filterSidebar.getByRole('button', {
+			name: /^labels$/i
+		})
+		this.resetFilterButton = page
+			.getByTestId('host-filter-toolbar')
+			.getByRole('button', { name: /^reset$/i })
+		this.applyFilterButton = this.filterSidebar.getByRole('button', { name: /^apply$/i })
+		this.sidebarResetFilterButton = this.filterSidebar.getByRole('button', { name: /^reset$/i })
 		this.table = page.locator('table')
 		this.tableRows = page.locator('table tbody tr')
-		this.modalDialog = page.locator('[role="dialog"]')
-		this.modalDetail = page.locator('[role="dialog"]').filter({ hasText: /read one host/i })
-		this.modalUnapplyTemplate = page
-			.locator('[role="dialog"]')
-			.filter({ hasText: /unlink templates confirmation/i })
-		this.modalDeleteConfirm = page
-			.locator('[role="dialog"]')
-			.filter({ hasText: /delete host/i })
+		this.modalDialog = page.locator('[role="dialog"]:not([data-testid="filter-sidebar-sheet"])')
+		this.modalDetail = this.modalDialog.filter({ hasText: /read one host/i })
+		this.modalUnapplyTemplate = this.modalDialog.filter({
+			hasText: /unlink templates confirmation/i
+		})
+		this.modalDeleteConfirm = this.modalDialog.filter({ hasText: /delete host/i })
 
 		this.formNameInput = page.getByPlaceholder(/name of hosts/i)
 		this.formClusterInput = page.locator('.app-input-cluster [tabindex="0"]')
-		this.formStatusSwitch = page.locator('[role="dialog"]').getByRole('switch')
+		this.formStatusSwitch = this.modalDialog.getByRole('switch')
 		this.formAddLabelButton = page.getByRole('button', { name: /add label/i })
-		this.formTemplateSelect = page
-			.locator('[role="dialog"]')
+		this.formTemplateSelect = this.modalDialog
 			.locator('div:has(> label:has-text("Templates")) .select-trigger')
 			.first()
-		this.formSaveButton = page
-			.locator('[role="dialog"]')
-			.getByRole('button', { name: /^save$/i })
-		this.formSaveCloneButton = page
-			.locator('[role="dialog"]')
-			.getByRole('button', { name: /^save clone$/i })
-		this.formCancelButton = page
-			.locator('[role="dialog"]')
-			.getByRole('button', { name: /^cancel$/i })
-		this.cloneWarningBanner = page.locator('[role="dialog"] [role="alert"]')
+		this.formSaveButton = this.modalDialog.getByRole('button', { name: /^save$/i })
+		this.formSaveCloneButton = this.modalDialog.getByRole('button', { name: /^save clone$/i })
+		this.formCancelButton = this.modalDialog.getByRole('button', { name: /^cancel$/i })
+		this.cloneWarningBanner = this.modalDialog.locator('[role="alert"]')
 	}
 
 	async gotoHosts() {
@@ -262,5 +275,42 @@ export class HostPage extends BasePage {
 		const updateBtn = this.modalUnapplyTemplate.getByRole('button', { name: /^update$/i })
 		await updateBtn.click()
 		await this.modalUnapplyTemplate.waitFor({ state: 'hidden', timeout: 10_000 })
+	}
+
+	async selectStatusFilter(label: 'Active' | 'Inactive') {
+		await this.statusFilterInput.click()
+		const option = this.page.getByRole('option', { name: new RegExp(`^${label}$`, 'i') })
+		await option.waitFor({ state: 'visible', timeout: 5_000 })
+		await option.click()
+	}
+
+	async applyLabelsFilter(key: string, value: string) {
+		await this.labelsFilterTrigger.click()
+		const popover = this.page.locator('[data-reka-popper-content-wrapper]').last()
+		await popover.waitFor({ state: 'visible', timeout: 5_000 })
+		await popover.getByPlaceholder('Key').last().fill(key)
+		await popover.getByPlaceholder('Value').last().fill(value)
+		await popover.getByRole('button', { name: /^apply$/i }).click()
+		await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+	}
+
+	async applySidebarFilters() {
+		const responsePromise = this.page.waitForResponse(
+			(res) => res.url().includes('/api/hosts') && res.status() < 400,
+			{ timeout: 10_000 }
+		)
+		await this.applyFilterButton.click()
+		await responsePromise
+		await this.table.waitFor({ state: 'visible' })
+	}
+
+	async resetSidebarFilters() {
+		const responsePromise = this.page.waitForResponse(
+			(res) => res.url().includes('/api/hosts') && res.status() < 400,
+			{ timeout: 10_000 }
+		)
+		await this.sidebarResetFilterButton.click()
+		await responsePromise
+		await this.table.waitFor({ state: 'visible' })
 	}
 }

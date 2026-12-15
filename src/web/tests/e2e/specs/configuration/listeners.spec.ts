@@ -129,17 +129,54 @@ test.describe('Configuration Management - Listeners', () => {
 			}
 		})
 
-		test('displays inline type filter beside search', async ({ listenerPage }) => {
-			await listenerPage.gotoListeners()
+		test('supports collapsible sidebar filters with deferred apply and reset', async ({
+			listenerPage,
+			page
+		}) => {
+			const listenerRequests: string[] = []
+			const onRequest = (req: { url: () => string }) => {
+				if (req.url().includes('/api/listeners')) {
+					listenerRequests.push(req.url())
+				}
+			}
 
-			await expect(listenerPage.typeFilterInput).toBeVisible({ timeout: 5_000 })
+			try {
+				await listenerPage.gotoListeners()
 
-			await listenerPage.typeFilterInput.click()
-			const listbox = listenerPage.page.locator('[role="listbox"]')
-			await expect(listbox).toBeVisible({ timeout: 5_000 })
+				await expect(listenerPage.filterSidebar).toBeVisible()
+				await listenerPage.minimizeSidebarButton.click()
+				await expect(listenerPage.filterSidebar).not.toBeVisible()
+				await listenerPage.filtersToggleButton.click()
+				await expect(listenerPage.filterSidebar).toBeVisible()
 
-			await listenerPage.page.keyboard.press('Escape')
-			await expect(listbox).not.toBeVisible({ timeout: 5_000 })
+				listenerRequests.length = 0
+				page.on('request', onRequest)
+
+				await listenerPage.selectStatusFilter('Active')
+				await listenerPage.selectTypeFilter('SYSLOG')
+
+				await expect(listenerPage.applyFilterButton).toBeEnabled()
+				expect(listenerRequests).toHaveLength(0)
+
+				await listenerPage.applySidebarFilters()
+
+				expect(
+					listenerRequests.some((url) => {
+						const parsed = new URL(url)
+						return (
+							parsed.searchParams.get('adm_status') === '1' &&
+							parsed.searchParams.getAll('types').includes('syslog')
+						)
+					})
+				).toBe(true)
+				await expect(listenerPage.filtersToggleButton).toContainText('2')
+
+				await listenerPage.resetSidebarFilters()
+				await expect(listenerPage.applyFilterButton).toBeDisabled()
+				await expect(listenerPage.filtersToggleButton).not.toContainText('2')
+			} finally {
+				page.off('request', onRequest)
+			}
 		})
 	})
 

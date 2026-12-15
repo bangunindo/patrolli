@@ -6,21 +6,22 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import appHelper from '@/app/helpers/app.helper'
+import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
 import { useConfirm } from '@/composables/useConfirm'
-import { useFilterModel } from '@/composables/useFilterModel'
+import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useHostsStore } from '@/stores/hosts.store'
-import { ADM_STATUS_OPTIONS } from '@@/shared/constants/app.constant'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IHost } from '@@/shared/types/host.type'
 import { watchDebounced } from '@vueuse/core'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
-import AppFilterLabels from '@/components/app/AppFilterLabels.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
-import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
+import HostFilterSidebar, {
+	type HostSidebarFilterValue
+} from '@/components/configuration/host/FilterSidebar.vue'
 import ModalDetail from '@/components/configuration/host/ModalDetail.vue'
 import ModalHostForm from '@/components/configuration/host/ModalForm.vue'
 import ToggleTemplate from '@/components/configuration/host/ToggleTemplate.vue'
@@ -132,32 +133,36 @@ function toggleModalDelete(host: IHost | null = null) {
 	})
 }
 
-const { statusModel, stringModel, optionalStringModel, arrayModel } = useFilterModel(
-	hostsStore.filter,
-	onFilter
+const {
+	desktopOpen: desktopSidebarOpen,
+	mobileOpen: mobileSidebarOpen,
+	isOpen: isFilterSidebarOpen,
+	toggle: toggleFilterSidebar
+} = useFilterSidebar()
+const filterSidebarRef = ref<InstanceType<typeof HostFilterSidebar> | null>(null)
+
+const appliedSidebarFilters = computed<HostSidebarFilterValue>(() => ({
+	monitored_by: hostsStore.filter.monitored_by,
+	adm_status: hostsStore.filter.adm_status,
+	labels: hostsStore.filter.labels,
+	template_ids: hostsStore.filter.template_ids
+}))
+
+const activeSidebarFilterCount = computed(() =>
+	countActiveSidebarFilters(appliedSidebarFilters.value)
 )
 
-const selectedNode = stringModel('monitored_by')
-const selectedStatus = statusModel()
-const selectedLabels = optionalStringModel('labels')
-const selectedTemplateIds = arrayModel('template_ids')
+const hasAnyActiveFilter = computed(
+	() => Boolean(hostsStore.filter.name?.trim()) || activeSidebarFilterCount.value > 0
+)
 
-function onSearchTemplates(query: string) {
-	hostsStore.fetchFilterTemplates(getClusterUrls(), query, hostsStore.filter.template_ids)
+function onSearchTemplates(query: string, selectedIds?: string[]) {
+	hostsStore.fetchFilterTemplates(getClusterUrls(), query, selectedIds)
 }
 
 let lastFetchedName = hostsStore.filter.name ?? ''
 
-const hasActiveFilter = computed(
-	() =>
-		Boolean(hostsStore.filter.name?.trim()) ||
-		Boolean(hostsStore.filter.monitored_by?.trim()) ||
-		hostsStore.filter.adm_status !== undefined ||
-		Boolean(hostsStore.filter.labels?.trim()) ||
-		(hostsStore.filter.template_ids?.length ?? 0) > 0
-)
-
-async function onFilter() {
+function onFilter() {
 	lastFetchedName = (hostsStore.filter.name ?? '').trim()
 	hostsStore.pagination.currentPage = 1
 	hostsStore.filter.offset = 0
@@ -165,13 +170,35 @@ async function onFilter() {
 	hostsStore.fetchHosts(getClusterUrls())
 }
 
-function resetFilter() {
+function applySidebarFilters(next: HostSidebarFilterValue) {
+	hostsStore.filter.monitored_by = next.monitored_by
+	hostsStore.filter.adm_status = next.adm_status
+	hostsStore.filter.labels = next.labels
+	hostsStore.filter.template_ids = next.template_ids?.length ? [...next.template_ids] : undefined
+	onFilter()
+}
+
+function resetSidebarFilters() {
+	const hadSidebarFilter = activeSidebarFilterCount.value > 0
+
+	hostsStore.filter.monitored_by = undefined
+	hostsStore.filter.adm_status = undefined
+	hostsStore.filter.labels = undefined
+	hostsStore.filter.template_ids = undefined
+
+	if (hadSidebarFilter) {
+		onFilter()
+	}
+}
+
+function resetAllFilters() {
 	hostsStore.filter.name = undefined
 	lastFetchedName = ''
 	hostsStore.filter.monitored_by = undefined
 	hostsStore.filter.adm_status = undefined
 	hostsStore.filter.labels = undefined
 	hostsStore.filter.template_ids = undefined
+	filterSidebarRef.value?.resetDraft()
 	onFilter()
 }
 
@@ -192,6 +219,7 @@ function applyRouteState(parsed: ReturnType<typeof hostUrlSync.readFromRoute>) {
 
 hostUrlSync.watchExternalRouteChange((parsed) => {
 	applyRouteState(parsed)
+	filterSidebarRef.value?.syncFromApplied()
 	const urls = getClusterUrls()
 	hostsStore.fetchHosts(urls)
 	if (parsed.filters.template_ids?.length) {
@@ -236,11 +264,9 @@ hostsStore.$onAction((context) => {
 </script>
 
 <template>
-	<div class="w-full flex flex-col gap-4 lg:min-h-0">
-		<div
-			class="shrink-0 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full"
-		>
-			<div class="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
+	<div class="w-full flex flex-col gap-4 flex-1 lg:min-h-0">
+		<div data-testid="host-filter-toolbar" class="shrink-0 flex items-center gap-3 w-full">
+			<div class="relative flex-1 sm:max-w-[320px]">
 				<UiIcon
 					name="magnify"
 					size="18px"
@@ -252,193 +278,204 @@ hostsStore.$onAction((context) => {
 					class="pl-9 h-9 border-[#D8D9DB] dark:border-border rounded-md shadow-xs text-sm"
 				/>
 			</div>
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedNode"
-					placeholder="All Nodes"
-					:options="hostsStore.selection.nodes"
-					sub-label-key="cluster_name"
-					:loading="hostsStore.loading.nodes"
-					clearable
-				/>
-			</div>
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedStatus"
-					placeholder="All Status"
-					:options="ADM_STATUS_OPTIONS"
-					clearable
-				/>
-			</div>
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppFilterLabels v-model="selectedLabels" placeholder="All Labels" clearable />
-			</div>
-			<div class="w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[260px]">
-				<AppInputAutocomplete
-					v-model="selectedTemplateIds"
-					placeholder="All Templates"
-					:options="hostsStore.selection.filterTemplates"
-					sub-label-key="cluster_name"
-					:max-visible-tags="1"
-					multiple
-					remote
-					:loading="hostsStore.loading.filterTemplates"
-					clearable
-					@search="onSearchTemplates"
-				/>
-			</div>
 
 			<UiButton
-				v-if="hasActiveFilter"
+				:variant="activeSidebarFilterCount > 0 ? 'default' : 'outline'"
+				size="sm"
+				class="h-9 gap-2 shrink-0"
+				:aria-expanded="isFilterSidebarOpen"
+				@click="toggleFilterSidebar"
+			>
+				<UiIcon name="filter-outline" size="16px" />
+				<span>Filters</span>
+				<UiBadge
+					v-if="activeSidebarFilterCount > 0"
+					variant="secondary"
+					class="h-5 px-1.5 text-xs font-medium bg-primary-foreground/20 text-primary-foreground border-transparent hover:bg-primary-foreground/20"
+				>
+					{{ activeSidebarFilterCount }}
+				</UiBadge>
+			</UiButton>
+
+			<UiButton
+				v-if="hasAnyActiveFilter"
 				variant="ghost"
 				size="sm"
-				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground self-start sm:self-auto"
-				@click="resetFilter"
+				class="h-9 px-3 shrink-0 text-muted-foreground hover:text-foreground"
+				@click="resetAllFilters"
 			>
 				<UiIcon name="close" size="16px" />
 				<span>Reset</span>
 			</UiButton>
 		</div>
 
-		<div class="w-full flex flex-col gap-3 lg:min-h-0">
-			<ToggleTemplate v-if="selectedHosts.length > 0" :hosts="selectedHosts" />
+		<div class="w-full flex flex-row gap-4 items-start lg:items-stretch flex-1 lg:min-h-0">
+			<HostFilterSidebar
+				ref="filterSidebarRef"
+				v-model:desktop-open="desktopSidebarOpen"
+				v-model:mobile-open="mobileSidebarOpen"
+				:applied-filters="appliedSidebarFilters"
+				:active-count="activeSidebarFilterCount"
+				:nodes="hostsStore.selection.nodes"
+				:templates="hostsStore.selection.filterTemplates"
+				:loading-nodes="hostsStore.loading.nodes"
+				:loading-templates="hostsStore.loading.filterTemplates"
+				@apply="applySidebarFilters"
+				@reset="resetSidebarFilters"
+				@search-templates="onSearchTemplates"
+			/>
 
-			<AppTable
-				v-bind="{
-					columns: headerTable,
-					data: hostsStore.hosts,
-					loading: hostsStore.loading.table,
-					hasError: Boolean(hostsStore.error),
-					pagination: hostsStore.pagination
-				}"
-				v-model:selected="selectedHosts"
-				selection-key="host_id"
-				use-selection
-				:sort-key="hostsStore.filter.order_by ?? null"
-				:sort-order="hostsStore.filter.order_dir ?? null"
-				@update:sort="onSort"
-				@update:page="onChangePage"
-			>
-				<template #col.name="prop">
-					<div class="font-semibold text-foreground">{{ prop.data.name }}</div>
-					<span class="text-xs text-muted-foreground">{{ prop.data.cluster_name }}</span>
-				</template>
+			<div class="flex-1 min-w-0 flex flex-col gap-3 lg:min-h-0 max-h-full">
+				<ToggleTemplate v-if="selectedHosts.length > 0" :hosts="selectedHosts" />
 
-				<template #col.adm_status="prop">
-					<div class="flex flex-row flex-wrap gap-2 items-center">
-						<div
-							class="w-2 h-2 rounded-full"
-							:class="prop.data.adm_status === 1 ? 'bg-emerald-500' : 'bg-rose-500'"
-						></div>
-						<div class="text-sm font-medium">
-							{{ prop.data.adm_status === 1 ? 'Active' : 'Inactive' }}
-						</div>
-					</div>
-				</template>
-
-				<template #col.labels="prop">
-					<AppTableLabels :labels="prop.data.labels" />
-				</template>
-
-				<template #col.templates="prop">
-					<div class="flex flex-row flex-wrap gap-1" v-if="prop.data.templates?.length">
-						<UiBadge
-							v-for="template in prop.data.templates"
-							:key="template.template_id"
-							variant="secondary"
-							class="text-xs font-normal"
-						>
-							{{ template.name || template.template_id }}
-						</UiBadge>
-					</div>
-					<span v-else class="text-muted-foreground">-</span>
-				</template>
-
-				<template #col.monitored_by_node_name="prop">
-					<div
-						v-if="prop.data.monitored_by_node_name || prop.data.monitored_by"
-						class="flex items-center gap-1.5"
-					>
-						<span>{{
-							prop.data.monitored_by_node_name || prop.data.monitored_by
+				<AppTable
+					v-bind="{
+						columns: headerTable,
+						data: hostsStore.hosts,
+						loading: hostsStore.loading.table,
+						hasError: Boolean(hostsStore.error),
+						pagination: hostsStore.pagination
+					}"
+					v-model:selected="selectedHosts"
+					selection-key="host_id"
+					use-selection
+					:sort-key="hostsStore.filter.order_by ?? null"
+					:sort-order="hostsStore.filter.order_dir ?? null"
+					@update:sort="onSort"
+					@update:page="onChangePage"
+				>
+					<template #col.name="prop">
+						<div class="font-semibold text-foreground">{{ prop.data.name }}</div>
+						<span class="text-xs text-muted-foreground">{{
+							prop.data.cluster_name
 						}}</span>
-						<UiBadge
-							v-if="prop.data.sticky_monitored_by"
-							variant="secondary"
-							class="text-[11px] px-1.5 py-0 gap-1 font-normal"
-							title="Sticky node assignment"
+					</template>
+
+					<template #col.adm_status="prop">
+						<div class="flex flex-row flex-wrap gap-2 items-center">
+							<div
+								class="w-2 h-2 rounded-full"
+								:class="
+									prop.data.adm_status === 1 ? 'bg-emerald-500' : 'bg-rose-500'
+								"
+							></div>
+							<div class="text-sm font-medium">
+								{{ prop.data.adm_status === 1 ? 'Active' : 'Inactive' }}
+							</div>
+						</div>
+					</template>
+
+					<template #col.labels="prop">
+						<AppTableLabels :labels="prop.data.labels" />
+					</template>
+
+					<template #col.templates="prop">
+						<div
+							class="flex flex-row flex-wrap gap-1"
+							v-if="prop.data.templates?.length"
 						>
-							<UiIcon name="pin" size="12px" class="text-sky-600 dark:text-sky-400" />
-							<span>Sticky</span>
-						</UiBadge>
-					</div>
-					<span v-else class="text-muted-foreground">-</span>
-				</template>
+							<UiBadge
+								v-for="template in prop.data.templates"
+								:key="template.template_id"
+								variant="secondary"
+								class="text-xs font-normal"
+							>
+								{{ template.name || template.template_id }}
+							</UiBadge>
+						</div>
+						<span v-else class="text-muted-foreground">-</span>
+					</template>
 
-				<template #col.action="prop">
-					<div class="flex flex-row justify-end">
-						<UiDropdownMenu>
-							<UiDropdownMenuTrigger as-child>
-								<UiButton
-									variant="ghost"
-									size="icon"
-									class="h-8 w-8 text-muted-foreground hover:text-foreground"
-								>
-									<UiIcon name="dots-vertical" size="18px" />
-								</UiButton>
-							</UiDropdownMenuTrigger>
+					<template #col.monitored_by_node_name="prop">
+						<div
+							v-if="prop.data.monitored_by_node_name || prop.data.monitored_by"
+							class="flex items-center gap-1.5"
+						>
+							<span>{{
+								prop.data.monitored_by_node_name || prop.data.monitored_by
+							}}</span>
+							<UiBadge
+								v-if="prop.data.sticky_monitored_by"
+								variant="secondary"
+								class="text-[11px] px-1.5 py-0 gap-1 font-normal"
+								title="Sticky node assignment"
+							>
+								<UiIcon
+									name="pin"
+									size="12px"
+									class="text-sky-600 dark:text-sky-400"
+								/>
+								<span>Sticky</span>
+							</UiBadge>
+						</div>
+						<span v-else class="text-muted-foreground">-</span>
+					</template>
 
-							<UiDropdownMenuContent align="end" class="w-44">
-								<UiDropdownMenuItem
-									class="cursor-pointer gap-2"
-									@click="toggleModalDetail(prop.data)"
-								>
-									<UiIcon name="eye-outline" size="16px" />
-									<span>View Detail</span>
-								</UiDropdownMenuItem>
+					<template #col.action="prop">
+						<div class="flex flex-row justify-end">
+							<UiDropdownMenu>
+								<UiDropdownMenuTrigger as-child>
+									<UiButton
+										variant="ghost"
+										size="icon"
+										class="h-8 w-8 text-muted-foreground hover:text-foreground"
+									>
+										<UiIcon name="dots-vertical" size="18px" />
+									</UiButton>
+								</UiDropdownMenuTrigger>
 
-								<UiDropdownMenuItem
-									class="cursor-pointer gap-2"
-									@click="
-										hostsStore.toggleHostModalForm(
-											true,
-											FormMode.UPDATE,
-											prop.data
-										)
-									"
-								>
-									<UiIcon name="pencil-outline" size="16px" />
-									<span>Edit Host</span>
-								</UiDropdownMenuItem>
+								<UiDropdownMenuContent align="end" class="w-44">
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="toggleModalDetail(prop.data)"
+									>
+										<UiIcon name="eye-outline" size="16px" />
+										<span>View Detail</span>
+									</UiDropdownMenuItem>
 
-								<UiDropdownMenuItem
-									class="cursor-pointer gap-2"
-									@click="
-										hostsStore.toggleHostModalForm(
-											true,
-											FormMode.CLONE,
-											prop.data
-										)
-									"
-								>
-									<UiIcon name="content-copy" size="16px" />
-									<span>Clone Host</span>
-								</UiDropdownMenuItem>
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="
+											hostsStore.toggleHostModalForm(
+												true,
+												FormMode.UPDATE,
+												prop.data
+											)
+										"
+									>
+										<UiIcon name="pencil-outline" size="16px" />
+										<span>Edit Host</span>
+									</UiDropdownMenuItem>
 
-								<UiDropdownMenuSeparator />
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										@click="
+											hostsStore.toggleHostModalForm(
+												true,
+												FormMode.CLONE,
+												prop.data
+											)
+										"
+									>
+										<UiIcon name="content-copy" size="16px" />
+										<span>Clone Host</span>
+									</UiDropdownMenuItem>
 
-								<UiDropdownMenuItem
-									class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
-									@click="toggleModalDelete(prop.data)"
-								>
-									<UiIcon name="delete-outline" size="16px" />
-									<span>Delete Host</span>
-								</UiDropdownMenuItem>
-							</UiDropdownMenuContent>
-						</UiDropdownMenu>
-					</div>
-				</template>
-			</AppTable>
+									<UiDropdownMenuSeparator />
+
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
+										@click="toggleModalDelete(prop.data)"
+									>
+										<UiIcon name="delete-outline" size="16px" />
+										<span>Delete Host</span>
+									</UiDropdownMenuItem>
+								</UiDropdownMenuContent>
+							</UiDropdownMenu>
+						</div>
+					</template>
+				</AppTable>
+			</div>
 		</div>
 	</div>
 

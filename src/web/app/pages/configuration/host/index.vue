@@ -33,6 +33,6 @@ onUnmounted(() => {
 			</template>
 		</AppLayoutPageHeader>
 
-		<host-table />
+		<HostTable />
 	</AppLayoutPageContainer>
 </template>

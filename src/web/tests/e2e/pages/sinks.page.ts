@@ -8,9 +8,15 @@ import { BasePage } from './base.page'
 export class SinkPage extends BasePage {
 	readonly createSinkButton: Locator
 	readonly searchInput: Locator
+	readonly filterSidebar: Locator
+	readonly filtersToggleButton: Locator
+	readonly minimizeSidebarButton: Locator
 	readonly statusFilterInput: Locator
 	readonly typeFilterInput: Locator
+	readonly labelsFilterTrigger: Locator
 	readonly resetFilterButton: Locator
+	readonly applyFilterButton: Locator
+	readonly sidebarResetFilterButton: Locator
 	readonly table: Locator
 	readonly tableRows: Locator
 	readonly modalDialog: Locator
@@ -46,16 +52,30 @@ export class SinkPage extends BasePage {
 
 		this.createSinkButton = page.getByRole('button', { name: /create sink/i })
 		this.searchInput = page.getByPlaceholder(/search by name/i)
-		this.statusFilterInput = page.getByPlaceholder(/all status/i)
-		this.typeFilterInput = page.getByPlaceholder(/all types/i)
-		this.resetFilterButton = page.getByRole('button', { name: /^reset$/i })
+		this.filterSidebar = page.getByRole('complementary', { name: /filters/i })
+		this.filtersToggleButton = page
+			.getByTestId('sink-filter-toolbar')
+			.getByRole('button', { name: /^filters/i })
+		this.minimizeSidebarButton = this.filterSidebar.getByRole('button', {
+			name: /^minimize$/i
+		})
+		this.statusFilterInput = this.filterSidebar.getByPlaceholder(/all status/i)
+		this.typeFilterInput = this.filterSidebar.getByPlaceholder(/all types/i)
+		this.labelsFilterTrigger = this.filterSidebar.getByRole('button', {
+			name: /^labels$/i
+		})
+		this.resetFilterButton = page
+			.getByTestId('sink-filter-toolbar')
+			.getByRole('button', { name: /^reset$/i })
+		this.applyFilterButton = this.filterSidebar.getByRole('button', { name: /^apply$/i })
+		this.sidebarResetFilterButton = this.filterSidebar.getByRole('button', { name: /^reset$/i })
 		this.table = page.locator('table')
 		this.tableRows = page.locator('table tbody tr')
-		this.modalDialog = page.locator('[role="dialog"]')
-		this.modalDetail = page.locator('[role="dialog"]').filter({ hasText: /read one sink/i })
-		this.modalDeleteConfirm = page
-			.locator('[role="dialog"]')
-			.filter({ has: page.getByRole('heading', { name: /^delete$/i }) })
+		this.modalDialog = page.locator('[role="dialog"]:not([data-testid="filter-sidebar-sheet"])')
+		this.modalDetail = this.modalDialog.filter({ hasText: /read one sink/i })
+		this.modalDeleteConfirm = this.modalDialog.filter({
+			has: page.getByRole('heading', { name: /^delete$/i })
+		})
 
 		// Form fields inside #sink-form
 		this.formNameInput = page.getByPlaceholder(/name of group/i)
@@ -340,5 +360,40 @@ export class SinkPage extends BasePage {
 		await this.modalDeleteConfirm.waitFor({ state: 'visible', timeout: 5_000 })
 		await this.deleteConfirmButton.click()
 		await this.modalDeleteConfirm.waitFor({ state: 'hidden', timeout: 10_000 })
+	}
+
+	async selectStatusFilter(label: 'Active' | 'Inactive') {
+		await this.statusFilterInput.click()
+		const option = this.page.getByRole('option', { name: new RegExp(`^${label}$`, 'i') })
+		await option.waitFor({ state: 'visible', timeout: 5_000 })
+		await option.click()
+	}
+
+	async selectTypeFilter(label: string) {
+		await this.typeFilterInput.click()
+		const option = this.page.getByRole('option', { name: new RegExp(`^${label}$`, 'i') })
+		await option.waitFor({ state: 'visible', timeout: 5_000 })
+		await option.click()
+		await this.page.keyboard.press('Escape')
+	}
+
+	async applySidebarFilters() {
+		const responsePromise = this.page.waitForResponse(
+			(res) => res.url().includes('/api/sinks') && res.status() < 400,
+			{ timeout: 10_000 }
+		)
+		await this.applyFilterButton.click()
+		await responsePromise
+		await this.table.waitFor({ state: 'visible' })
+	}
+
+	async resetSidebarFilters() {
+		const responsePromise = this.page.waitForResponse(
+			(res) => res.url().includes('/api/sinks') && res.status() < 400,
+			{ timeout: 10_000 }
+		)
+		await this.sidebarResetFilterButton.click()
+		await responsePromise
+		await this.table.waitFor({ state: 'visible' })
 	}
 }
