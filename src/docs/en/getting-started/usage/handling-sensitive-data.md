@@ -151,5 +151,5 @@ Every outgoing branch receives its own copy. Route each sink through all the req
 With a backend, open **Preview Data** on the final processor in the pipeline builder and inspect the output. Check representative values, non-string values, missing keys, and values that do not match the regex. Verify the sink output too, and keep masking processors enabled: a disabled processor passes data through unchanged.
 
 ::: warning
-If masking fails, Patrolli drops the entire batch on that branch and counts every record in it as an error. This can happen if a masked column exceeds 65,536 distinct strings and writing them without dictionary encoding would require too much memory. The worker logs `attribute masking failed, batch dropped` once per failed batch without including attribute values. Pipeline preview shows the error and no output for the failed sample.
+If masking fails, Patrolli drops the entire batch on that branch and counts every record in it as an error. The worker logs `attribute masking failed, batch dropped` once per failed batch without including attribute values. Pipeline preview shows the error and no output for the failed sample.
 :::
