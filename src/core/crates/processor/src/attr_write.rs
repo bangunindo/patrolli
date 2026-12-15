@@ -19,7 +19,9 @@ use arrow::datatypes::{
     ArrowDictionaryKeyType, ArrowNativeType, DataType, Field, Schema, UInt8Type, UInt16Type,
     UInt32Type,
 };
+use arrow_select::dictionary::garbage_collect_dictionary;
 use otel_arrow_dfe_pdata::OtapArrowRecords;
+use otel_arrow_dfe_pdata::otap::memory::array_slice_memory_size;
 use otel_arrow_dfe_pdata::otap::transform::upsert_attributes::EMPTY_U16_ATTRS_RECORD_BATCH;
 use otel_arrow_dfe_pdata::otlp::attributes::AttributeValueType;
 use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType;
@@ -41,6 +43,18 @@ pub(super) struct Write<'a> {
     pub cell: CellRef<'a>,
 }
 
+/// A dictionary can rule out every candidate without scanning any rows.
+/// Plain columns always need the row scan.
+pub(super) fn may_hold_any<'a>(
+    keys: &StrCol<'_>,
+    mut needles: impl Iterator<Item = &'a str>,
+) -> bool {
+    let Some(values) = keys.dict_values() else {
+        return true;
+    };
+    needles.any(|needle| values.iter().any(|value| value == Some(needle)))
+}
+
 /// `writes` has unique (key, parent) pairs, ordered for deterministic inserts.
 /// Existing duplicate rows are retained, and all are replaced on overwrite.
 pub(super) fn merge(
@@ -55,8 +69,7 @@ pub(super) fn merge(
     let keys = StrCol::try_new(
         existing
             .column_by_name(consts::ATTRIBUTE_KEY)
-            .ok_or_else(|| anyhow::anyhow!("missing attribute key column"))?
-            .as_ref(),
+            .ok_or_else(|| anyhow::anyhow!("missing attribute key column"))?,
     )?;
     let parents = existing
         .column_by_name(consts::PARENT_ID)
@@ -73,7 +86,7 @@ pub(super) fn merge(
     // writes keys the batch does not have yet, and the key column answers that
     // for all of its rows at once, which is worth asking: the scan below reads
     // every row and hashes its key, for nothing, whenever the answer is no.
-    if keys.may_hold_any(keyed.distinct.iter().copied()) {
+    if may_hold_any(&keys, keyed.distinct.iter().copied()) {
         let index: FxHashMap<_, _> = writes
             .iter()
             .enumerate()
@@ -82,12 +95,12 @@ pub(super) fn merge(
         if overwrite {
             kept.reserve(n);
         }
-        for row in 0..n {
-            let replacement = if keys.is_valid(row) && parents.is_valid(row) {
-                index.get(&(keys.value(row), parents.value(row))).copied()
-            } else {
-                None
-            };
+        for (row, parent) in parents.iter().enumerate() {
+            let replacement = keys
+                .str_at(row)
+                .zip(parent)
+                .and_then(|pair| index.get(&pair))
+                .copied();
             let mut source = row as u64;
             if let Some(write) = replacement {
                 present[write] = true;
@@ -157,48 +170,24 @@ pub(super) fn merge(
     }
 
     let selection = UInt64Array::from(selection);
-    Ok(Some(select_writes(existing, writes, &keyed, &selection)?))
-}
-
-/// Replace only the specified rows, preserving duplicate keys and row order.
-pub(super) fn replace_rows(
-    existing: &RecordBatch,
-    rows: &[usize],
-    writes: &[Write<'_>],
-) -> Result<Option<RecordBatch>> {
-    if rows.len() != writes.len() {
-        bail!("attribute row and replacement counts differ");
-    }
-    if writes.is_empty() {
-        return Ok(None);
-    }
-    let n = existing.num_rows();
-    let mut selection: Vec<_> = (0..n as u64).collect();
-    for (write, &row) in rows.iter().enumerate() {
-        let source = selection
-            .get_mut(row)
-            .ok_or_else(|| anyhow!("attribute replacement row {row} is out of bounds"))?;
-        *source = (n + write) as u64;
-    }
-    let keyed = KeyRuns::of(writes);
-    let selection = UInt64Array::from(selection);
-    Ok(Some(select_writes(existing, writes, &keyed, &selection)?))
-}
-
-fn select_writes(
-    existing: &RecordBatch,
-    writes: &[Write<'_>],
-    keyed: &KeyRuns<'_>,
-    selection: &UInt64Array,
-) -> Result<RecordBatch> {
-    let n = existing.num_rows();
     let added = write_batch(
         writes,
-        keyed,
+        &keyed,
         existing
             .column_by_name(consts::ATTRIBUTE_KEY)
             .map(|c| c.data_type()),
     )?;
+    Ok(Some(select_writes(existing, &added, &selection)?))
+}
+
+/// Select rows from `existing` followed by `added`. A value-only replacement
+/// batch omits the key and parent columns: these stay in original row order.
+pub(super) fn select_writes(
+    existing: &RecordBatch,
+    added: &RecordBatch,
+    selection: &UInt64Array,
+) -> Result<RecordBatch> {
+    let n = existing.num_rows();
     let old_schema = existing.schema();
     let added_schema = added.schema();
     let mut fields = old_schema.fields().to_vec();
@@ -209,16 +198,24 @@ fn select_writes(
     }
     let mut columns = Vec::with_capacity(fields.len());
     for field in &mut fields {
-        let old = existing
-            .column_by_name(field.name())
+        let old = existing.column_by_name(field.name());
+        let new = added.column_by_name(field.name());
+        if let (Some(column), None) = (old, new)
+            && matches!(
+                field.name().as_str(),
+                consts::PARENT_ID | consts::ATTRIBUTE_KEY
+            )
+        {
+            columns.push(column.clone());
+            continue;
+        }
+        let old = old
             .cloned()
             .unwrap_or_else(|| new_null_array(field.data_type(), n));
-        let new = added
-            .column_by_name(field.name())
+        let new = new
             .cloned()
-            .unwrap_or_else(|| new_null_array(field.data_type(), writes.len()));
-        let combined = concat_column(&old, &new)?;
-        let column = take(combined.as_ref(), selection, None)?;
+            .unwrap_or_else(|| new_null_array(field.data_type(), added.num_rows()));
+        let column = select_column(&old, &new, selection)?;
         *field = Arc::new(
             field
                 .as_ref()
@@ -232,50 +229,28 @@ fn select_writes(
     Ok(RecordBatch::try_new(Arc::new(schema), columns)?)
 }
 
-/// Merge dictionaries in a wide temporary, then retain or widen the original
-/// key width according to the merged dictionary size.
-///
-/// `concat` interns the value arrays only when the inputs carry at least as
-/// many values as rows. An attribute batch is the opposite shape, so the arrays
-/// are appended verbatim and re-writing an existing key still grows the count —
-/// which, taken at face value, widens the column for nothing and creeps upward
-/// across chained enrichment nodes until it drops to plain values.
-///
-/// So the count is trusted only while it still fits the current width. Past
-/// that, and only then, the values are really interned and the true distinct
-/// count decides, leaving the common path at the cost it had before.
-fn concat_column(old: &ArrayRef, new: &ArrayRef) -> Result<ArrayRef> {
+/// Decide the output width from the selected rows, never from the temporary
+/// union: overwriting the last reference to a value frees its slot.
+fn select_column(old: &ArrayRef, new: &ArrayRef, selection: &UInt64Array) -> Result<ArrayRef> {
+    // A mask can replace many short plain values with the same long string.
+    if old.data_type() == &DataType::Utf8 && matches!(new.data_type(), DataType::Dictionary(..)) {
+        return select_wide(old, new, selection, &DataType::UInt16, &DataType::Utf8);
+    }
     if let DataType::Dictionary(key, value) = old.data_type() {
-        // Fast path: append at the column's own key width. The widen below
-        // exists to keep the intermediate in range, and the appended values
-        // are in range exactly while they still fit that width — the same
-        // budget the wide path goes on to check. Worth the check on its own:
-        // it drops two casts of the whole column, and `new` is encoded once
-        // against the width it will be stored at rather than twice.
+        // A newly introduced column starts as nulls of the replacement
+        // builder's temporary width. Narrow it before publishing to OTAP.
+        if **key == DataType::UInt32 {
+            return select_wide(old, new, selection, &DataType::UInt16, value);
+        }
+        // Stay at the original width when even the naive sum fits.
         let values_len = |a: &ArrayRef| a.as_any_dictionary().values().len();
         if let Ok(new_same) = cast(new, old.data_type())
             && values_len(old) + values_len(&new_same) <= key_capacity(key)
         {
-            return Ok(concat(&[old.as_ref(), new_same.as_ref()])?);
+            let combined = concat(&[old.as_ref(), new_same.as_ref()])?;
+            return Ok(take(&combined, selection, None)?);
         }
-        let wide = DataType::Dictionary(Box::new(DataType::UInt32), value.clone());
-        let old_wide = cast(old, &wide)?;
-        let new_wide = cast(new, &wide)?;
-        let combined = concat(&[old_wide.as_ref(), new_wide.as_ref()])?;
-        let values_of = |a: &ArrayRef| a.as_dictionary::<UInt32Type>().values().len();
-        if values_of(&combined) <= key_capacity(key) {
-            return Ok(cast(&combined, old.data_type())?);
-        }
-        let interned = cast(&cast(&combined, value)?, &wide)?;
-        let count = values_of(&interned);
-        let target = if count <= key_capacity(key) {
-            old.data_type().clone()
-        } else if count <= 65_536 {
-            DataType::Dictionary(Box::new(DataType::UInt16), value.clone())
-        } else {
-            value.as_ref().clone()
-        };
-        return Ok(cast(&interned, &target)?);
+        return select_wide(old, new, selection, key, value);
     }
     if old.data_type() != new.data_type() {
         bail!(
@@ -284,7 +259,59 @@ fn concat_column(old: &ArrayRef, new: &ArrayRef) -> Result<ArrayRef> {
             new.data_type()
         );
     }
-    Ok(concat(&[old.as_ref(), new.as_ref()])?)
+    let combined = concat(&[old.as_ref(), new.as_ref()])?;
+    Ok(take(&combined, selection, None)?)
+}
+
+fn select_wide(
+    old: &ArrayRef,
+    new: &ArrayRef,
+    selection: &UInt64Array,
+    key: &DataType,
+    value: &DataType,
+) -> Result<ArrayRef> {
+    let wide = DataType::Dictionary(Box::new(DataType::UInt32), Box::new(value.clone()));
+    let old_wide = cast(old, &wide)?;
+    let new_wide = cast(new, &wide)?;
+    let combined = concat(&[old_wide.as_ref(), new_wide.as_ref()])?;
+    let selected = take(&combined, selection, None)?;
+    let dict = garbage_collect_dictionary(selected.as_dictionary::<UInt32Type>())?;
+
+    // Intern just the value array. Its keys map each old slot to a distinct
+    // value; gathering those keys by row never copies the referenced text.
+    let interned = cast(dict.values(), &wide)?;
+    let remapped = take(&interned, dict.keys(), None)?;
+    let dict = remapped.as_dictionary::<UInt32Type>();
+    let count = dict.values().len();
+    if count <= key_capacity(&DataType::UInt16) {
+        let key = if count <= key_capacity(key) {
+            key.clone()
+        } else {
+            DataType::UInt16
+        };
+        let target = DataType::Dictionary(Box::new(key), Box::new(value.clone()));
+        return Ok(cast(&remapped, &target)?);
+    }
+
+    // OTAP has no wider key type. For a genuinely full dictionary the final
+    // output must be plain. Allow the input bytes plus a small per-row budget
+    // for repeats, and check Utf8's offset limit before allocating the buffer.
+    if value == &DataType::Utf8 {
+        const EXTRA_BYTES_PER_ROW: usize = 64;
+        let budget = array_slice_memory_size(old.as_ref())?
+            + array_slice_memory_size(new.as_ref())?
+            + EXTRA_BYTES_PER_ROW * dict.len();
+        let strings = dict.values().as_string::<i32>();
+        let bytes: usize = dict
+            .keys_iter()
+            .flatten()
+            .map(|i| strings.value(i).len())
+            .sum();
+        if bytes > budget.min(i32::MAX as usize) {
+            bail!("attribute dictionary overflow would expand repeated strings");
+        }
+    }
+    Ok(cast(&remapped, value)?)
 }
 
 /// How many distinct values a dictionary key of this width can address.
@@ -331,7 +358,7 @@ impl<'a> KeyRuns<'a> {
     /// is the width the batch it is merging into already uses: the key strings
     /// are written once each rather than once per row. `None` when the target
     /// is not a `Utf8` dictionary this can build, or when the keys would not
-    /// fit it — [`concat_column`] handles both.
+    /// fit it — [`select_column`] handles both.
     fn dictionary(&self, want: Option<&DataType>) -> Option<ArrayRef> {
         let DataType::Dictionary(key, value) = want? else {
             return None;
@@ -831,10 +858,9 @@ mod tests {
         for overwrite in [false, true] {
             let out = merge(&existing, &writes, overwrite).unwrap().unwrap();
             assert_eq!(out.num_rows(), 5);
-            let keys = StrCol::try_new(out.column_by_name(consts::ATTRIBUTE_KEY).unwrap().as_ref())
-                .unwrap();
+            let keys = StrCol::try_new(out.column_by_name(consts::ATTRIBUTE_KEY).unwrap()).unwrap();
             assert_eq!(
-                (0..5).map(|i| keys.value(i)).collect::<Vec<_>>(),
+                (0..5).map(|i| keys.str_at(i).unwrap()).collect::<Vec<_>>(),
                 ["x", "null", "x", "untouched", "z"]
             );
             let values = AttrValueCols::try_new(&out).unwrap();
@@ -900,11 +926,10 @@ mod tests {
             .unwrap()
             .as_primitive::<UInt16Type>();
         assert_eq!(parents.values().to_vec(), [0, 0, 1, 2]);
-        let keys =
-            StrCol::try_new(out.column_by_name(consts::ATTRIBUTE_KEY).unwrap().as_ref()).unwrap();
+        let keys = StrCol::try_new(out.column_by_name(consts::ATTRIBUTE_KEY).unwrap()).unwrap();
         // a write for a parent that already has rows still lands after them
         assert_eq!(
-            (0..4).map(|i| keys.value(i)).collect::<Vec<_>>(),
+            (0..4).map(|i| keys.str_at(i).unwrap()).collect::<Vec<_>>(),
             ["a", "b", "b", "a"]
         );
 
@@ -970,15 +995,17 @@ mod tests {
         ];
         let out = merge(&old, &writes, true).unwrap().unwrap();
         assert_eq!(out.num_rows(), 3, "only the key it did not have is added");
-        let keys =
-            StrCol::try_new(out.column_by_name(consts::ATTRIBUTE_KEY).unwrap().as_ref()).unwrap();
+        let keys = StrCol::try_new(out.column_by_name(consts::ATTRIBUTE_KEY).unwrap()).unwrap();
         assert_eq!(
-            (0..3).map(|i| keys.value(i)).collect::<Vec<_>>(),
+            (0..3).map(|i| keys.str_at(i).unwrap()).collect::<Vec<_>>(),
             ["a", "b", "c"]
         );
-        let values =
-            StrCol::try_new(out.column_by_name(consts::ATTRIBUTE_STR).unwrap().as_ref()).unwrap();
-        assert_eq!(values.value(0), "new", "the existing row was overwritten");
+        let values = StrCol::try_new(out.column_by_name(consts::ATTRIBUTE_STR).unwrap()).unwrap();
+        assert_eq!(
+            values.str_at(0),
+            Some("new"),
+            "the existing row was overwritten"
+        );
     }
 
     #[test]
@@ -1133,7 +1160,7 @@ mod tests {
                 DataType::Utf8
             };
             assert_eq!(key.data_type(), &expected);
-            assert_eq!(StrCol::try_new(key.as_ref()).unwrap().value(n), "new");
+            assert_eq!(StrCol::try_new(key).unwrap().str_at(n), Some("new"));
         }
     }
 }

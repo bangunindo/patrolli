@@ -12,9 +12,13 @@ This guide covers values in telemetry. For the passwords, passphrases, and token
 
 Select the table that contains the attribute:
 
-- `record`: attributes of a log, span, or metric.
+- `record`: log record attributes, span attributes, or metric metadata.
 - `scope`: attributes of the instrumentation scope.
 - `resource`: attributes of the resource, including host and item details.
+
+::: warning Prometheus labels and metric data points
+`mask_attributes` does not mask data-point or exemplar attributes. The Prometheus monitor stores scraped labels on data points, so a `record` rule for `email` leaves the `email` label in `requests{email="john@example.com"}` visible at the sink. Remove or redact sensitive labels at the source before scraping.
+:::
 
 Each masking rule has its own `table`, `attribute_key`, and replacement settings. `attribute_key` is an exact, case-sensitive key. For example, `email` does not match `Email`, and `user.email` is a literal attribute key. Masking does not scan log bodies, span names, or other fields outside these attribute tables. A copy of the same value under another key needs its own rule.
 
@@ -147,5 +151,5 @@ Every outgoing branch receives its own copy. Route each sink through all the req
 With a backend, open **Preview Data** on the final processor in the pipeline builder and inspect the output. Check representative values, non-string values, missing keys, and values that do not match the regex. Verify the sink output too, and keep masking processors enabled: a disabled processor passes data through unchanged.
 
 ::: warning
-If masking fails, Patrolli drops the entire batch on that branch and counts every record in it as an error. The worker logs `attribute masking failed, batch dropped` once per failed batch without including attribute values. Pipeline preview shows the error and no output for the failed sample.
+If masking fails, Patrolli drops the entire batch on that branch and counts every record in it as an error. This can happen if a masked column exceeds 65,536 distinct strings and writing them without dictionary encoding would require too much memory. The worker logs `attribute masking failed, batch dropped` once per failed batch without including attribute values. Pipeline preview shows the error and no output for the failed sample.
 :::

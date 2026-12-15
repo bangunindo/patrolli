@@ -34,6 +34,7 @@ arc-swap = "1.9.5"
 arrayvec = "0.7.9"
 arrow = "59.3.3"
 arrow-ipc = "59.3.3"
+arrow-select = "59.3.3"
 async-recursion = "1.2.0"
 async-snmp = "0.19.1"
 async-stream = "0.3.6"
@@ -82,9 +83,9 @@ opentelemetry-proto = { version = "0.33.1", default-features = false, features =
     "metrics",
     "trace",
 ] }
-otel-arrow-dfe-config = "0.69.0"
-otel-arrow-dfe-pdata = "0.69.0"
-otel-arrow-dfe-query-engine = "0.69.0"
+otel-arrow-dfe-config = "0.70.0"
+otel-arrow-dfe-pdata = "0.70.0"
+otel-arrow-dfe-query-engine = "0.70.0"
 papaya = "0.2.5"
 parking_lot = { version = "0.13.0" }
 patrolli = { path = "crates/core" }

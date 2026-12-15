@@ -779,7 +779,7 @@ fn item_id_resource_build_map(pl: &payload::Payload) -> Result<ItemIdResourceMap
     let Some(attr_val_str_col) = resource_attr.column_by_name(consts::ATTRIBUTE_STR) else {
         return Ok(ItemIdResourceMap::default());
     };
-    let attr_val_str_col = StrCol::try_new(attr_val_str_col.as_ref())?;
+    let attr_val_str_col = StrCol::try_new(attr_val_str_col)?;
     let Some(attr_parent_id_col) = resource_attr.column_by_name(consts::PARENT_ID) else {
         return Ok(ItemIdResourceMap::default());
     };
@@ -800,10 +800,11 @@ fn item_id_resource_build_map(pl: &payload::Payload) -> Result<ItemIdResourceMap
     };
     let mut item_resource_map = ItemIdResourceMap::default();
     for (i, mask) in with_item_id_masks.iter().enumerate() {
-        if mask == Some(true) && attr_val_str_col.is_valid(i) && attr_parent_id_col.is_valid(i) {
-            let Ok(id) = Uuid::try_parse(attr_val_str_col.value(i)) else {
-                continue;
-            };
+        if mask == Some(true)
+            && attr_parent_id_col.is_valid(i)
+            && let Some(value) = attr_val_str_col.str_at(i)
+            && let Ok(id) = Uuid::try_parse(value)
+        {
             let parent_id = attr_parent_id_col.value(i);
             item_resource_map.item_to_parent_id.insert(id, parent_id);
             item_resource_map.parent_id_to_item.insert(parent_id, id);
