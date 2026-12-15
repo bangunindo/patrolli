@@ -383,7 +383,6 @@ async fn test_otel_arrow_e2e() -> Result<()> {
     let run_id = Uuid::now_v7().simple().to_string()[..8].to_string();
     let network = format!("otel-e2e-{run_id}");
     let collector_a_name = format!("otel-e2e-{run_id}-col-a");
-    let listener_ports: ListenerPorts = [free_tcp_port(), free_tcp_port(), free_tcp_port()];
 
     // ---- Start collectors b, c and d (the sinks' destinations) ---------
     // b and c: otelarrow receiver + debug exporter; d: otlp receiver + debug.
@@ -395,14 +394,14 @@ async fn test_otel_arrow_e2e() -> Result<()> {
     let collector_d = start_receiver(generate_collector_d_config(), collector_d_logs.clone()).await;
 
     // ---- Start patrolli ---------------------------------------------------
-    let patrolli_config = generate_patrolli_config(
-        listener_ports,
-        [
-            &receiver_address(&collector_b).await,
-            &receiver_address(&collector_c).await,
-            &receiver_address(&collector_d).await,
-        ],
-    );
+    let collectors: [&str; 3] = [
+        &receiver_address(&collector_b).await,
+        &receiver_address(&collector_c).await,
+        &receiver_address(&collector_d).await,
+    ];
+    // Pick ports after Docker publishes its own, and just before Patrolli starts.
+    let listener_ports: ListenerPorts = [free_tcp_port(), free_tcp_port(), free_tcp_port()];
+    let patrolli_config = generate_patrolli_config(listener_ports, collectors);
     let mut patrolli = Patrolli::start("patrolli", &patrolli_config, &[]);
 
     // Collector-a only starts sending once patrolli listens.
