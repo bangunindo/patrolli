@@ -621,13 +621,7 @@ mod tests {
             .column_by_name(consts::PARENT_ID)
             .unwrap()
             .as_primitive::<UInt16Type>();
-        let keys = StrCol::try_new(
-            batch
-                .column_by_name(consts::ATTRIBUTE_KEY)
-                .unwrap()
-                .as_ref(),
-        )
-        .unwrap();
+        let keys = StrCol::try_new(batch.column_by_name(consts::ATTRIBUTE_KEY).unwrap()).unwrap();
         let values = AttrValueCols::try_new(batch).unwrap();
         let mut out: Vec<_> = (0..batch.num_rows())
             .map(|i| {
@@ -638,7 +632,11 @@ mod tests {
                     Some(Value::Bool(v)) => format!("b{v}"),
                     _ => "-".to_string(),
                 };
-                (parents.value(i), keys.value(i).to_string(), rendered)
+                (
+                    parents.value(i),
+                    keys.str_at(i).unwrap().to_string(),
+                    rendered,
+                )
             })
             .collect();
         out.sort();

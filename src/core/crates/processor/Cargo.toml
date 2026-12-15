@@ -16,6 +16,7 @@ patrolli.workspace = true
 patrolli-proto.workspace = true
 anyhow.workspace = true
 arrow.workspace = true
+arrow-select.workspace = true
 flume.workspace = true
 futures.workspace = true
 otel-arrow-dfe-config.workspace = true

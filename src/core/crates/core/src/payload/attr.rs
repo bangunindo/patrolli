@@ -12,12 +12,14 @@
 use crate::config;
 use anyhow::Result;
 use arrow::array::{
-    Array, ArrayAccessor, ArrayRef, AsArray, BooleanArray, Datum, DictionaryArray, Float64Array,
-    Int64Array, RecordBatch, StringArray, TypedDictionaryArray, UInt8Array, UInt16Array,
+    Array, ArrayRef, AsArray, BooleanArray, Datum, Float64Array, Int64Array, RecordBatch,
+    StringArray, UInt8Array, UInt16Array,
 };
 use arrow::compute::kernels;
-use arrow::datatypes::{DataType, Float64Type, Int64Type, UInt8Type, UInt16Type};
+use arrow::datatypes::{DataType, Float64Type, UInt8Type, UInt16Type};
 use otel_arrow_dfe_pdata::OtapArrowRecords;
+pub use otel_arrow_dfe_pdata::arrays::StringArrayAccessor as StrCol;
+use otel_arrow_dfe_pdata::arrays::{Int64ArrayAccessor as IntCol, NullableArrayAccessor};
 use otel_arrow_dfe_pdata::otap::OtapBatchStore;
 use otel_arrow_dfe_pdata::otlp::attributes::AttributeValueType;
 use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType;
@@ -26,122 +28,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::{SmolStr, format_smolstr};
 
 use super::{Payload, Value, ZString};
-
-/// A plain-or-dictionary Utf8 column read positionally.
-pub enum StrCol<'a> {
-    Plain(&'a StringArray),
-    Dict8(TypedDictionaryArray<'a, UInt8Type, StringArray>),
-    Dict16(TypedDictionaryArray<'a, UInt16Type, StringArray>),
-}
-
-impl<'a> StrCol<'a> {
-    pub fn try_new(arr: &'a dyn Array) -> Result<Self> {
-        match arr.data_type() {
-            DataType::Utf8 => Ok(Self::Plain(arr.as_string::<i32>())),
-            DataType::Dictionary(k, v) if **k == DataType::UInt8 && **v == DataType::Utf8 => {
-                let d = arr
-                    .as_dictionary::<UInt8Type>()
-                    .downcast_dict::<StringArray>()
-                    .ok_or_else(|| anyhow::anyhow!("dict values not Utf8"))?;
-                Ok(Self::Dict8(d))
-            }
-            DataType::Dictionary(k, v) if **k == DataType::UInt16 && **v == DataType::Utf8 => {
-                let d = arr
-                    .as_dictionary::<UInt16Type>()
-                    .downcast_dict::<StringArray>()
-                    .ok_or_else(|| anyhow::anyhow!("dict values not Utf8"))?;
-                Ok(Self::Dict16(d))
-            }
-            dt => Err(anyhow::anyhow!("unexpected attr_str type: {dt:?}")),
-        }
-    }
-
-    pub fn is_valid(&self, i: usize) -> bool {
-        match self {
-            Self::Plain(a) => a.is_valid(i),
-            Self::Dict8(a) => a.is_valid(i),
-            Self::Dict16(a) => a.is_valid(i),
-        }
-    }
-
-    /// Borrows from the batch, not from `self`, so a reader may hand the `&str`
-    /// back to a caller that has already dropped the column wrapper.
-    pub fn value(&self, i: usize) -> &'a str {
-        match self {
-            Self::Plain(a) => a.value(i),
-            Self::Dict8(a) => a.value(i),
-            Self::Dict16(a) => a.value(i),
-        }
-    }
-
-    /// Whether any of `needles` can be on a row of this column.
-    ///
-    /// A dictionary answers for the whole column from its values — a string
-    /// that is not in the dictionary is on no row — which lets a caller skip a
-    /// per-row scan for the usual case of looking for keys the batch does not
-    /// carry. A plain column has no such summary and always answers yes, which
-    /// is the conservative answer: `false` is a promise, `true` is a maybe.
-    pub fn may_hold_any<'n>(&self, needles: impl IntoIterator<Item = &'n str>) -> bool {
-        let values = match self {
-            Self::Plain(_) => return true,
-            Self::Dict8(a) => a.values(),
-            Self::Dict16(a) => a.values(),
-        };
-        needles
-            .into_iter()
-            .any(|needle| values.iter().flatten().any(|value| value == needle))
-    }
-}
-
-/// A plain-or-dictionary Int64 column read positionally. The OTAP encoder
-/// adaptively dictionary-encodes the `attribute.int` column (see
-/// `AnyValuesRecordsBuilder`), so it can arrive as a plain `Int64Array` or a
-/// `Dictionary(UInt8|UInt16, Int64)`. Mirrors [`StrCol`] so callers index it the
-/// same way regardless of encoding.
-pub(crate) enum IntCol<'a> {
-    Plain(&'a Int64Array),
-    Dict8(TypedDictionaryArray<'a, UInt8Type, Int64Array>),
-    Dict16(TypedDictionaryArray<'a, UInt16Type, Int64Array>),
-}
-
-impl<'a> IntCol<'a> {
-    pub(crate) fn try_new(arr: &'a dyn Array) -> Result<Self> {
-        match arr.data_type() {
-            DataType::Int64 => Ok(Self::Plain(arr.as_primitive::<Int64Type>())),
-            DataType::Dictionary(k, v) if **k == DataType::UInt8 && **v == DataType::Int64 => {
-                let d = arr
-                    .as_dictionary::<UInt8Type>()
-                    .downcast_dict::<Int64Array>()
-                    .ok_or_else(|| anyhow::anyhow!("dict values not Int64"))?;
-                Ok(Self::Dict8(d))
-            }
-            DataType::Dictionary(k, v) if **k == DataType::UInt16 && **v == DataType::Int64 => {
-                let d = arr
-                    .as_dictionary::<UInt16Type>()
-                    .downcast_dict::<Int64Array>()
-                    .ok_or_else(|| anyhow::anyhow!("dict values not Int64"))?;
-                Ok(Self::Dict16(d))
-            }
-            dt => Err(anyhow::anyhow!("unexpected attr_int type: {dt:?}")),
-        }
-    }
-
-    pub(crate) fn is_valid(&self, i: usize) -> bool {
-        match self {
-            Self::Plain(a) => a.is_valid(i),
-            Self::Dict8(a) => a.is_valid(i),
-            Self::Dict16(a) => a.is_valid(i),
-        }
-    }
-
-    pub(crate) fn value(&self, i: usize) -> i64 {
-        match self {
-            Self::Plain(a) => a.value(i),
-            Self::Dict8(a) => a.value(i),
-            Self::Dict16(a) => a.value(i),
-        }
-    }
-}
 
 /// Which attribute table an attribute lives in. Each location's `parent_id`
 /// references a different root-record id: the record's own `id` (Record), or the
@@ -300,24 +186,19 @@ pub fn parent_id_values(attr_batch: &RecordBatch, key: &str) -> Result<FxHashMap
         .transpose()?;
     let str_col = attr_batch
         .column_by_name(consts::ATTRIBUTE_STR)
-        .map(|c| StrCol::try_new(c.as_ref()))
+        .map(StrCol::try_new)
         .transpose()?;
     let int_col = attr_batch
         .column_by_name(consts::ATTRIBUTE_INT)
-        .map(|c| IntCol::try_new(c.as_ref()))
+        .map(IntCol::try_new)
         .transpose()?;
 
-    let read_str = |i: usize| -> Option<SmolStr> {
-        str_col
-            .as_ref()
-            .filter(|c| c.is_valid(i))
-            .map(|c| SmolStr::new(c.value(i)))
-    };
+    let read_str = |i| str_col.as_ref()?.str_at(i).map(SmolStr::new);
     let read_int = |i: usize| -> Option<SmolStr> {
         int_col
-            .as_ref()
-            .filter(|c| c.is_valid(i))
-            .map(|c| format_smolstr!("{}", c.value(i)))
+            .as_ref()?
+            .value_at(i)
+            .map(|v| format_smolstr!("{v}"))
     };
     let is_set = |m: &BooleanArray, i: usize| m.is_valid(i) && m.value(i);
 
@@ -572,11 +453,11 @@ impl<'a> AttrValueCols<'a> {
                 .and_then(|c| c.as_primitive_opt::<UInt8Type>()),
             str_col: attr_batch
                 .column_by_name(consts::ATTRIBUTE_STR)
-                .map(|c| StrCol::try_new(c.as_ref()))
+                .map(StrCol::try_new)
                 .transpose()?,
             int_col: attr_batch
                 .column_by_name(consts::ATTRIBUTE_INT)
-                .map(|c| IntCol::try_new(c.as_ref()))
+                .map(IntCol::try_new)
                 .transpose()?,
             double_col: attr_batch
                 .column_by_name(consts::ATTRIBUTE_DOUBLE)
@@ -593,16 +474,11 @@ impl<'a> AttrValueCols<'a> {
     pub fn value_at(&self, i: usize) -> Option<Value<'a>> {
         let str_at = || {
             self.str_col
-                .as_ref()
-                .filter(|c| c.is_valid(i))
-                .map(|c| Value::String(ZString::from_ref(c.value(i))))
+                .as_ref()?
+                .str_at(i)
+                .map(|s| Value::String(ZString::from_ref(s)))
         };
-        let int_at = || {
-            self.int_col
-                .as_ref()
-                .filter(|c| c.is_valid(i))
-                .map(|c| Value::Int64(c.value(i)))
-        };
+        let int_at = || self.int_col.as_ref()?.value_at(i).map(Value::Int64);
         let double_at = || {
             self.double_col
                 .filter(|c| c.is_valid(i))
@@ -700,8 +576,7 @@ impl<'a> ParentValues<'a> {
 enum KeyRows<'a> {
     /// No row does.
     None,
-    Dict8(&'a DictionaryArray<UInt8Type>, Vec<bool>),
-    Dict16(&'a DictionaryArray<UInt16Type>, Vec<bool>),
+    Dictionary(StrCol<'a>, Vec<bool>),
     Mask(BooleanArray),
 }
 
@@ -712,28 +587,11 @@ impl<'a> KeyRows<'a> {
     /// The table is per code, not one code: merged dictionaries may repeat a
     /// value.
     fn find(key_col: &'a ArrayRef, key: &str) -> Result<Self> {
-        fn hits(values: &ArrayRef, key: &str) -> Option<Vec<bool>> {
-            let values = values.as_string_opt::<i32>()?;
-            Some(
-                (0..values.len())
-                    .map(|i| values.is_valid(i) && values.value(i) == key)
-                    .collect(),
-            )
-        }
-        if let Some(dict) = key_col.as_dictionary_opt::<UInt8Type>()
-            && let Some(hits) = hits(dict.values(), key)
-        {
+        let keys = StrCol::try_new(key_col)?;
+        if let Some(values) = keys.dict_values() {
+            let hits: Vec<_> = values.iter().map(|value| value == Some(key)).collect();
             return Ok(if hits.contains(&true) {
-                Self::Dict8(dict, hits)
-            } else {
-                Self::None
-            });
-        }
-        if let Some(dict) = key_col.as_dictionary_opt::<UInt16Type>()
-            && let Some(hits) = hits(dict.values(), key)
-        {
-            return Ok(if hits.contains(&true) {
-                Self::Dict16(dict, hits)
+                Self::Dictionary(keys, hits)
             } else {
                 Self::None
             });
@@ -790,23 +648,9 @@ pub fn parent_id_typed_values<'a>(
     };
     match &rows {
         KeyRows::None => {}
-        KeyRows::Dict8(dict, hits) => {
-            let nulls = dict.keys().nulls();
-            for (i, code) in dict.keys().values().iter().enumerate() {
-                // a null slot's code is arbitrary, so it may be out of range
-                if hits.get(*code as usize).copied().unwrap_or(false)
-                    && nulls.is_none_or(|nulls| nulls.is_valid(i))
-                {
-                    visit(i);
-                }
-            }
-        }
-        KeyRows::Dict16(dict, hits) => {
-            let nulls = dict.keys().nulls();
-            for (i, code) in dict.keys().values().iter().enumerate() {
-                if hits.get(*code as usize).copied().unwrap_or(false)
-                    && nulls.is_none_or(|nulls| nulls.is_valid(i))
-                {
+        KeyRows::Dictionary(keys, hits) => {
+            for i in 0..n {
+                if keys.valid_dict_idx(i).is_some_and(|code| hits[code]) {
                     visit(i);
                 }
             }
@@ -886,44 +730,21 @@ fn element_indices(key_col: &ArrayRef, prefix: &str, suffix: &str) -> Result<Vec
         }
         middle.parse::<u32>().ok()
     };
-    match key_col.data_type() {
-        DataType::Dictionary(_, value_type) if **value_type == DataType::Utf8 => {
-            let dict = key_col.as_any_dictionary();
-            let dict_values = dict.values().as_string::<i32>();
-            let per_value: Vec<Option<u32>> = (0..dict_values.len())
-                .map(|i| {
-                    dict_values
-                        .is_valid(i)
-                        .then(|| parse(dict_values.value(i)))
-                        .flatten()
-                })
-                .collect();
-            let nulls = key_col.logical_nulls();
-            Ok(dict
-                .normalized_keys()
-                .into_iter()
-                .enumerate()
-                .map(|(row, k)| {
-                    if nulls.as_ref().is_some_and(|n| n.is_null(row)) {
-                        return None;
-                    }
-                    per_value.get(k).copied().flatten()
-                })
-                .collect())
-        }
-        _ => {
-            let col = StrCol::try_new(key_col.as_ref())?;
-            Ok((0..key_col.len())
-                .map(|i| col.is_valid(i).then(|| parse(col.value(i))).flatten())
-                .collect())
-        }
+    let keys = StrCol::try_new(key_col)?;
+    if let Some(values) = keys.dict_values() {
+        let per_value: Vec<_> = values.iter().map(|v| v.and_then(parse)).collect();
+        Ok((0..keys.len())
+            .map(|i| per_value[keys.valid_dict_idx(i)?])
+            .collect())
+    } else {
+        Ok((0..keys.len()).map(|i| parse(keys.str_at(i)?)).collect())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        AttrLocation, IntCol, StrCol, attribute_filter_mask, get_mask_by_id, get_record,
+        AttrLocation, AttrValueCols, attribute_filter_mask, get_mask_by_id, get_record,
         get_record_attr, parent_id_values, struct_id_column,
     };
     use crate::config::processor::{
@@ -931,7 +752,8 @@ mod tests {
     };
     use crate::payload::Payload;
     use arrow::array::{
-        ArrayRef, BooleanArray, DictionaryArray, Int64Array, StringArray, UInt8Array, UInt16Array,
+        ArrayRef, BooleanArray, DictionaryArray, Int64Array, RecordBatch, StringArray, UInt8Array,
+        UInt16Array,
     };
     use arrow::datatypes::{UInt8Type, UInt16Type};
     use otel_arrow_dfe_pdata::encode::encode_logs_otap_batch;
@@ -1044,61 +866,64 @@ mod tests {
         }
     }
 
-    // --- IntCol: must read every physical layout the OTAP encoder may emit for an
-    // int column. The Dict8/Dict16 arms are the regression guard for the shard bug
-    // where a dictionary-encoded `attribute.int` column read back as all-None. ---
-
+    // A dictionary-encoded `attribute.int` once read back as all-None during sharding.
     #[test]
-    fn int_col_reads_plain() {
-        let arr = Int64Array::from(vec![Some(5), None, Some(-3)]);
-        let col = IntCol::try_new(&arr).expect("plain int");
-        assert!(matches!(col, IntCol::Plain(_)));
-        assert!(col.is_valid(0));
-        assert_eq!(col.value(0), 5);
-        assert!(!col.is_valid(1));
-        assert!(col.is_valid(2));
-        assert_eq!(col.value(2), -3);
-    }
-
-    #[test]
-    fn int_col_reads_dict8() {
-        let values = Arc::new(Int64Array::from(vec![7_i64, 9])) as ArrayRef;
-        let keys = UInt8Array::from(vec![Some(0u8), None, Some(1u8)]);
-        let dict = DictionaryArray::<UInt8Type>::new(keys, values);
-        let col = IntCol::try_new(&dict).expect("dict8 int");
-        assert!(matches!(col, IntCol::Dict8(_)));
-        assert!(col.is_valid(0));
-        assert_eq!(col.value(0), 7);
-        assert!(!col.is_valid(1));
-        assert_eq!(col.value(2), 9);
-    }
-
-    #[test]
-    fn int_col_reads_dict16() {
-        let values = Arc::new(Int64Array::from(vec![100_i64, 200])) as ArrayRef;
-        let keys = UInt16Array::from(vec![Some(1u16), Some(0u16)]);
-        let dict = DictionaryArray::<UInt16Type>::new(keys, values);
-        let col = IntCol::try_new(&dict).expect("dict16 int");
-        assert!(matches!(col, IntCol::Dict16(_)));
-        assert_eq!(col.value(0), 200);
-        assert_eq!(col.value(1), 100);
+    fn reads_plain_and_dictionary_ints_with_nulls() {
+        let values: ArrayRef = Arc::new(Int64Array::from(vec![Some(-3), None, Some(5)]));
+        let ints: [ArrayRef; 3] = [
+            Arc::new(Int64Array::from(vec![Some(5), None, Some(-3), None])),
+            Arc::new(DictionaryArray::<UInt8Type>::new(
+                UInt8Array::from(vec![Some(2), None, Some(0), Some(1)]),
+                values.clone(),
+            )),
+            Arc::new(DictionaryArray::<UInt16Type>::new(
+                UInt16Array::from(vec![Some(2), None, Some(0), Some(1)]),
+                values,
+            )),
+        ];
+        for column in ints {
+            let batch = RecordBatch::try_from_iter([
+                (
+                    consts::PARENT_ID,
+                    Arc::new(UInt16Array::from(vec![0, 1, 2, 3])) as ArrayRef,
+                ),
+                (
+                    consts::ATTRIBUTE_KEY,
+                    Arc::new(StringArray::from(vec!["k"; 4])) as ArrayRef,
+                ),
+                (consts::ATTRIBUTE_INT, column),
+            ])
+            .unwrap();
+            let parents = parent_id_values(&batch, "k").unwrap();
+            assert_eq!(parents.len(), 2);
+            assert_eq!(parents[&0], "5");
+            assert_eq!(parents[&2], "-3");
+            let cols = AttrValueCols::try_new(&batch).unwrap();
+            assert!(matches!(cols.value_at(0), Some(super::Value::Int64(5))));
+            assert!(cols.value_at(1).is_none());
+            assert!(matches!(cols.value_at(2), Some(super::Value::Int64(-3))));
+            assert!(cols.value_at(3).is_none());
+        }
     }
 
     #[test]
     fn int_col_rejects_non_int() {
-        let arr = StringArray::from(vec!["x"]);
-        assert!(IntCol::try_new(&arr).is_err());
+        let arr: ArrayRef = Arc::new(StringArray::from(vec!["x"]));
+        let batch = RecordBatch::try_from_iter([(consts::ATTRIBUTE_INT, arr)]).unwrap();
+        assert!(AttrValueCols::try_new(&batch).is_err());
     }
 
     #[test]
     fn str_col_reads_dict8() {
-        let values = Arc::new(StringArray::from(vec!["a", "b"])) as ArrayRef;
-        let keys = UInt8Array::from(vec![Some(1u8), Some(0u8)]);
-        let dict = DictionaryArray::<UInt8Type>::new(keys, values);
-        let col = StrCol::try_new(&dict).expect("dict8 str");
-        assert!(matches!(col, StrCol::Dict8(_)));
-        assert_eq!(col.value(0), "b");
-        assert_eq!(col.value(1), "a");
+        let values = Arc::new(StringArray::from(vec![Some("a"), None, Some("b")]));
+        let keys = UInt8Array::from(vec![Some(2), Some(0), Some(1), None]);
+        let dict: ArrayRef = Arc::new(DictionaryArray::<UInt8Type>::new(keys, values));
+        let batch = RecordBatch::try_from_iter([(consts::ATTRIBUTE_STR, dict)]).unwrap();
+        let cols = AttrValueCols::try_new(&batch).unwrap();
+        assert!(matches!(cols.value_at(0), Some(super::Value::String(s)) if s.as_str() == "b"));
+        assert!(matches!(cols.value_at(1), Some(super::Value::String(s)) if s.as_str() == "a"));
+        assert!(cols.value_at(2).is_none());
+        assert!(cols.value_at(3).is_none());
     }
 
     // ---- parent_id_values ----

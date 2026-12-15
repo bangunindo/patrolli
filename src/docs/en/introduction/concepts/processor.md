@@ -20,7 +20,7 @@ Available processor types include:
 - `attribute_collect` writes values from incoming records into a lookup table. It can save the interface names from an SNMP walk, for example, so that an `attribute_lookup` processor can add those names to NetFlow records.
 - `transform` runs a short program in OPL, the OpenTelemetry Processing Language. Use it when the other types cannot do what you need. This type is experimental.
 
-Each attribute processor works on one of three attribute tables. The `record` table holds the attributes of each log, span, or metric. The `scope` table holds the attributes of the instrumentation scope. The `resource` table holds the attributes of the resource, including the host and item details that Patrolli adds.
+Attribute processors work on three attribute tables. The `record` table holds log record attributes, span attributes, or metric metadata. It excludes data-point attributes (including scraped Prometheus labels) and exemplar attributes. The `scope` table holds the attributes of the instrumentation scope. The `resource` table holds the attributes of the resource, including the host and item details that Patrolli adds.
 
 ## How processors connect
 
