@@ -21,7 +21,6 @@ use arrow::datatypes::{
 };
 use arrow_select::dictionary::garbage_collect_dictionary;
 use otel_arrow_dfe_pdata::OtapArrowRecords;
-use otel_arrow_dfe_pdata::otap::memory::array_slice_memory_size;
 use otel_arrow_dfe_pdata::otap::transform::upsert_attributes::EMPTY_U16_ATTRS_RECORD_BATCH;
 use otel_arrow_dfe_pdata::otlp::attributes::AttributeValueType;
 use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType;
@@ -281,37 +280,19 @@ fn select_wide(
     // value; gathering those keys by row never copies the referenced text.
     let interned = cast(dict.values(), &wide)?;
     let remapped = take(&interned, dict.keys(), None)?;
-    let dict = remapped.as_dictionary::<UInt32Type>();
-    let count = dict.values().len();
-    if count <= key_capacity(&DataType::UInt16) {
-        let key = if count <= key_capacity(key) {
-            key.clone()
-        } else {
-            DataType::UInt16
-        };
-        let target = DataType::Dictionary(Box::new(key), Box::new(value.clone()));
-        return Ok(cast(&remapped, &target)?);
+    let count = remapped.as_any_dictionary().values().len();
+    if count > key_capacity(&DataType::UInt16) {
+        // OTAP has no wider dictionary keys. Decode only the selected rows;
+        // Arrow checks the plain column's offset limit before copying bytes.
+        return Ok(cast(&remapped, value)?);
     }
-
-    // OTAP has no wider key type. For a genuinely full dictionary the final
-    // output must be plain. Allow the input bytes plus a small per-row budget
-    // for repeats, and check Utf8's offset limit before allocating the buffer.
-    if value == &DataType::Utf8 {
-        const EXTRA_BYTES_PER_ROW: usize = 64;
-        let budget = array_slice_memory_size(old.as_ref())?
-            + array_slice_memory_size(new.as_ref())?
-            + EXTRA_BYTES_PER_ROW * dict.len();
-        let strings = dict.values().as_string::<i32>();
-        let bytes: usize = dict
-            .keys_iter()
-            .flatten()
-            .map(|i| strings.value(i).len())
-            .sum();
-        if bytes > budget.min(i32::MAX as usize) {
-            bail!("attribute dictionary overflow would expand repeated strings");
-        }
-    }
-    Ok(cast(&remapped, value)?)
+    let key = if count <= key_capacity(key) {
+        key.clone()
+    } else {
+        DataType::UInt16
+    };
+    let target = DataType::Dictionary(Box::new(key), Box::new(value.clone()));
+    Ok(cast(&remapped, &target)?)
 }
 
 /// How many distinct values a dictionary key of this width can address.

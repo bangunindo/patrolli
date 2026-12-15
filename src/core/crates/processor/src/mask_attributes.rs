@@ -756,10 +756,9 @@ mod tests {
     }
 
     #[test]
-    fn masking_at_dictionary_capacity_does_not_expand_unrelated_strings() {
+    fn masking_expands_to_plain_only_when_live_values_exceed_uint16_capacity() {
         use arrow::array::{StringArray, UInt8Array, UInt16Array};
         let large = "x".repeat(64 * 1024);
-        let repeats = 16_384;
         let config = config(json!({}));
         let rules = FxHashMap::from_iter([("email", &config.masks[0])]);
         // OTAP accepts UInt8 for keys but requires at least UInt16 for
@@ -769,6 +768,10 @@ mod tests {
             values[1] = large.clone();
             let values = Arc::new(StringArray::from(values));
             for keep_old in [false, true] {
+                let needs_plain = capacity == 65_536 && keep_old;
+                // Exercise 8 MiB of actual expansion on overflow. In the other
+                // cases a mistaken decode would allocate 1 GiB.
+                let repeats = if needs_plain { 128 } else { 16_384 };
                 // Keeping a second reference to v0 forces a real widening;
                 // otherwise the replacement can use its vacated slot.
                 let indices = (0..capacity)
@@ -805,33 +808,25 @@ mod tests {
                 ])
                 .unwrap();
                 let (result, allocated) = crate::test_alloc::measure(|| mask_rows(&batch, &rules));
-                assert!(
-                    allocated.bytes < 32 * large.len() + 256 * n,
-                    "{capacity}: {allocated:?}"
-                );
-                if capacity == 65_536 && keep_old {
-                    // OTAP has no wider encoding. Fail closed rather than
-                    // allocating a GiB to materialize the plain column.
-                    assert!(
-                        result
-                            .unwrap_err()
-                            .to_string()
-                            .contains("dictionary overflow")
-                    );
-                    continue;
-                }
                 let out = result.unwrap().unwrap();
+                assert_eq!(out.num_rows(), n);
                 let column = out.column_by_name(consts::ATTRIBUTE_STR).unwrap();
-                let expected_key = if capacity == 256 && !keep_old {
-                    DataType::UInt8
+                if needs_plain {
+                    assert_eq!(column.data_type(), &DataType::Utf8);
                 } else {
-                    DataType::UInt16
-                };
-                assert_eq!(column.as_any_dictionary().keys().data_type(), &expected_key);
-                assert_eq!(
-                    column.as_any_dictionary().values().len(),
-                    capacity + usize::from(keep_old)
-                );
+                    assert!(
+                        allocated.bytes < 32 * large.len() + 256 * n,
+                        "{capacity}: {allocated:?}"
+                    );
+                    let expected_key = if capacity == 256 && !keep_old {
+                        DataType::UInt8
+                    } else {
+                        DataType::UInt16
+                    };
+                    let dict = column.as_any_dictionary();
+                    assert_eq!(dict.keys().data_type(), &expected_key);
+                    assert_eq!(dict.values().len(), capacity + usize::from(keep_old));
+                }
                 let strings = attr::StrCol::try_new(column).unwrap();
                 assert_eq!(strings.str_at(0), Some("*"));
                 assert_eq!(
