@@ -151,6 +151,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
     let mut api_routes = Router::new()
         // Nodes
         .route("/nodes", get(nodes::list_nodes))
+        .route("/nodes/{id}/links", get(nodes::get_node_links))
         // Hosts
         .route("/hosts", get(hosts::list_hosts))
         .route("/hosts", post(hosts::create_host))

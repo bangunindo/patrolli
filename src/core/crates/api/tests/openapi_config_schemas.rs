@@ -24,6 +24,26 @@ fn openapi_exposes_multiple_masking_rules() {
 }
 
 #[test]
+fn openapi_exposes_outgoing_node_links() {
+    let api = serde_json::to_value(patrolli_api::ApiDoc::openapi()).unwrap();
+    let operation = &api["paths"]["/api/v1/nodes/{id}/links"]["get"];
+    assert_eq!(operation["parameters"][0]["name"], "id");
+    assert_eq!(operation["parameters"][0]["in"], "path");
+    let link = &api["components"]["schemas"]["NodeLink"];
+    for field in [
+        "src_node_id",
+        "dst_node_id",
+        "dst_address",
+        "status",
+        "reason",
+        "peer_version",
+        "state_since",
+    ] {
+        assert!(link["properties"].get(field).is_some(), "missing {field}");
+    }
+}
+
+#[test]
 fn openapi_exposes_the_transform_config_and_its_comments() {
     let api = serde_json::to_value(patrolli_api::ApiDoc::openapi()).unwrap();
     let transform = &api["components"]["schemas"]["Transform"];
