@@ -35,8 +35,9 @@ pub struct ResponseClusterNode {
     pub last_heartbeat: DateTime<Utc>,
     pub metadata: NodeMetadata,
     pub host_count: i64,
-    pub fail_count: i64,
-    pub warning_count: i64,
+    pub peer_node_fail_count: i64,
+    pub peer_node_warning_count: i64,
+    pub peer_node_ok_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -75,7 +76,7 @@ pub async fn list_nodes(
                 FROM hosts
                 GROUP BY monitored_by
             ),
-            -- get failed count and warning count
+            -- count peer links by status
             link_counts AS (
                 SELECT
                     src_node_id,
@@ -84,7 +85,10 @@ pub async fn list_nodes(
                     ) AS failed_count,
                     COUNT(*) FILTER (
                         WHERE status = 'version_skew'
-                    ) AS warning_count
+                    ) AS warning_count,
+                    COUNT(*) FILTER (
+                        WHERE status = 'ok'
+                    ) AS ok_count
                 FROM cluster_node_links
                 GROUP BY src_node_id
             )
@@ -97,7 +101,8 @@ pub async fn list_nodes(
                 n.metadata,
                 COALESCE(h.host_count, 0) AS host_count,
                 COALESCE(l.failed_count, 0) AS failed_count,
-                COALESCE(l.warning_count, 0) AS warning_count
+                COALESCE(l.warning_count, 0) AS warning_count,
+                COALESCE(l.ok_count, 0) AS ok_count
             FROM cluster_nodes n
             LEFT JOIN host_counts h ON h.node_id = n.node_id
             LEFT JOIN link_counts l ON l.src_node_id = n.node_id
@@ -113,7 +118,8 @@ pub async fn list_nodes(
                 s.metadata,
                 0::BIGINT AS host_count,
                 0::BIGINT AS failed_count,
-                0::BIGINT AS warning_count
+                0::BIGINT AS warning_count,
+                0::BIGINT AS ok_count
             FROM cluster_standby_nodes s;
             "#,
             &[],
@@ -143,8 +149,9 @@ pub async fn list_nodes(
                 last_heartbeat: row.try_get(4)?,
                 metadata,
                 host_count: row.try_get(6)?,
-                fail_count: row.try_get(7)?,
-                warning_count: row.try_get(8)?,
+                peer_node_fail_count: row.try_get(7)?,
+                peer_node_warning_count: row.try_get(8)?,
+                peer_node_ok_count: row.try_get(9)?,
             })
         })
         .collect();
