@@ -206,9 +206,14 @@ async fn wait_for(what: &str, mut check: impl AsyncFnMut() -> bool) {
     }
 }
 
-async fn start(section: &str) -> (Patrolli, u16, u16) {
+async fn start_with_inspection(section: &str, socket: &std::path::Path) -> (Patrolli, u16, u16) {
     let (otlp, prometheus) = (free_tcp_port(), free_tcp_port());
-    let patrolli = Patrolli::start("bgp", &config(otlp, section, prometheus), &[]);
+    let yaml = config(otlp, section, prometheus).replacen(
+        "global:",
+        &format!("global:\n  inspect:\n    socket: {}", socket.display()),
+        1,
+    );
+    let patrolli = Patrolli::start("bgp", &yaml, &[]);
     let started = tokio::time::Instant::now();
     while !patrolli.stderr_contains("startup complete") {
         assert!(
@@ -296,12 +301,24 @@ async fn scrape(prometheus: u16, series: &[(&str, &str)]) {
 async fn a_bmp_feed_enriches_records() {
     let bmp = free_tcp_port();
     let section = format!("      bmp:\n        listener:\n          address: 127.0.0.1:{bmp}");
-    let (mut patrolli, otlp, prometheus) = start(&section).await;
+    let runtime = tempfile::tempdir().unwrap();
+    let socket = runtime.path().join("run/inspect.sock");
+    let (mut patrolli, otlp, prometheus) = start_with_inspection(&section, &socket).await;
 
     // the router: kept connected, so its routes are live
     let mut router =
         setup::eventually(async || Ok(TcpStream::connect(("127.0.0.1", bmp)).await?)).await;
-    router.write_all(&tcp_payload(LOC_RIB_PCAP)).await.unwrap();
+    let feed = tcp_payload(LOC_RIB_PCAP);
+    // Replay the Loc-RIB Peer Up after Initiation with another distinguisher.
+    // Leave this VRF without UPDATEs to distinguish it from the global RIB.
+    let length = |frame: &[u8]| u32::from_be_bytes(frame[1..5].try_into().unwrap()) as usize;
+    let start = length(&feed);
+    let mut peer = feed[start..start + length(&feed[start..])].to_vec();
+    assert_eq!(peer[5], 3);
+    peer[8..16].copy_from_slice(&[0, 0, 0xfb, 0xf4, 0, 0, 0, 1]);
+    router.write_all(&feed[..start]).await.unwrap();
+    router.write_all(&peer).await.unwrap();
+    router.write_all(&feed[start..]).await.unwrap();
 
     probe(
         &patrolli,
@@ -328,6 +345,24 @@ async fn a_bmp_feed_enriches_records() {
         ],
     )
     .await;
+
+    for action in ["families", "sync"] {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_patrolli"))
+            .args(["inspect", "--json", "bgp", action, "--limit", "1"])
+            .env("PATROLLI_INSPECT_SOCKET", &socket)
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(reply.get("next_cursor").is_none());
+        let families = reply["data"][0]["families"].as_array().unwrap();
+        assert_eq!(families.len(), 4);
+        assert_eq!(families[0]["vrf"], "64500:1");
+        assert_eq!(families[0]["received"], false);
+        assert_eq!(families[2]["vrf"], "global");
+        assert_eq!(families[2]["received"], true);
+    }
 
     drop(router);
     patrolli.stop().await;
@@ -366,7 +401,9 @@ async fn a_bgp_peer_enriches_records() {
     let section = format!(
         "      bgp:\n        listener:\n          address: 127.0.0.1:{bgp}\n        hold_time: 30"
     );
-    let (mut patrolli, otlp, prometheus) = start(&section).await;
+    let runtime = tempfile::tempdir().unwrap();
+    let socket = runtime.path().join("run/inspect.sock");
+    let (mut patrolli, otlp, prometheus) = start_with_inspection(&section, &socket).await;
 
     // the router, from its own loopback address
     let mut router = setup::eventually(async || {
@@ -446,6 +483,68 @@ async fn a_bgp_peer_enriches_records() {
         ],
     )
     .await;
+    let inspect = |args: Vec<&'static str>| {
+        let socket = socket.clone();
+        async move {
+            let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_patrolli"))
+                .args(["inspect", "--json"])
+                .args(args)
+                .env("PATROLLI_INSPECT_SOCKET", socket)
+                .output()
+                .await
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["data"].clone()
+        }
+    };
+    let route = inspect(vec!["bgp", "route", "203.0.113.9", "--router", "127.0.0.2"]).await;
+    assert_eq!(route["row"]["origin_as"], 64510);
+    assert_eq!(route["matched_prefix"], "203.0.113.0/24");
+    assert_eq!(route["session"]["state"], "connected");
+    assert_eq!(
+        inspect(vec![
+            "bgp",
+            "paths",
+            "203.0.113.9",
+            "--router",
+            "127.0.0.2",
+            "--columns",
+            "shown",
+            "--filter",
+            "origin_as=64510"
+        ])
+        .await,
+        serde_json::json!([{"shown":true}])
+    );
+    assert_eq!(inspect(vec!["bgp", "vrfs"]).await[0]["ipv6"], 1);
+    assert_eq!(inspect(vec!["bgp", "routers"]).await[0]["routes"], 2);
+    assert_eq!(
+        inspect(vec![
+            "lookup",
+            "locate",
+            "routes",
+            "--point",
+            "2001:db8:5::1"
+        ])
+        .await[0]["router"],
+        "127.0.0.2"
+    );
+    let test = inspect(vec![
+        "lookup",
+        "test",
+        "enrich",
+        "--attr",
+        "router=127.0.0.2",
+        "--attr",
+        "dst.ip=203.0.113.9",
+    ])
+    .await;
+    assert_eq!(test["rules"][0]["result"], "HIT");
+    assert_eq!(test["rules"][0]["inputs"][0]["selected"], "router");
+    assert_eq!(
+        inspect(vec!["listener", "match", "otlp"]).await[0]["selected"],
+        true
+    );
     scrape(
         prometheus,
         &[

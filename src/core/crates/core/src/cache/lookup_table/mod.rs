@@ -21,6 +21,8 @@ pub mod column;
 pub mod csv;
 pub mod immutable;
 pub mod index;
+mod inspect;
+pub use inspect::Partition;
 pub mod loader;
 pub mod metrics;
 pub mod mutable;

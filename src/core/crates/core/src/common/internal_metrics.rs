@@ -154,7 +154,7 @@ pub struct Listener {
 /// What a `bgp` listener's BMP and BGP sessions did, beyond the generic
 /// listener counters (messages are its items, their bytes its bytes, and its
 /// events its records).
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct BgpListener {
     /// routers with a live session
     pub routers_live: u64,
@@ -469,7 +469,7 @@ pub struct DbPool {
 /// `lookups_hit + lookups_stale + lookups_missed` is every lookup the cache
 /// could answer from memory or queue; `lookups_skipped` were never asked
 /// (an internal address in recursive mode without a zone).
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct DnsRecord {
     pub record: &'static str,
     pub lookups_hit: u64,

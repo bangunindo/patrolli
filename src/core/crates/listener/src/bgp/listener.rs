@@ -174,6 +174,7 @@ impl BgpListener {
             self.events_dropped.clone(),
         ));
         let collector = Arc::new(collector);
+        super::inspect::register(&collector);
         *self.collector.lock() = Arc::downgrade(&collector);
 
         let intake = CancellationToken::new();

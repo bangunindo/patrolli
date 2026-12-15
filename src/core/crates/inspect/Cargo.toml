@@ -1,0 +1,32 @@
+[package]
+name = "patrolli-inspect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+patrolli.workspace = true
+patrolli-cluster.workspace = true
+patrolli-listener.workspace = true
+patrolli-processor.workspace = true
+anyhow.workspace = true
+clap = { version = "4.6.10", features = ["derive", "env"] }
+clap_complete = "4.6"
+comfy-table = { version = "7", default-features = false }
+csv = "1"
+humantime = "2"
+ipnet.workspace = true
+otel-arrow-dfe-pdata.workspace = true
+rustix = { version = "1", features = ["process", "fs", "net"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -117,6 +117,9 @@ fn unpack_node_state(raw: u64) -> (NodeStateType, u64) {
 /// node lock renewed because the leader expired this node meanwhile.
 pub struct NodeState {
     packed: AtomicU64,
+    // Published by the config watcher only after a full load. u64::MAX
+    // cannot be a packed 56-bit epoch.
+    initialized_epoch: AtomicU64,
     // Wake sleeping watchers without making readers of the hot path take a
     // watch lock. The packed snapshot remains the source of truth.
     changes: tokio::sync::watch::Sender<()>,
@@ -126,6 +129,7 @@ impl Default for NodeState {
     fn default() -> Self {
         Self {
             packed: AtomicU64::new(pack_node_state(NodeStateType::LostConnection, 0)),
+            initialized_epoch: AtomicU64::new(u64::MAX),
             changes: tokio::sync::watch::channel(()).0,
         }
     }
@@ -147,6 +151,13 @@ impl NodeState {
     pub fn main_epoch(&self) -> Option<u64> {
         let (state, epoch) = self.snapshot();
         state.is_main().then_some(epoch)
+    }
+
+    /// An active epoch whose inventory is ready to read. A lock renewal
+    /// invalidates the old load even before the watcher notices the change.
+    pub fn cache_epoch(&self) -> Option<u64> {
+        let loaded = self.initialized_epoch.load(Ordering::Acquire);
+        self.main_epoch().filter(|&epoch| epoch == loaded)
     }
 
     pub fn set_state(&self, state: NodeStateType) {
@@ -450,6 +461,10 @@ impl Cluster {
         })
     }
 
+    pub fn node_state(&self) -> Arc<NodeState> {
+        self.node_lock.clone()
+    }
+
     pub fn inter_comm(&self) -> Arc<inter::InterComm> {
         self.inter_comm.clone()
     }
@@ -642,6 +657,28 @@ impl Cluster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_readiness_follows_the_loaded_epoch_across_role_changes() {
+        let state = NodeState::default();
+        state.set_state(NodeStateType::Main);
+        assert_eq!(state.cache_epoch(), None);
+        let first = state.main_epoch().unwrap();
+        state.initialized_epoch.store(first, Ordering::Release);
+        state.set_state(NodeStateType::Leader);
+        assert_eq!(state.cache_epoch(), Some(first));
+        state.set_state(NodeStateType::LostConnection);
+        assert_eq!(state.cache_epoch(), None);
+        state.resume_main(NodeStateType::Main);
+        assert_eq!(state.cache_epoch(), Some(first));
+        state.renew_main_epoch();
+        assert_eq!(state.cache_epoch(), None);
+        let next = state.main_epoch().unwrap();
+        state.initialized_epoch.store(next, Ordering::Release);
+        assert_eq!(state.cache_epoch(), Some(next));
+        state.set_state(NodeStateType::Standby);
+        assert_eq!(state.cache_epoch(), None);
+    }
 
     #[test]
     fn main_epoch_tracks_lock_flaps_but_not_leader_promotion() {

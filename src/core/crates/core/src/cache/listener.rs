@@ -118,6 +118,9 @@ impl Default for Listener {
 }
 
 impl Listener {
+    pub fn values(&self) -> impl Iterator<Item = &Arc<listener::Listener>> {
+        self.listeners.values().filter_map(|v| v.listener.as_ref())
+    }
     pub fn new() -> Self {
         Self {
             listeners: FxHashMap::default(),

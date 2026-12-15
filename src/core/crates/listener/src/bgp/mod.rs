@@ -8,6 +8,7 @@
 
 pub mod codec;
 pub mod events;
+pub mod inspect;
 pub mod listener;
 #[cfg(target_os = "linux")]
 pub mod md5;

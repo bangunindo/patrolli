@@ -1229,6 +1229,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clap_complete"
+version = "4.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848"
+dependencies = [
+ "clap",
+]
+
+[[package]]
 name = "clap_derive"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5243,6 +5252,7 @@ dependencies = [
  "patrolli-api",
  "patrolli-cluster",
  "patrolli-dns",
+ "patrolli-inspect",
  "patrolli-listener",
  "patrolli-monitor",
  "patrolli-processor",
@@ -5333,6 +5343,32 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "patrolli-inspect"
+version = "0.1.0-beta.19"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clap_complete",
+ "comfy-table",
+ "csv",
+ "humantime",
+ "ipnet",
+ "otel-arrow-dfe-pdata",
+ "patrolli",
+ "patrolli-cluster",
+ "patrolli-listener",
+ "patrolli-processor",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

@@ -12,6 +12,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+serde_json.workspace = true
 patrolli.workspace = true
 patrolli-proto.workspace = true
 anyhow.workspace = true
@@ -35,5 +36,4 @@ uuid.workspace = true
 [dev-dependencies]
 arc-swap.workspace = true
 prost.workspace = true
-serde_json.workspace = true
 serde_yaml_ng.workspace = true

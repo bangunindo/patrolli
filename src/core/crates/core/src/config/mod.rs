@@ -21,6 +21,7 @@ pub mod dns;
 pub mod endpoint;
 pub mod global;
 pub mod host;
+pub mod inspect;
 pub mod item;
 pub mod listener;
 pub mod lookup_table;

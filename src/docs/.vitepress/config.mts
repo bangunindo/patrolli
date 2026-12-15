@@ -29,6 +29,26 @@ export default defineConfig({
 
         sidebar: [
             {
+                text: "Operations & Troubleshooting",
+                collapsed: false,
+                items: [
+                    { text: "Inspect a running node", link: "/operations/inspect/" },
+                    { text: "Docker and Kubernetes", link: "/operations/inspect/docker-kubernetes" },
+                    { text: "Configuration", link: "/operations/inspect/configuration" },
+                    { text: "Access and security", link: "/operations/inspect/security" },
+                    { text: "CLI reference", link: "/operations/inspect/cli-reference" },
+                    { text: "Lookup tables", link: "/operations/inspect/lookup-tables" },
+                    { text: "Prefix matching", link: "/operations/inspect/prefix-lookups" },
+                    { text: "BGP and BMP", link: "/operations/inspect/bgp" },
+                    { text: "Troubleshoot enrichment", link: "/operations/inspect/lookup-troubleshooting" },
+                    { text: "DNS", link: "/operations/inspect/dns" },
+                    { text: "Inventory and listeners", link: "/operations/inspect/inventory" },
+                    { text: "Processor graph", link: "/operations/inspect/processors" },
+                    { text: "Runtime health", link: "/operations/inspect/runtime" },
+                    { text: "Scripting", link: "/operations/inspect/scripting" },
+                ],
+            },
+            {
                 text: "Introduction",
                 collapsed: false,
                 items: [

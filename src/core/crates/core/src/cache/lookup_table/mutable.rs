@@ -229,6 +229,148 @@ impl Mutable {
         self.shards.len()
     }
 
+    pub fn shard_counts(&self, deadline: std::time::Instant) -> Option<Vec<(usize, usize, usize)>> {
+        let mut counts = Vec::with_capacity(self.shards.len());
+        for shard in &self.shards {
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            let s = shard.try_read_until(deadline)?;
+            counts.push((
+                s.hash_rows.len() + s.prefixes.iter().map(|(_, p)| p.len()).sum::<usize>(),
+                s.prefixes.len(),
+                s.strings.len(),
+            ));
+        }
+        Some(counts)
+    }
+
+    pub(super) fn has_partition(&self, key: &[KeyRef<'_>]) -> bool {
+        let hash = hash_key(key.iter().copied());
+        self.shard_of(hash)
+            .read()
+            .prefixes
+            .find(hash, |(k, _)| keys_eq(k, key))
+            .is_some_and(|(_, set)| !set.is_empty())
+    }
+
+    pub(super) fn inspect_partitions(
+        &self,
+        mut skip: usize,
+        deadline: std::time::Instant,
+        visit: &mut impl FnMut(&[KeyOwned], usize, usize) -> bool,
+    ) -> bool {
+        for shard in &self.shards {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            let Some(shard) = shard.try_read_until(deadline) else {
+                return false;
+            };
+            // The writer removes the partition with its last prefix. Seek
+            // past whole shards without walking their keys under the lock.
+            if skip >= shard.prefixes.len() {
+                skip -= shard.prefixes.len();
+                continue;
+            }
+            for (key, set) in shard.prefixes.iter() {
+                if skip > 0 {
+                    if std::time::Instant::now() >= deadline {
+                        return false;
+                    }
+                    skip -= 1;
+                    continue;
+                }
+                let (v4, v6) = set.counts();
+                if !set.is_empty() && !visit(key, v4, v6) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    // Clone only row handles under the lock. Filtering and formatting are done
+    // by the caller after all guards have been dropped.
+    pub(super) fn inspect_rows(
+        &self,
+        within: Option<(&[KeyRef<'_>], IpNet)>,
+        mut skip: usize,
+        deadline: std::time::Instant,
+        visit: &mut impl FnMut(&Arc<MutableRow>, Option<IpNet>) -> bool,
+    ) -> bool {
+        if let Some((key, net)) = within {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            let hash = hash_key(key.iter().copied());
+            let Some(guard) = self.shard_of(hash).try_read_until(deadline) else {
+                return false;
+            };
+            if let Some((_, set)) = guard.prefixes.find(hash, |(k, _)| keys_eq(k, key)) {
+                for (n, row) in set.descendants(net).filter(|(n, _)| *n != net) {
+                    if std::time::Instant::now() >= deadline {
+                        return false;
+                    }
+                    if skip > 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    if !visit(row, Some(n)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        for shard in &self.shards {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            let Some(shard) = shard.try_read_until(deadline) else {
+                return false;
+            };
+            if skip >= shard.hash_rows.len() {
+                skip -= shard.hash_rows.len();
+            } else {
+                for (_, row) in shard.hash_rows.iter() {
+                    if std::time::Instant::now() >= deadline {
+                        return false;
+                    }
+                    if skip > 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    if !visit(row, None) {
+                        return false;
+                    }
+                }
+            }
+            for (_, set) in shard.prefixes.iter() {
+                if std::time::Instant::now() >= deadline {
+                    return false;
+                }
+                if skip >= set.len() {
+                    skip -= set.len();
+                    continue;
+                }
+                for (n, row) in set.iter() {
+                    if std::time::Instant::now() >= deadline {
+                        return false;
+                    }
+                    if skip > 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    if !visit(row, Some(n)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// The shard one key belongs to, taken from the *high* half of the hash.
     ///
     /// Not the low bits, even though they are the obvious choice: the shard's
@@ -1783,5 +1925,40 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn inspect_rows_and_shard_counts_respect_locked_shard_deadline() {
+        let t = hash_table(10, None);
+        for i in 0..8 {
+            let k = format!("k{i}");
+            let v = format!("v{i}");
+            let _ = t
+                .upsert_hash(&[CellRef::String(&k), CellRef::String(&v)])
+                .unwrap();
+        }
+        // Holding a write lock on shard 0 must not hang inspect_rows or shard_counts.
+        let _guard = t.shards[0].write();
+        let deadline = std::time::Instant::now() + Duration::from_millis(10);
+        assert!(t.shard_counts(deadline).is_none());
+        let mut visited = 0usize;
+        let complete = t.inspect_rows(None, 0, deadline, &mut |_, _| {
+            visited += 1;
+            true
+        });
+        assert!(!complete);
+        assert_eq!(visited, 0);
+        drop(_guard);
+
+        // Once unlocked, skipping across shards visits only the remaining rows.
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        assert!(t.shard_counts(deadline).is_some());
+        let mut seen = 0usize;
+        let complete = t.inspect_rows(None, 5, deadline, &mut |_, _| {
+            seen += 1;
+            true
+        });
+        assert!(complete);
+        assert_eq!(seen, 3);
     }
 }

@@ -25,6 +25,9 @@ impl Default for Host {
 }
 
 impl Host {
+    pub fn values(&self) -> impl Iterator<Item = &Arc<host::Host>> {
+        self.data.values()
+    }
     pub fn new() -> Self {
         Self {
             data: FxHashMap::default(),

@@ -7,6 +7,7 @@ mod attr_write;
 mod attribute_collect;
 mod attribute_filter;
 mod attribute_lookup;
+pub use attribute_lookup::{simulate_lookup, validate_lookup};
 mod attribute_transform;
 mod dns_lookup;
 mod mask_attributes;

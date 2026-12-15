@@ -218,6 +218,7 @@ impl SessionEnd {
 /// BGP session.
 #[derive(Debug)]
 pub struct Collector {
+    pub history: super::inspect::History,
     listener: Uuid,
     tables: Arc<LookupTable>,
     config: CollectorConfig,
@@ -231,6 +232,7 @@ impl Collector {
     /// table go at `keep` from now unless their router comes back for them.
     pub fn new(listener: Uuid, tables: Arc<LookupTable>, config: CollectorConfig) -> Self {
         let c = Self {
+            history: Default::default(),
             listener,
             tables,
             config,
@@ -411,6 +413,11 @@ impl Collector {
                 }
             }
             swept += rows;
+            self.history.note(
+                e.router,
+                e.protocol,
+                &EventKind::KeepExpired { rows: rows as u64 },
+            );
             if let Some(events) = &self.events {
                 let mut event = Event::new(e.router, EventKind::KeepExpired { rows: rows as u64 });
                 event.protocol = e.protocol;
@@ -604,6 +611,7 @@ impl<'c> Session<'c> {
             peer.add_path[family.index()] |= loc_rib_path_ids(&open, family);
         }
         let vrf = peer.vrf.clone();
+        self.w.families(&vrf, open.families, peer.add_path);
         self.c.routers.note_vrf(self.w.router, &vrf);
         self.w.emit(EventKind::PeerUp {
             vrf,

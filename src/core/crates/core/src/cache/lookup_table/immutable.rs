@@ -147,7 +147,7 @@ pub struct ImmutableData {
     rows: u32,
     columns: Box<[Column]>,
     strings: Interner,
-    index: Index,
+    pub(super) index: Index,
     stats: LoadStats,
     generation: u64,
 }

@@ -22,8 +22,8 @@ pub enum PrefixReject {
 #[derive(Debug, Clone)]
 pub struct PrefixIndex {
     table: HashTable<u32>,
-    keys: Box<[Box<[KeyOwned]>]>,
-    sets: Box<[PrefixSet<RowId>]>,
+    pub(super) keys: Box<[Box<[KeyOwned]>]>,
+    pub(super) sets: Box<[PrefixSet<RowId>]>,
     partitioned: bool,
 }
 
@@ -31,6 +31,11 @@ impl PrefixIndex {
     /// The row of the narrowest prefix containing `addr`, and that prefix.
     #[inline]
     pub fn get(&self, partition: &[KeyRef<'_>], addr: IpAddr) -> Option<(RowId, IpNet)> {
+        let (net, row) = self.set(partition)?.lpm(addr)?;
+        Some((*row, net))
+    }
+
+    pub(super) fn set(&self, partition: &[KeyRef<'_>]) -> Option<&PrefixSet<RowId>> {
         let slot = if self.partitioned {
             let hash = hash_key(partition.iter().copied());
             *self
@@ -39,8 +44,7 @@ impl PrefixIndex {
         } else {
             0
         };
-        let (net, row) = self.sets.get(slot as usize)?.lpm(addr)?;
-        Some((*row, net))
+        self.sets.get(slot as usize)
     }
 
     pub fn partitions(&self) -> usize {

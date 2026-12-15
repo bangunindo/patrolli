@@ -27,6 +27,7 @@ pub mod netflow;
 pub mod syslog;
 
 mod annotate;
+pub use annotate::{inspect_seeded_item, listener_action, match_mask};
 mod internal_logs;
 mod internal_metrics;
 mod otel;

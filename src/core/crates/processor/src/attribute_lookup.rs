@@ -67,7 +67,15 @@ pub(super) fn attribute_lookup(
 
     let mut writes = Writes::default();
     for (i, rule) in config.lookups.iter().enumerate() {
-        if let Err(e) = run_rule(&pl, rule, shared.as_ref(), node_id, cache, &mut writes) {
+        if let Err(e) = run_rule(
+            &pl,
+            rule,
+            shared.as_ref(),
+            node_id,
+            cache,
+            &mut writes,
+            None,
+        ) {
             errored = true;
             warn!(
                 error = %format!("{e:#}"),
@@ -254,6 +262,51 @@ impl<'a> Plan<'a> {
     }
 }
 
+pub fn validate_lookup(
+    table: &cache::lookup_table::Table,
+    rule: &AttributeLookupRule,
+) -> Result<()> {
+    Plan::resolve(&table.read(), &table.meta().config.key, rule).map(drop)
+}
+
+/// Run only lookup rules on one synthetic record. Uses the same bindings,
+/// eligibility masks and final write as production, without a processor tally.
+pub fn simulate_lookup(
+    mut pl: Payload,
+    config: &AttributeLookup,
+    cache: &cache::Cache,
+) -> Result<serde_json::Value> {
+    use serde_json::json;
+    let shared = config
+        .when
+        .as_ref()
+        .map(|f| attr::attribute_filter_mask(&pl, f))
+        .transpose()?;
+    let mut writes = Writes::default();
+    let mut rules = Vec::new();
+    for rule in &config.lookups {
+        let mut detail = json!({"lookup_table":rule.lookup_table,"table":rule.table,"result":"NOT_LOADED","output":rule.output});
+        if let Err(e) = run_rule(
+            &pl,
+            rule,
+            shared.as_ref(),
+            None,
+            cache,
+            &mut writes,
+            Some(&mut detail),
+        ) {
+            detail["result"] = json!("ERROR");
+            detail["reason"] = json!(e.to_string());
+        }
+        rules.push(detail)
+    }
+    apply(&mut pl, writes, config.overwrite)?;
+    let output = pl.serialize_as(patrolli::config::Format::JsonOtlpBatch)?;
+    let output: serde_json::Value =
+        serde_json::from_slice(output.first().ok_or_else(|| anyhow!("empty output"))?)?;
+    Ok(json!({"rules":rules,"overwrite":config.overwrite,"output":output}))
+}
+
 fn run_rule(
     pl: &Payload,
     rule: &AttributeLookupRule,
@@ -261,6 +314,7 @@ fn run_rule(
     node_id: Option<Uuid>,
     cache: &cache::Cache,
     writes: &mut Writes,
+    mut detail: Option<&mut serde_json::Value>,
 ) -> Result<()> {
     let table = cache
         .lookup_table
@@ -329,6 +383,15 @@ fn run_rule(
         is_eligible,
     );
     let mut converted = Vec::with_capacity(plan.keys.len());
+    if let Some(d) = detail.as_deref_mut() {
+        d["result"] = serde_json::json!(if shared.is_some_and(|m| m.is_empty() || !m.value(0)) {
+            "SHARED_CONDITION_FALSE"
+        } else if eligible.as_ref().is_some_and(|s| s.is_empty()) {
+            "RULE_CONDITION_FALSE"
+        } else {
+            "MISSING_INPUT"
+        });
+    }
     // One list per output, filled in candidate order and handed to `writes`
     // after the loop: a hit is a push, not a search for its destination.
     let mut found_values: Vec<Values> = plan
@@ -338,6 +401,30 @@ fn run_rule(
         .collect();
 
     for parent in candidates {
+        if let Some(d) = detail.as_deref_mut() {
+            let describe = |input: &AttributeLookupInput, s: &attr_input::Source<'_>| {
+                let names = input.key.as_slice();
+                let selected = match s {
+                    attr_input::Source::FirstOf(sources) => sources
+                        .iter()
+                        .position(|s| s.get(parent).is_some())
+                        .and_then(|i| names.get(i)),
+                    _ => s.get(parent).and_then(|_| names.first()),
+                };
+                serde_json::json!({"keys":names,"selected":selected,"cast":input.cast,"extract":input.key.extract().is_some()})
+            };
+            let mut inputs = Vec::new();
+            for (key, source) in plan.keys.iter().zip(&key_sources) {
+                inputs.push(match (key, source) {
+                    (Binding::Attribute(input), Some(s)) => describe(input, s),
+                    _ => serde_json::json!({"literal":true}),
+                })
+            }
+            d["inputs"] = serde_json::json!(inputs);
+            if let (Some(i), Some(s)) = (plan.point, &point_source) {
+                d["point"] = describe(i, s)
+            }
+        }
         converted.clear();
         let mut usable = true;
         for ((binding, source), extractor) in
@@ -374,6 +461,10 @@ fn run_rule(
             _ => None,
         };
         if !usable {
+            if let Some(d) = detail.as_deref_mut() {
+                d["result"] = serde_json::json!("INVALID_KEY");
+                d["failed_component"] = serde_json::json!(converted.len());
+            }
             read.note_key_error();
             continue;
         }
@@ -393,8 +484,24 @@ fn run_rule(
         };
         // A miss is tallied by `lookup` itself and leaves every destination alone.
         let Some(found) = read.lookup(probe) else {
+            if let Some(d) = detail.as_deref_mut() {
+                d["result"] = serde_json::json!("MISS");
+            }
             continue;
         };
+        if let Some(d) = detail.as_deref_mut() {
+            d["result"] = serde_json::json!("HIT");
+            d["matched_prefix"] = serde_json::json!(found.prefix.map(|p| p.to_string()));
+            d["null_outputs"] = serde_json::json!(
+                plan.outputs
+                    .iter()
+                    .filter_map(|(k, out, _)| match out {
+                        Output::Column(i) if found.row.cell(*i).is_null() => Some(k),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            );
+        }
         for ((_, output, _), values) in plan.outputs.iter().zip(&mut found_values) {
             let cell = match output {
                 Output::Column(column) => found.row.cell(*column),

@@ -446,7 +446,11 @@ fn gather(registry: &LookupTable, ids: Option<&[Uuid]>) -> (Vec<Table>, Vec<Uuid
 }
 
 /// One table's snapshot, mapped. Pure, with no clock of its own.
-fn map_table(now: DateTime<FixedOffset>, meta: &Meta, status: &TableStatus) -> LookupTableStatus {
+pub fn map_table(
+    now: DateTime<FixedOffset>,
+    meta: &Meta,
+    status: &TableStatus,
+) -> LookupTableStatus {
     let processors = meta.metrics.processor_snapshots();
     LookupTableStatus {
         id: status.id,

@@ -489,6 +489,7 @@ impl PeerSession<'_> {
         }
         let vrf = SmolStr::new_static(cfg::bgp::GLOBAL_VRF);
         let kept = self.c.config().keeps_vrf(&vrf);
+        self.w.families(&vrf, open.families, [false; 2]);
         if kept {
             self.c.routers().note_vrf(router, &vrf);
         }

@@ -58,6 +58,77 @@ fn unforwarded(item: &config::item::Item) -> ListenerItemUnforwarded {
     }
 }
 
+/// `None` means forward to the owner. The other actions are all local.
+pub fn listener_action(
+    item: &config::item::Item,
+    owner: Option<Uuid>,
+    node_id: Option<Uuid>,
+    local_only: bool,
+) -> Option<ListenerItemUnforwarded> {
+    if monitored_by_us(owner, node_id) {
+        Some(ListenerItemUnforwarded::Process)
+    } else {
+        local_only.then(|| unforwarded(item))
+    }
+}
+
+// When forwarding is off, the listener cache can resolve a preassigned
+// record even if its item is not in this node's inventory.
+fn seeded_fallback<'a>(
+    id: &Uuid,
+    listeners: &'a cache::listener::Listener,
+    items: &cache::item::Item,
+    node_id: Option<Uuid>,
+) -> Option<&'a cache::listener::ItemData> {
+    let data = listeners.get_item(id)?;
+    (!monitored_by_us(data.monitored_by, node_id) || items.get(id).is_none()).then_some(data)
+}
+
+pub struct SeededItem {
+    pub id: Uuid,
+    pub item: Option<Arc<config::item::Item>>,
+    pub owner: Option<Uuid>,
+    pub action: ListenerItemUnforwarded,
+}
+
+/// Resolve a single synthetic record using the same resource IDs as ingestion,
+/// without creating unowned stats or counting a received record.
+pub fn inspect_seeded_item(
+    pl: &payload::Payload,
+    cache: &cache::Cache,
+    node_id: Option<Uuid>,
+    local_only: bool,
+) -> Result<Option<SeededItem>> {
+    anyhow::ensure!(pl.num_rows() == 1, "expected a single record");
+    let mut seed = [None];
+    seed_existing_item_ids(pl, &item_id_resource_build_map(pl)?, &mut seed)?;
+    let [Some(Annotate::ItemId(id))] = seed else {
+        return Ok(None);
+    };
+    let listeners = cache.listener.read();
+    let items = cache.item.read();
+    if local_only && let Some(data) = seeded_fallback(&id, &listeners, &items, node_id) {
+        return Ok(Some(SeededItem {
+            id,
+            item: Some(data.item.clone()),
+            owner: data.monitored_by,
+            action: listener_action(&data.item, data.monitored_by, node_id, true)
+                .unwrap_or_default(),
+        }));
+    }
+    let item = items.get(&id).cloned();
+    Ok(Some(SeededItem {
+        id,
+        owner: listeners.get_item(&id).and_then(|data| data.monitored_by),
+        action: if item.is_some() {
+            ListenerItemUnforwarded::Process
+        } else {
+            ListenerItemUnforwarded::Passthrough
+        },
+        item,
+    }))
+}
+
 /// Count `rows` received for `item` and log what that caused: a state change,
 /// and the `item received` summary on the first rows of an activity bucket.
 ///
@@ -107,6 +178,34 @@ struct Complete {
     item: Arc<config::item::Item>,
 }
 
+/// Shared with the read-only inspector. Do not run ingestion bookkeeping for
+/// synthetic records.
+pub fn match_mask(
+    pl: &payload::Payload,
+    strategy: &config::item::ListenerItemMatchStrategy,
+    endpoint_ip: Option<IpAddr>,
+) -> Result<BooleanArray> {
+    use config::item::ListenerItemMatchStrategy::*;
+    let mut set = FxHashSet::default();
+    match strategy {
+        None => return Ok(BooleanArray::from(vec![true; pl.num_rows()])),
+        EndpointSourceIp => {
+            if let Some(ip) = endpoint_ip {
+                match_by_ip(pl, ip, &mut set)?
+            } else {
+                return Ok(BooleanArray::from(vec![false; pl.num_rows()]));
+            }
+        }
+        SourceIps(ips) => {
+            for ip in ips {
+                match_by_ip(pl, *ip, &mut set)?
+            }
+        }
+        AttributeMatch(filter) => return attribute_filter_mask(pl, filter),
+    }
+    get_mask_by_id(pl, AttrLocation::Record, &set)
+}
+
 pub fn item_listener_annotate(
     pl: &payload::Payload,
     conf: Option<&config::listener::Listener>,
@@ -147,32 +246,23 @@ pub fn item_listener_annotate(
             if item_annotates.iter().all(Option::is_some) {
                 break;
             }
-            let masks = match &item_conf.match_strategy {
-                config::item::ListenerItemMatchStrategy::None => {
-                    BooleanArray::from(vec![true; item_annotates.len()])
-                }
-                config::item::ListenerItemMatchStrategy::EndpointSourceIp => {
-                    let Some(ep_id) = &item.item.endpoint_id else {
-                        continue;
-                    };
-                    let Some(ip) = lis_read.get_endpoint_ip(ep_id) else {
-                        continue;
-                    };
-                    let mut set = FxHashSet::default();
-                    match_by_ip(pl, *ip, &mut set)?;
-                    get_mask_by_id(pl, AttrLocation::Record, &set)?
-                }
-                config::item::ListenerItemMatchStrategy::SourceIps(ips) => {
-                    let mut set = FxHashSet::default();
-                    for ip in ips {
-                        match_by_ip(pl, *ip, &mut set)?;
-                    }
-                    get_mask_by_id(pl, AttrLocation::Record, &set)?
-                }
-                config::item::ListenerItemMatchStrategy::AttributeMatch(filter) => {
-                    attribute_filter_mask(pl, filter)?
-                }
+            let ip = if matches!(
+                item_conf.match_strategy,
+                config::item::ListenerItemMatchStrategy::EndpointSourceIp
+            ) {
+                let Some(ip) = item
+                    .item
+                    .endpoint_id
+                    .as_ref()
+                    .and_then(|id| lis_read.get_endpoint_ip(id))
+                else {
+                    continue;
+                };
+                Some(*ip)
+            } else {
+                None
             };
+            let masks = match_mask(pl, &item_conf.match_strategy, ip)?;
             for (i, mask) in masks.iter().enumerate() {
                 if item_annotates[i].is_none() && mask == Some(true) {
                     item_annotates[i] = Some(Annotate::ItemData(item.clone()));
@@ -210,10 +300,7 @@ pub fn item_listener_annotate(
         let resolved: FxHashMap<Uuid, &cache::listener::ItemData> = existing_item_resource_map
             .item_to_parent_id
             .keys()
-            .filter_map(|id| Some((*id, lis_read.get_item(id)?)))
-            .filter(|(id, data)| {
-                !monitored_by_us(data.monitored_by, node_id) || item_read.get(id).is_none()
-            })
+            .filter_map(|id| Some((*id, seeded_fallback(id, &lis_read, &item_read, node_id)?)))
             .collect();
         if !resolved.is_empty() {
             for annotate in item_annotates.iter_mut() {
@@ -259,9 +346,8 @@ pub fn item_listener_annotate(
                     })))
                 }
                 Some(Annotate::ItemData(data))
-                    if monitored_by_us(data.monitored_by, node_id)
-                        || (local_only
-                            && unforwarded(&data.item) == ListenerItemUnforwarded::Process) =>
+                    if listener_action(&data.item, data.monitored_by, node_id, local_only)
+                        == Some(ListenerItemUnforwarded::Process) =>
                 {
                     // The host, endpoint and item caches hold what this node
                     // monitors, so for another node's host they miss: the row
