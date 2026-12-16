@@ -11,7 +11,10 @@ import { useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
 
 import appHelper from '@/app/helpers/app.helper'
+import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
+import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
+import AppModalBulkStatus from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ListenerFilterSidebar, {
@@ -21,6 +24,7 @@ import ModalDetail from '@/components/configuration/listener/ModalDetail.vue'
 import ModalListenerForm from '@/components/configuration/listener/ModalForm.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
+import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useListenerStore } from '@/stores/listeners.store'
 import { FormMode } from '@@/shared/types/app.type'
@@ -63,6 +67,46 @@ const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as str
 const { listenerModalShow } = storeToRefs(listenersStore)
 
 const showModalDetail = ref<boolean>(false)
+
+const getListenerKey = (listener: IListener) =>
+	makeClusterCompositeKey(listener.listener_id, listener.cluster_url)
+
+const {
+	selectedItems: selectedListeners,
+	effectiveSelectedCount,
+	showSelectAllButton,
+	selectionScopeLabel,
+	clearSelection,
+	selectAll: onSelectAllPages,
+	onUpdateSelected,
+	syncWithCurrentItems,
+	removeKey: removeSelectedListenerKey,
+	showBulkStatusModal,
+	bulkActionLoading,
+	bulkStatusProgressText,
+	refetchAndClampPage: refetchListenersAndClampPage,
+	onConfirmBulkStatus,
+	onBulkDelete
+} = useTableBulkActions<IListener>({
+	items: () => listenersStore.listeners,
+	totalRecords: () => listenersStore.pagination.totalRecords,
+	getKey: getListenerKey,
+	fetchAllMatching: () => listenersStore.fetchAllMatchingListeners(getClusterUrls()),
+	singularLabel: 'listener',
+	pluralLabel: 'listeners',
+	updateStatus: (targets, status, onProgress) =>
+		listenersStore.bulkUpdateListenerStatus(targets, status, onProgress),
+	deleteItems: (targets, onProgress) => listenersStore.bulkDeleteListeners(targets, onProgress),
+	paginationClamp: {
+		fetchPage: () => listenersStore.fetchListeners(getClusterUrls()),
+		hasError: () => Boolean(listenersStore.error),
+		pagination: listenersStore.pagination,
+		setOffset: (offset) => {
+			listenersStore.filter.offset = offset
+		},
+		syncUrl
+	}
+})
 
 const headerTable = [
 	{
@@ -128,11 +172,14 @@ function toggleModalDelete(listener: IListener | null = null) {
 		confirmVariant: 'destructive',
 		onConfirm: async () => {
 			const clusterUrl = listener.cluster_url
-			await listenersStore.deleteListener(
+			const targetKey = getListenerKey(listener)
+			const res = await listenersStore.deleteListener(
 				listener.listener_id ?? '',
 				clusterUrl ? [clusterUrl] : undefined
 			)
-			listenersStore.fetchListeners(getClusterUrls())
+			if (!res?.success) return
+			removeSelectedListenerKey(targetKey)
+			await refetchListenersAndClampPage()
 		}
 	})
 }
@@ -163,6 +210,7 @@ let lastFetchedName = listenersStore.filter.name ?? ''
 
 function onFilter() {
 	lastFetchedName = (listenersStore.filter.name ?? '').trim()
+	clearSelection()
 	listenersStore.pagination.currentPage = 1
 	listenersStore.filter.offset = 0
 	syncUrl()
@@ -213,6 +261,7 @@ function applyRouteState(parsed: ReturnType<typeof listenerUrlSync.readFromRoute
 }
 
 listenerUrlSync.watchExternalRouteChange((parsed) => {
+	clearSelection()
 	applyRouteState(parsed)
 	filterSidebarRef.value?.syncFromApplied()
 	listenersStore.fetchListeners(getClusterUrls())
@@ -229,15 +278,20 @@ watchDebounced(
 		const normalized = (newName ?? '').trim()
 		if (normalized === lastFetchedName) return
 		lastFetchedName = normalized
-		listenersStore.pagination.currentPage = 1
-		listenersStore.filter.offset = 0
-		syncUrl()
-		listenersStore.fetchListeners(getClusterUrls())
+		onFilter()
 	},
 	{
 		debounce: 500
 	}
 )
+
+listenersStore.$onAction((context) => {
+	if (context.name === 'fetchListeners') {
+		context.after(() => {
+			syncWithCurrentItems()
+		})
+	}
+})
 </script>
 
 <template>
@@ -286,6 +340,22 @@ watchDebounced(
 			</UiButton>
 		</div>
 
+		<AppBulkActionBar
+			v-if="effectiveSelectedCount > 0"
+			:selected-count="effectiveSelectedCount"
+			:total-count="listenersStore.pagination.totalRecords"
+			:show-select-all="showSelectAllButton"
+			:scope-label="selectionScopeLabel"
+			:loading="bulkActionLoading"
+			singular-label="listener"
+			plural-label="listeners"
+			test-id="listener-bulk-action-bar"
+			@select-all="onSelectAllPages"
+			@unselect-all="clearSelection"
+			@update-status="showBulkStatusModal = true"
+			@delete="onBulkDelete"
+		/>
+
 		<div class="w-full flex flex-row gap-4 items-start lg:items-stretch flex-1 lg:min-h-0">
 			<ListenerFilterSidebar
 				ref="filterSidebarRef"
@@ -305,8 +375,12 @@ watchDebounced(
 					:loading="listenersStore.loading.table"
 					:has-error="Boolean(listenersStore.error)"
 					:pagination="listenersStore.pagination"
+					:selected="selectedListeners"
+					:selection-key="getListenerKey"
+					use-selection
 					:sort-key="listenersStore.filter.order_by ?? null"
 					:sort-order="listenersStore.filter.order_dir ?? null"
+					@update:selected="onUpdateSelected"
 					@update:page="onChangePage"
 					@update:sort="onSort"
 				>
@@ -416,6 +490,19 @@ watchDebounced(
 		:show-modal="showModalDetail"
 		:listener="listenersStore.currentListener ?? null"
 		@dismiss="toggleModalDetail(null)"
+	/>
+
+	<AppModalBulkStatus
+		:show-modal="showBulkStatusModal"
+		:selected-count="effectiveSelectedCount"
+		:loading="bulkActionLoading"
+		:progress-text="bulkStatusProgressText"
+		title="Update Listener Status"
+		singular-label="listener"
+		plural-label="listeners"
+		radio-name="bulk_listener_status"
+		@dismiss="showBulkStatusModal = false"
+		@confirm="onConfirmBulkStatus"
 	/>
 </template>
 

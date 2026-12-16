@@ -2,7 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { AxiosRequestConfig } from 'axios'
+import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
 import type {
+	IBulkListenerBffResponse,
+	IBulkListenerDeleteRequest,
+	IBulkListenerStatusRequest,
 	IListenerForm,
 	IListenerListParams,
 	IListenerListResponse,
@@ -15,11 +20,13 @@ const listenerApi = {
 
 	async getListeners(
 		query?: IListenerListParams,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<IListenerListResponse | undefined> {
 		return httpService.get(
 			this.path,
 			{
+				...config,
 				params: query ?? {}
 			},
 			clusterURLs
@@ -50,6 +57,26 @@ const listenerApi = {
 		} catch (error: any) {
 			throw new Error(error.message || 'Failed to delete listener')
 		}
+	},
+
+	async bulkUpdateListenerStatus(
+		payload: IBulkListenerStatusRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkListenerBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-status`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
+	},
+
+	async bulkDeleteListeners(
+		payload: IBulkListenerDeleteRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkListenerBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-delete`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
 	}
 }
 
