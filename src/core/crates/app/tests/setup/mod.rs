@@ -9,6 +9,7 @@ pub mod api;
 pub mod kafka;
 pub mod otlp;
 pub mod patrolli;
+pub mod ports;
 mod upstream;
 
 use ::patrolli::db::Pool;

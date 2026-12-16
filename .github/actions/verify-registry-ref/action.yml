@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 PT Bangunindo Teknusa Jaya
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Verify Patrolli registry reference
+description: Resolve a published image or BuildKit cache attested by CI on main.
+inputs:
+  component:
+    description: Directory under src and suffix of the patrolli- image name.
+    required: true
+  cache-tag:
+    description: BuildKit cache tag. Omit to resolve the checked-out component's tree image.
+    default: ""
+outputs:
+  ref:
+    description: Verified image by digest, or empty if unavailable or untrusted.
+    value: ${{ steps.verify.outputs.ref }}
+  cache-from:
+    description: Buildx cache import, or empty to build cold.
+    value: ${{ steps.verify.outputs.cache-from }}
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        COMPONENT: ${{ inputs.component }}
+        CACHE_TAG: ${{ inputs.cache-tag }}
+      run: |
+        image="ghcr.io/bangunindo/patrolli-$COMPONENT"
+        tag="$CACHE_TAG"
+        if [[ -z "$tag" ]]; then
+          tag="tree-$(git rev-parse "HEAD:src/$COMPONENT")"
+        fi
+        # Branches can move the tag. Verify and consume the same immutable digest.
+        if ! manifest="$(docker buildx imagetools inspect "$image:$tag" --format '{{json .Manifest}}')" ||
+           ! digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$manifest")"; then
+          echo "$image:$tag unavailable; building from source"
+          exit 0
+        fi
+        ref="$image@$digest"
+        if ! gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yaml" \
+          --source-ref refs/heads/main --deny-self-hosted-runners >/dev/null; then
+          echo "::warning::Could not verify $ref; ignoring $tag"
+          exit 0
+        fi
+        if [[ -n "$CACHE_TAG" ]]; then
+          echo "cache-from=type=registry,ref=$ref" >> "$GITHUB_OUTPUT"
+        else
+          # A different tree's main image would also have a valid attestation.
+          if ! revision="$(jq -er '.annotations["org.opencontainers.image.revision"] | select(test("^[0-9a-f]{40}$"))' <<< "$manifest")" ||
+             ! tree="$(gh api "repos/$GITHUB_REPOSITORY/contents/src?ref=$revision" |
+               jq -er --arg name "$COMPONENT" '.[] | select(.name == $name) | .sha')" ||
+             [[ "tree-$tree" != "$tag" ]]; then
+            echo "::warning::Could not confirm $ref was built from $tag; building from source"
+            exit 0
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+        fi

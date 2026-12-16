@@ -10,9 +10,18 @@ description: >-
 inputs:
   toolchain:
     description: Rust toolchain version to install and make the default.
-    required: true
+    # Keep in sync with the build stage of src/core/Dockerfile.
+    default: "1.100.1"
   components:
     description: Comma-separated rustup components, e.g. "rustfmt,clippy".
+    required: false
+    default: ""
+  shared-key:
+    description: Share a Cargo cache between jobs building the same profile.
+    required: false
+    default: ""
+  save-if:
+    description: Whether to save the Cargo cache (defaults to pushes on main).
     required: false
     default: ""
 runs:
@@ -21,16 +30,21 @@ runs:
     - name: Free disk space
       shell: bash
       run: |
-        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
         df -h /
+        # Removing preinstalled SDKs can take longer than compiling the workspace.
+        if (( $(df --output=avail -k / | tail -1) < 30 * 1024 * 1024 )); then
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+        fi
     - name: Install build dependencies
       shell: bash
       run: |
         sudo apt-get update
         # libcurl4-openssl-dev: librdkafka 2.12 includes <curl/curl.h> even
         # without curl (an #ifdef on an always-defined macro); headers only.
+        extra=()
+        if [[ -n "${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS:-}" ]]; then extra+=(lld); fi
         sudo apt-get install -y --no-install-recommends \
-          cmake libclang-dev libsasl2-dev libcurl4-openssl-dev protobuf-compiler libunwind-dev
+          cmake libclang-dev libsasl2-dev libcurl4-openssl-dev protobuf-compiler libunwind-dev "${extra[@]}"
     - name: Install Rust ${{ inputs.toolchain }}
       shell: bash
       env:
@@ -48,6 +62,9 @@ runs:
         rustup toolchain install "$TOOLCHAIN" --profile minimal "${args[@]}"
         rustup default "$TOOLCHAIN"
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      env:
+        RUST_VERSION: ${{ inputs.toolchain }}
       with:
         workspaces: src/core
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        shared-key: ${{ inputs.shared-key }}
+        save-if: ${{ inputs.save-if != '' && inputs.save-if || github.ref == 'refs/heads/main' }}
