@@ -12,7 +12,9 @@ import {
 	resolveClusterFromList,
 	resolvePipelineBuilderCluster,
 	resolveRecordCluster,
-	resolveValidCluster
+	resolveValidCluster,
+	makeClusterCompositeKey,
+	parseClusterCompositeKey
 } from '@/app/helpers/cluster.helper'
 
 describe('cluster.helper', () => {
@@ -166,6 +168,26 @@ describe('cluster.helper', () => {
 					availableClusters: []
 				})
 			).toBeNull()
+		})
+	})
+
+	describe('makeClusterCompositeKey & parseClusterCompositeKey', () => {
+		it('builds and parses composite keys with and without clusterUrl', () => {
+			expect(makeClusterCompositeKey('h-1', '/alpha')).toBe('/alpha::h-1')
+			expect(makeClusterCompositeKey('h-1')).toBe('::h-1')
+			expect(makeClusterCompositeKey('h-1', null)).toBe('::h-1')
+
+			expect(parseClusterCompositeKey('/alpha::h-1')).toEqual({
+				clusterUrl: '/alpha',
+				id: 'h-1'
+			})
+			expect(parseClusterCompositeKey('::h-1')).toEqual({
+				clusterUrl: undefined,
+				id: 'h-1'
+			})
+			expect(parseClusterCompositeKey('h-1')).toEqual({
+				id: 'h-1'
+			})
 		})
 	})
 })
