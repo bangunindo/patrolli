@@ -195,6 +195,7 @@ jobs:
           sbom: true
       - name: Extract exported cache digest
         id: exported-cache
+        continue-on-error: true
         env:
           MANIFEST: ${{ toJSON(fromJSON(steps.build.outputs.metadata)['cache.manifest']) }}
         run: |
@@ -204,11 +205,18 @@ jobs:
             | .digest | select(test("^sha256:[0-9a-f]{64}$"))
           ' <<< "$MANIFEST")"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - name: Attest registry cache
+        id: attest-cache
+        if: steps.exported-cache.outcome == 'success'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.GHCR_IMAGE }}
           subject-digest: ${{ steps.exported-cache.outputs.digest }}
           push-to-registry: true
+      - name: Warn if cache attestation failed
+        if: steps.exported-cache.outcome == 'failure' || steps.attest-cache.outcome == 'failure'
+        run: echo "::warning::Could not attest $GHCR_IMAGE:$CACHE_TAG; future builds may run cold"
       - name: Export digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
