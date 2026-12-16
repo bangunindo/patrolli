@@ -1343,3 +1343,102 @@ async fn every_config_change_logs_what_each_node_needs() -> Result<()> {
     );
     Ok(())
 }
+
+/// Regression for the MVCC write-skew between `UPDATE hosts SET monitored_by`
+/// (rebalancer) and concurrent child `INSERT`s (`host_endpoints`, `items`).
+/// Both commit orders must leave a `cluster_logs` upsert for the child on the
+/// assigned node.
+#[tokio::test]
+async fn concurrent_host_assignment_and_child_inserts_never_drop_logs() -> Result<()> {
+    setup::setup_logging();
+    let (_db, db_pool) = setup::setup_db().await;
+
+    let node = Uuid::now_v7();
+    {
+        let conn = db_pool.get().await?;
+        conn.execute(
+            "INSERT INTO cluster_nodes (node_id, name, op_status, last_heartbeat, metadata) \
+             VALUES ($1, 'n1', 1, now(), '{}')",
+            &[&node],
+        )
+        .await?;
+    }
+
+    for parent_first in [true, false] {
+        let host = Uuid::now_v7();
+        let host_tpl = Uuid::now_v7();
+        let endpoint = Uuid::now_v7();
+        let item = Uuid::now_v7();
+
+        {
+            let conn = db_pool.get().await?;
+            conn.batch_execute(&format!(
+                "DELETE FROM cluster_logs;
+                 INSERT INTO hosts (host_id, name, adm_status, last_updated)
+                     VALUES ('{host}', 'h', 1, now());
+                 INSERT INTO host_templates (host_template_id, host_id, template_id)
+                     VALUES ('{host_tpl}', '{host}', NULL);"
+            ))
+            .await?;
+        }
+
+        let mut c1 = db_pool.get().await?;
+        let mut c2 = db_pool.get().await?;
+
+        let assign_sql = format!(
+            "UPDATE hosts SET monitored_by = '{node}' WHERE host_id = '{host}' AND monitored_by IS NULL"
+        );
+        let child_sql = format!(
+            "INSERT INTO host_endpoints (endpoint_id, host_id, name, type, adm_status, last_updated, config)
+                 VALUES ('{endpoint}', '{host}', 'ep', 'snmp_v2c', 1, now(), '{{}}');
+             INSERT INTO items (item_id, host_template_id, endpoint_id, type, adm_status, name, schedule, timeout_ms, last_updated, config)
+                 VALUES ('{item}', '{host_tpl}', '{endpoint}', 'snmp', 1, 'it', '60', 5000, now(), '{{}}');"
+        );
+
+        let (first_sql, second_sql) = if parent_first {
+            (assign_sql, child_sql)
+        } else {
+            (child_sql, assign_sql)
+        };
+
+        // Tx1 runs its statement and holds its row lock open while Tx2 starts
+        // and blocks on the conflicting lock on `hosts`.
+        let tx1 = c1.transaction().await?;
+        tx1.batch_execute(&first_sql).await?;
+
+        let tx2_handle = tokio::spawn(async move {
+            let tx2 = c2.transaction().await?;
+            tx2.batch_execute(&second_sql).await?;
+            tx2.commit().await?;
+            anyhow::Ok(())
+        });
+
+        // Give Tx2 time to reach the row lock before Tx1 commits.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        tx1.commit().await?;
+        tx2_handle.await??;
+
+        let mut check_conn = db_pool.get().await?;
+        let check_tx = check_conn.transaction().await?;
+        let got = view(&check_tx, node).await?;
+        check_tx.rollback().await?;
+
+        assert_eq!(
+            got.get(&("host".to_string(), host)),
+            Some(&UPSERT),
+            "parent_first={parent_first}: missing host upsert in {got:?}"
+        );
+        assert_eq!(
+            got.get(&("host_endpoint".to_string(), endpoint)),
+            Some(&UPSERT),
+            "parent_first={parent_first}: missing host_endpoint upsert in {got:?}"
+        );
+        assert_eq!(
+            got.get(&("item".to_string(), item)),
+            Some(&UPSERT),
+            "parent_first={parent_first}: missing item upsert in {got:?}"
+        );
+    }
+
+    Ok(())
+}
