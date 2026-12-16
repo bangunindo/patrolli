@@ -161,7 +161,7 @@ async fn stats_loop(
     session: &VerifiedSession,
     comm: Arc<InterComm>,
     token_deadline: Instant,
-    mut socket: &mut WebSocket,
+    socket: &mut WebSocket,
 ) {
     let mut subscription = 0;
     let mut round_number = 0;
@@ -179,7 +179,7 @@ async fn stats_loop(
                         Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return Ok(()),
                         Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                         Some(Ok(_)) => {
-                            send(&mut socket, StatsMessage::Error {
+                            send(socket, StatsMessage::Error {
                                 code: "invalid_request", message: "Expected a text subscription request",
                             }).await?;
                             continue;
@@ -188,14 +188,14 @@ async fn stats_loop(
                     let request = match serde_json::from_str::<SubscriptionRequest>(&text) {
                         Ok(request) => request,
                         Err(_) => {
-                            send(&mut socket, StatsMessage::Error {
+                            send(socket, StatsMessage::Error {
                                 code: "invalid_request", message: "Expected item_ids containing UUIDs",
                             }).await?;
                             continue;
                         }
                     };
                     if request.item_ids.len() > MAX_ITEMS {
-                        send(&mut socket, StatsMessage::Error {
+                        send(socket, StatsMessage::Error {
                             code: "too_many_items", message: "At most 100 item_ids may be submitted",
                         }).await?;
                         continue;
@@ -204,7 +204,7 @@ async fn stats_loop(
                     subscription += 1;
                     round_number = 0;
                     item_ids = request.item_ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
-                    send(&mut socket, StatsMessage::Subscribed { subscription, item_ids: &item_ids }).await?;
+                    send(socket, StatsMessage::Subscribed { subscription, item_ids: &item_ids }).await?;
                     refresh.reset_immediately();
                 }
                 (current, answer) = async {
@@ -223,7 +223,7 @@ async fn stats_loop(
                                     continue;
                                 };
                                 if current.pending.remove(&item_id) {
-                                    send(&mut socket, StatsMessage::Available {
+                                    send(socket, StatsMessage::Available {
                                         subscription, round: round_number, item_id,
                                         stats: &ItemsStatsResponse::from(snapshot),
                                     }).await?;
@@ -234,14 +234,14 @@ async fn stats_loop(
                         Err(_) => {
                             for (item_id, snapshot) in current.merge.finish() {
                                 if current.pending.remove(&item_id) {
-                                    send(&mut socket, StatsMessage::Available {
+                                    send(socket, StatsMessage::Available {
                                         subscription, round: round_number, item_id,
                                         stats: &ItemsStatsResponse::from(snapshot),
                                     }).await?;
                                 }
                             }
                             for &item_id in &current.pending {
-                                send(&mut socket, StatsMessage::Unavailable {
+                                send(socket, StatsMessage::Unavailable {
                                     subscription, round: round_number, item_id,
                                 }).await?;
                             }
@@ -266,7 +266,7 @@ async fn stats_loop(
                         }
                         Err(_) => {
                             for &item_id in &item_ids {
-                                send(&mut socket, StatsMessage::Unavailable {
+                                send(socket, StatsMessage::Unavailable {
                                     subscription, round: round_number, item_id,
                                 }).await?;
                             }
