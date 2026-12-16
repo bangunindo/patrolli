@@ -492,7 +492,9 @@ describe('Hosts Bulk Actions & Selection Bar', () => {
 		expect(wrapper.find('[data-testid="host-bulk-action-bar"]').exists()).toBe(true)
 
 		// 1. Explicit failure preserves selection and skips refetch
-		const deleteSpy = vi.spyOn(store, 'deleteHost').mockResolvedValueOnce({ success: false } as any)
+		const deleteSpy = vi
+			.spyOn(store, 'deleteHost')
+			.mockResolvedValueOnce({ success: false } as any)
 		const callsBeforeFailedDelete = vi.mocked(hostsApi.getHosts).mock.calls.length
 		const deleteBtn = wrapper
 			.findAll('button, [role="menuitem"], .ui-dropdown-menu-item')
