@@ -277,7 +277,8 @@ describe('Configuration Bulk Actions (Endpoints, Listeners, Sinks, Templates)', 
 					UiDropdownMenuSeparator: { template: '<hr />' },
 					UiDropdownMenuItem: {
 						emits: ['click'],
-						template: '<button type="button" @click="$emit(\'click\')"><slot /></button>'
+						template:
+							'<button type="button" @click="$emit(\'click\')"><slot /></button>'
 					}
 				}
 			}
