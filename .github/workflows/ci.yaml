@@ -145,8 +145,11 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     env:
       GHCR_IMAGE: ghcr.io/bangunindo/patrolli-${{ matrix.image }}
+      CACHE_TAG: buildcache-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,13 +160,32 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Verify registry cache
+        id: cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Branches can move the tag. Verify and import the same immutable digest.
+          if ! digest="$(docker buildx imagetools inspect "$GHCR_IMAGE:$CACHE_TAG" \
+            --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')"; then
+            echo "Cache unavailable; building cold"
+            exit 0
+          fi
+          ref="$GHCR_IMAGE@$digest"
+          if gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yaml" \
+            --source-ref refs/heads/main --deny-self-hosted-runners >/dev/null; then
+            echo "from=type=registry,ref=$ref" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Cache verification failed; building cold"
+          fi
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: src/${{ matrix.image }}
           platforms: linux/${{ matrix.arch }}
-          cache-from: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache-${{ matrix.arch }}
-          cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache-${{ matrix.arch }},mode=max
+          cache-from: ${{ steps.cache.outputs.from }}
+          cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:${{ env.CACHE_TAG }},mode=max
           labels: |
             org.opencontainers.image.title=patrolli-${{ matrix.image }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -171,6 +193,22 @@ jobs:
           outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: mode=max
           sbom: true
+      - name: Extract exported cache digest
+        id: exported-cache
+        env:
+          MANIFEST: ${{ toJSON(fromJSON(steps.build.outputs.metadata)['cache.manifest']) }}
+        run: |
+          # Sign BuildKit's export result, never a fresh lookup of the mutable tag.
+          digest="$(jq -er '
+            if type == "string" then fromjson else . end
+            | .digest | select(test("^sha256:[0-9a-f]{64}$"))
+          ' <<< "$MANIFEST")"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.GHCR_IMAGE }}
+          subject-digest: ${{ steps.exported-cache.outputs.digest }}
+          push-to-registry: true
       - name: Export digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -223,12 +261,13 @@ jobs:
           sources=()
           for digest in *; do sources+=("$GHCR_IMAGE@sha256:$digest"); done
           docker buildx imagetools create -t "$GHCR_IMAGE:$TAG" \
+            --metadata-file "$RUNNER_TEMP/manifest.json" \
             --annotation "index:org.opencontainers.image.title=patrolli-$IMAGE" \
             --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
             --annotation "index:org.opencontainers.image.licenses=AGPL-3.0-only" \
             "${sources[@]}"
-          docker buildx imagetools inspect "$GHCR_IMAGE:$TAG"
-          digest="$(docker buildx imagetools inspect "$GHCR_IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)"
+          digest="$(jq -er '."containerimage.descriptor".digest' "$RUNNER_TEMP/manifest.json")"
+          docker buildx imagetools inspect "$GHCR_IMAGE@$digest"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
