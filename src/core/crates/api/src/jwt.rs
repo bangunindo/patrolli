@@ -108,13 +108,25 @@ pub struct Claims {
 /// provider account, which [`require_auth`] maps to a Patrolli user.
 #[derive(Debug)]
 pub enum VerifiedToken {
-    Local(AuthUser),
+    Local {
+        user: AuthUser,
+        expires_at: u64,
+    },
     Oidc {
+        expires_at: u64,
         subject: String,
         /// `None` when the claim is missing, or is an email the provider says is not
         /// verified. Either way it must not be used to link an account.
         username: Option<String>,
     },
+}
+
+/// Verified identity facts for stream rechecks; never stores the bearer token.
+#[derive(Debug, Clone)]
+pub(crate) struct VerifiedSession {
+    pub user_id: Uuid,
+    pub expires_at: u64,
+    pub oidc_subject: Option<String>,
 }
 
 /// Attached to the request by [`require_auth`].
@@ -199,6 +211,7 @@ impl Oidc {
             && (claims["email_verified"] == false || claims["email_verified"] == "false");
 
         Ok(VerifiedToken::Oidc {
+            expires_at: claims["exp"].as_u64().ok_or(Error::Malformed)?,
             username: read_claim_path(&claims, &self.username_claim_path)
                 .filter(|_| !unverified_email)
                 .map(str::to_string),
@@ -382,10 +395,13 @@ impl Jwt {
             jsonwebtoken::errors::Error::from(jsonwebtoken::errors::ErrorKind::InvalidSubject)
         })?;
 
-        Ok(VerifiedToken::Local(AuthUser {
-            user_id,
-            username: claims.preferred_username,
-        }))
+        Ok(VerifiedToken::Local {
+            user: AuthUser {
+                user_id,
+                username: claims.preferred_username,
+            },
+            expires_at: u64::try_from(claims.exp).unwrap_or_default(),
+        })
     }
 }
 
@@ -473,9 +489,13 @@ pub async fn require_auth(
     };
     let token = token.to_string();
 
-    let (user_id, oidc_subject) = match state.jwt.verify(&token).await {
-        Ok(VerifiedToken::Local(user)) => (user.user_id, None),
-        Ok(VerifiedToken::Oidc { subject, username }) => {
+    let (user_id, oidc_subject, expires_at) = match state.jwt.verify(&token).await {
+        Ok(VerifiedToken::Local { user, expires_at }) => (user.user_id, None, expires_at),
+        Ok(VerifiedToken::Oidc {
+            subject,
+            username,
+            expires_at,
+        }) => {
             // Missing or unverified username claim: `username_claim_path` does not fit
             // this provider, so the token can never be accepted.
             let Some(username) = username else {
@@ -494,7 +514,7 @@ pub async fn require_auth(
                 debug!("sso login matches no patrolli user");
                 return unauthorized("No Patrolli account exists for this login.");
             };
-            (row.get("user_id"), Some(subject))
+            (row.get("user_id"), Some(subject), expires_at)
         }
         Err(err) => {
             let chain = std::iter::successors(Some(&err as &dyn std::error::Error), |e| e.source())
@@ -544,6 +564,11 @@ pub async fn require_auth(
     // Fills the `user` field left empty by the request span, so every log line emitted
     // downstream of here is attributable.
     tracing::Span::current().record("user", tracing::field::display(&user.username));
+    request.extensions_mut().insert(VerifiedSession {
+        user_id,
+        expires_at,
+        oidc_subject,
+    });
     request.extensions_mut().insert(user);
     request.extensions_mut().insert(actor);
     next.run(request).await
@@ -678,12 +703,13 @@ mod tests {
         let user_id = Uuid::now_v7();
 
         let token = jwt.sign_access(user_id, "alice").unwrap();
-        let VerifiedToken::Local(user) = jwt.verify(&token).await.unwrap() else {
+        let VerifiedToken::Local { user, expires_at } = jwt.verify(&token).await.unwrap() else {
             panic!("a locally issued token must produce a local user");
         };
 
         assert_eq!(user.user_id, user_id);
         assert_eq!(user.username, "alice");
+        assert!(expires_at > Utc::now().timestamp() as u64);
     }
 
     fn expired_seconds_ago(secs: i64) -> String {
@@ -798,7 +824,11 @@ mod oidc_tests {
 
     #[tokio::test]
     async fn an_oidc_token_maps_to_a_subject_and_username() {
-        let VerifiedToken::Oidc { subject, username } = oidc_with_key_cached()
+        let VerifiedToken::Oidc {
+            subject,
+            username,
+            expires_at,
+        } = oidc_with_key_cached()
             .verify(&token(ISSUER, Some("patrolli"), KID))
             .await
             .unwrap()
@@ -807,6 +837,7 @@ mod oidc_tests {
         };
         assert_eq!(subject, "9f1c7a10-0000-0000-0000-000000000001");
         assert_eq!(username.as_deref(), Some("oidcuser"));
+        assert!(expires_at > Utc::now().timestamp() as u64);
 
         // Still verified, but without a username it cannot link an account.
         let VerifiedToken::Oidc { username, .. } = oidc_with_key_cached()

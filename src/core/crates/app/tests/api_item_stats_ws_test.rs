@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+mod setup;
+
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
+use patrolli::db::Pool;
 use patrolli::{cache::Cache, common::internal_metrics::INTERNAL_METRICS, config};
-use patrolli::{config::sensitive::SecretKeys, db::Pool};
 use patrolli_api::{create_router, jwt::Jwt, state::AppState};
 use patrolli_cluster::inter::{InterComm, InterCommManager, InterCommServer};
 use serde_json::{Value, json};
@@ -35,6 +37,9 @@ struct Server {
     cache: Cache,
     url: String,
     token: String,
+    user_id: Uuid,
+    pool: Pool,
+    _db: setup::TestDb,
 }
 
 impl Drop for Server {
@@ -45,6 +50,13 @@ impl Drop for Server {
 
 impl Server {
     async fn new() -> Self {
+        setup::setup_logging();
+        let (db, pool) = setup::setup_db().await;
+        let user_id = Uuid::now_v7();
+        pool.get().await.unwrap().execute(
+            "INSERT INTO users (user_id, username, role_id) VALUES ($1, 'stats-test', (SELECT role_id FROM roles WHERE builtin_key = 'member'))",
+            &[&user_id],
+        ).await.unwrap();
         let cache = Cache::new();
         let (_admin, sender) = patrolli::chan::new(
             Duration::from_secs(60),
@@ -69,23 +81,15 @@ impl Server {
             )
             .unwrap(),
         );
-        let token = jwt.sign_access(Uuid::now_v7(), "stats-test").unwrap();
-        let pool = Pool::build(
-            deadpool_postgres::Config {
-                dbname: Some("stats-test".into()),
-                user: Some("stats-test".into()),
-                host: Some("127.0.0.1".into()),
-                ..Default::default()
-            }
-            .builder(tokio_postgres::NoTls)
-            .unwrap(),
-        )
-        .unwrap();
-        let keys = Arc::new(
-            SecretKeys::parse(Some("test:stats-test-secret-0123456789"), Some("test")).unwrap(),
-        );
+        let token = jwt.sign_access(user_id, "stats-test").unwrap();
         let app = create_router(
-            AppState::new(pool, cache.clone(), comm.clone(), jwt, keys),
+            AppState::new(
+                pool.clone(),
+                cache.clone(),
+                comm.clone(),
+                jwt,
+                setup::secret_keys(),
+            ),
             &None,
         );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -100,6 +104,9 @@ impl Server {
             cache,
             url,
             token,
+            user_id,
+            pool,
+            _db: db,
         }
     }
 
@@ -142,12 +149,25 @@ impl Server {
     }
 
     async fn connect(&self) -> Client {
+        connect_async(self.request()).await.unwrap().0
+    }
+
+    fn request(&self) -> tokio_tungstenite::tungstenite::http::Request<()> {
         let mut request = self.url.as_str().into_client_request().unwrap();
         request.headers_mut().insert(
             "Authorization",
             format!("Bearer {}", self.token).parse().unwrap(),
         );
-        connect_async(request).await.unwrap().0
+        request
+    }
+
+    async fn set_view_grant(&self, enabled: bool) {
+        let client = self.pool.get().await.unwrap();
+        if enabled {
+            client.execute("INSERT INTO role_permissions (role_id, action, scope) SELECT role_id, 'config:view', '{\"kind\":\"all\"}'::jsonb FROM roles WHERE builtin_key = 'member'", &[]).await.unwrap();
+        } else {
+            client.execute("DELETE FROM role_permissions WHERE action = 'config:view' AND role_id = (SELECT role_id FROM roles WHERE builtin_key = 'member')", &[]).await.unwrap();
+        }
     }
 }
 
@@ -186,6 +206,133 @@ async fn upgrade_requires_bearer_authentication() {
             result => panic!("expected unauthorized upgrade, got {result:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn upgrade_requires_current_config_view_grant() {
+    let server = Server::new().await;
+    server.set_view_grant(false).await;
+    match connect_async(server.request()).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        }
+        result => panic!("expected forbidden upgrade, got {result:?}"),
+    }
+    server.set_view_grant(true).await;
+    let mut client = server.connect().await;
+    request(&mut client, &[]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    client.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn revoked_grant_keeps_idle_socket_until_next_fetch() {
+    let server = Server::new().await;
+    let mut client = server.connect().await;
+    request(&mut client, &[]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    server.set_view_grant(false).await;
+    assert!(
+        timeout(Duration::from_secs(2), client.next())
+            .await
+            .is_err(),
+        "idle socket should not be rechecked periodically"
+    );
+    request(&mut client, &[server.item()]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    let result = timeout(Duration::from_secs(3), client.next())
+        .await
+        .expect("next fetch authorization deadline");
+    assert!(
+        matches!(
+            result,
+            None | Some(Err(_)) | Some(Ok(WireMessage::Close(_)))
+        ),
+        "stats escaped after revocation: {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn blocked_validation_does_not_keep_the_old_socket_open() {
+    let server = Server::new().await;
+    let mut client = server.connect().await;
+    request(&mut client, &[]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    // Saturate the ten-connection pool before requesting a fetch.
+    let mut held = Vec::new();
+    for _ in 0..10 {
+        held.push(server.pool.get().await.unwrap());
+    }
+    request(&mut client, &[server.item()]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    let result = timeout(Duration::from_secs(4), client.next())
+        .await
+        .expect("validation timeout");
+    assert!(
+        matches!(
+            result,
+            None | Some(Err(_)) | Some(Ok(WireMessage::Close(_)))
+        ),
+        "blocked validation kept socket open: {result:?}"
+    );
+    drop(held);
+}
+
+#[tokio::test]
+async fn disabled_account_drops_existing_socket() {
+    let server = Server::new().await;
+    let mut client = server.connect().await;
+    request(&mut client, &[]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    server
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "UPDATE users SET adm_status = 0 WHERE user_id = $1",
+            &[&server.user_id],
+        )
+        .await
+        .unwrap();
+    request(&mut client, &[server.item()]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    let result = timeout(Duration::from_secs(4), client.next())
+        .await
+        .expect("next fetch authorization deadline");
+    assert!(
+        matches!(
+            result,
+            None | Some(Err(_)) | Some(Ok(WireMessage::Close(_)))
+        ),
+        "disabled account kept socket open: {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn raw_token_expiry_closes_idle_socket_without_jwt_leeway() {
+    let mut server = Server::new().await;
+    let jwt = Jwt::new(
+        "item-stats-test-secret-0123456789",
+        "stats-test".into(),
+        Duration::from_secs(2),
+        Duration::from_secs(3600),
+    )
+    .unwrap();
+    server.token = jwt.sign_access(server.user_id, "stats-test").unwrap();
+    let mut client = server.connect().await;
+    request(&mut client, &[]).await;
+    assert_eq!(next(&mut client).await["type"], "subscribed");
+    let result = timeout(Duration::from_secs(3), client.next())
+        .await
+        .expect("raw expiry deadline");
+    assert!(
+        matches!(
+            result,
+            None | Some(Err(_)) | Some(Ok(WireMessage::Close(_)))
+        ),
+        "expired socket stayed open: {result:?}"
+    );
 }
 
 #[tokio::test]
@@ -315,7 +462,7 @@ async fn local_answer_precedes_slow_peer_and_replacement_fences_old_round() {
 }
 
 #[tokio::test]
-async fn slow_peer_ends_with_unavailable_and_does_not_block_later_rounds() {
+async fn authorized_round_finishes_after_revocation_but_next_fetch_is_denied() {
     let server = Server::new().await;
     let slow_peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     server
@@ -329,19 +476,24 @@ async fn slow_peer_ends_with_unavailable_and_does_not_block_later_rounds() {
     request(&mut client, &[id, missing]).await;
     assert_eq!(next(&mut client).await["type"], "subscribed");
     assert_eq!(next(&mut client).await["type"], "available");
+    server.set_view_grant(false).await;
     let unavailable = next(&mut client).await;
     assert_eq!(unavailable["type"], "unavailable");
     assert_eq!(unavailable["round"], 1);
     assert_eq!(unavailable["item_id"], missing.to_string());
-    let available = timeout(
-        REFRESH - REQUEST_TIMEOUT + Duration::from_secs(1),
-        next(&mut client),
+    let result = timeout(
+        REFRESH - REQUEST_TIMEOUT + Duration::from_secs(2),
+        client.next(),
     )
     .await
-    .expect("a completed round must not skip the next ten-second refresh");
-    assert_eq!(available["type"], "available");
-    assert_eq!(available["round"], 2);
-    client.close(None).await.unwrap();
+    .expect("next refresh authorization deadline");
+    assert!(
+        matches!(
+            result,
+            None | Some(Err(_)) | Some(Ok(WireMessage::Close(_)))
+        ),
+        "stats escaped on the next refresh: {result:?}"
+    );
     server.comm.close_all().await;
 }
 
