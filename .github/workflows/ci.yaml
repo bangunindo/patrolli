@@ -157,6 +157,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: core
+        if: matrix.image == 'core'
+        uses: ./.github/actions/build-core-release
+      - name: Attest native release binary
+        if: matrix.image == 'core'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/core-binary/patrolli
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -173,6 +181,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: src/${{ matrix.image }}
+          build-contexts: ${{ steps.core.outputs.build-context }}
           platforms: linux/${{ matrix.arch }}
           cache-from: ${{ steps.cache.outputs.cache-from }}
           cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:${{ env.CACHE_TAG }},mode=max,ignore-error=true
