@@ -42,7 +42,7 @@ pub struct AssignUserRoleRequest {
         (status = 400, description = "Invalid input", body = ResponseError),
         (status = 403, description = "Forbidden", body = ResponseError),
         (status = 404, description = "User or role not found", body = ResponseError),
-        (status = 409, description = "Cannot demote the last enabled Superadmin", body = ResponseError),
+        (status = 409, description = "Cannot demote the last enabled Superadmin with a local password", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "users",

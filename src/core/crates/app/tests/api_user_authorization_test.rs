@@ -773,10 +773,14 @@ async fn role_assignment_checks_current_protection_destination_and_delegation() 
 async fn role_demotion_preserves_last_enabled_builtin_superadmin_and_no_op() {
     let h = Harness::start().await;
     let sa = h.user_with_role("sole-enabled", "superadmin").await;
+    h.set_local_password(&sa, "sole-password").await;
     let disabled = h.user_with_role("disabled-sa", "superadmin").await;
+    h.set_local_password(&disabled, "disabled-password").await;
     let equivalent_user = h.user("equivalent-user").await;
     let equivalent_role = custom_role(&h, "superadmin", "not-builtin-superadmin").await;
     assign_fixture_role(&h, &equivalent_user, equivalent_role).await;
+    h.set_local_password(&equivalent_user, "custom-password")
+        .await;
     h.pool
         .get()
         .await
@@ -801,6 +805,7 @@ async fn role_demotion_preserves_last_enabled_builtin_superadmin_and_no_op() {
     let (status, body) = put_role(&h, &sa, &disabled, member_role).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let other = h.user_with_role("other-enabled", "superadmin").await;
+    h.set_local_password(&other, "other-password").await;
     let (status, body) = put_role(&h, &sa, &sa, member_role).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["role_id"], member_role.to_string());

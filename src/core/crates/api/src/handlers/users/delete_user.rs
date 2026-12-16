@@ -35,7 +35,7 @@ type DeleteUserResponse = ();
         (status = 204, description = "User deleted", body = ResponseData<DeleteUserResponse>),
         (status = 403, description = "Forbidden", body = ResponseError),
         (status = 404, description = "User not found", body = ResponseError),
-        (status = 409, description = "Cannot delete the last enabled Superadmin", body = ResponseError),
+        (status = 409, description = "Cannot delete the last enabled Superadmin with a local password", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "users",

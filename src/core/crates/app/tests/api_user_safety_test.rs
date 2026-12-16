@@ -48,6 +48,45 @@ fn assert_conflict(status: StatusCode, body: &Value) {
 }
 
 #[tokio::test]
+async fn passwordless_superadmins_do_not_count_toward_recovery() {
+    let h = Harness::start().await;
+    let alice = h.user_with_role("alice", "superadmin").await;
+    h.set_local_password(&alice, "alice-password").await;
+    let roles = h
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT (SELECT role_id FROM roles WHERE builtin_key = 'superadmin'),
+                (SELECT role_id FROM roles WHERE builtin_key = 'member')",
+            &[],
+        )
+        .await
+        .unwrap();
+    let superadmin_role: uuid::Uuid = roles.get(0);
+    let member_role: uuid::Uuid = roles.get(1);
+
+    for (username, allow_sso) in [("passwordless", false), ("sso-only", true)] {
+        let (status, body) = send(h.request(Method::POST, "/api/v1/users", &alice).json(
+            &json!({"username": username, "role_id": superadmin_role, "allow_sso": allow_sso}),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+
+    for method in [Method::DELETE, Method::PATCH, Method::PUT] {
+        let (status, body) = send(removal(&h, &alice, method, member_role)).await;
+        assert_conflict(status, &body);
+    }
+
+    let backup = h.user_with_role("backup", "superadmin").await;
+    h.set_local_password(&backup, "backup-password").await;
+    let (status, body) = send(removal(&h, &alice, Method::DELETE, member_role)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+#[tokio::test]
 async fn concurrent_removals_leave_one_enabled_superadmin() {
     for (left_method, right_method) in [
         (Method::DELETE, Method::DELETE),
@@ -61,7 +100,9 @@ async fn concurrent_removals_leave_one_enabled_superadmin() {
         let alice = h.user("alice").await;
         let bob = h.user("bob").await;
         set_superadmin(&h, &alice).await;
+        h.set_local_password(&alice, "alice-password").await;
         set_superadmin(&h, &bob).await;
+        h.set_local_password(&bob, "bob-password").await;
 
         let member_role = h
             .pool
@@ -125,7 +166,7 @@ async fn concurrent_removals_leave_one_enabled_superadmin() {
         }
         let remaining: i64 = h.pool.get().await.unwrap()
             .query_one(
-                "SELECT count(*) FROM users u JOIN roles r USING (role_id) WHERE u.adm_status = 1 AND r.builtin_key = 'superadmin'",
+                "SELECT count(*) FROM users u JOIN roles r USING (role_id) WHERE u.adm_status = 1 AND r.builtin_key = 'superadmin' AND u.password_hash IS NOT NULL",
                 &[],
             )
             .await.unwrap().get(0);

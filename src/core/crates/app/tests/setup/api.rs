@@ -122,6 +122,19 @@ impl Harness {
         TestUser { user_id, token }
     }
 
+    pub async fn set_local_password(&self, user: &TestUser, password: &str) {
+        self.pool
+            .get()
+            .await
+            .expect("failed to get connection")
+            .execute(
+                "UPDATE users SET password_hash = crypt($2, gen_salt('bf', 4)) WHERE user_id = $1",
+                &[&user.user_id, &password],
+            )
+            .await
+            .expect("failed to set local password");
+    }
+
     pub fn unauthenticated_request(&self, method: Method, path: &str) -> RequestBuilder {
         self.http
             .request(method, format!("{}{}", self.base_url, path))

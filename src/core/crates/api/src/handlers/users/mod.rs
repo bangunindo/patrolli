@@ -112,17 +112,18 @@ async fn protect_last_enabled_superadmin(
         )
         .and_where(Expr::col((Users::Table, Users::AdmStatus)).eq(AdmStatus::Enabled as i16))
         .and_where(Expr::col((Roles::Table, Roles::BuiltinKey)).eq("superadmin"))
+        .and_where(Expr::col((Users::Table, Users::PasswordHash)).is_not_null())
         .limit(2)
         .build_postgres(PostgresQueryBuilder);
-    let enabled = tx
+    let recovery_accounts = tx
         .query(&sql, &values.as_params())
         .await
-        .ctx("list enabled superadmins")?;
-    if enabled.len() == 1 && enabled[0].get::<_, uuid::Uuid>(0) == user_id {
+        .ctx("list enabled superadmins with local passwords")?;
+    if recovery_accounts.len() == 1 && recovery_accounts[0].get::<_, uuid::Uuid>(0) == user_id {
         return Err(ResponseError::from_status(StatusCode::CONFLICT)
             .with_title("Last enabled Superadmin")
             .with_detail(
-                "At least one enabled user with the builtin Superadmin role must remain.",
+                "At least one enabled user with the builtin Superadmin role and a local password must remain.",
             ));
     }
     Ok(())

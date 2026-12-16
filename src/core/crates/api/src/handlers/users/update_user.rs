@@ -69,7 +69,7 @@ pub struct UpdateUserResponse(pub UserResponse);
         (status = 400, description = "Validation error", body = ResponseError),
         (status = 404, description = "User not found", body = ResponseError),
         (status = 403, description = "Forbidden", body = ResponseError),
-        (status = 409, description = "Username already exists or user is the last enabled Superadmin", body = ResponseError),
+        (status = 409, description = "Username already exists or cannot disable the last enabled Superadmin with a local password", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "users",

@@ -5625,7 +5625,7 @@
             }
           },
           "409": {
-            "description": "Cannot delete the last enabled Superadmin",
+            "description": "Cannot delete the last enabled Superadmin with a local password",
             "content": {
               "application/json": {
                 "schema": {
@@ -5723,7 +5723,7 @@
             }
           },
           "409": {
-            "description": "Username already exists or user is the last enabled Superadmin",
+            "description": "Username already exists or cannot disable the last enabled Superadmin with a local password",
             "content": {
               "application/json": {
                 "schema": {
@@ -5821,7 +5821,7 @@
             }
           },
           "409": {
-            "description": "Cannot demote the last enabled Superadmin",
+            "description": "Cannot demote the last enabled Superadmin with a local password",
             "content": {
               "application/json": {
                 "schema": {
