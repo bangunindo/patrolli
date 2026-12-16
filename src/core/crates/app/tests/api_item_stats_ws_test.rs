@@ -361,6 +361,20 @@ async fn peer_that_kept(item: &config::item::Item, rows: u64) -> (String, DropGu
         .unowned_stats();
     stats.record_ingest(patrolli::common::now().timestamp_millis(), rows);
 
+    if matches!(&item.config, config::item::Config::Listener(c) if c.ip_stats.is_some()) {
+        let mut batch = patrolli::cache::item::ip_stats::Batch::default();
+        for _ in 0..rows {
+            batch.add(Some("192.0.2.1".parse().unwrap()));
+        }
+        batch.add(None);
+        stats.record_ips(
+            item,
+            None,
+            patrolli::common::now().timestamp_millis(),
+            &batch,
+        );
+    }
+
     let token = CancellationToken::new();
     let (_admin, sender) = patrolli::chan::new(
         Duration::from_secs(60),
@@ -387,6 +401,41 @@ async fn peer_that_kept(item: &config::item::Item, rows: u64) -> (String, DropGu
             .unwrap();
     });
     (addr, token.drop_guard())
+}
+
+#[tokio::test]
+async fn ip_stats_merge_owned_and_unowned_records_and_report_unreachable_nodes() {
+    let server = Server::new().await;
+    let mut item = server.listener_item(3);
+    let config::item::Config::Listener(c) = &mut item.config else {
+        unreachable!()
+    };
+    c.ip_stats = Some(Default::default());
+    server.cache.item.write().insert(item.clone());
+    let stats = server.cache.item.read().stats(&item.id).unwrap();
+    let mut batch = patrolli::cache::item::ip_stats::Batch::default();
+    for ip in ["192.0.2.1", "192.0.2.1", "2001:db8::1"] {
+        batch.add(Some(ip.parse().unwrap()));
+    }
+    let first = patrolli::common::now().timestamp_millis() - 1000;
+    stats.record_ips(&item, None, first, &batch);
+    let (addr, _peer) = peer_that_kept(&item, 5).await;
+    server.comm.add(Uuid::now_v7(), addr).await.unwrap();
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = closed.local_addr().unwrap().to_string();
+    drop(closed);
+    let dead = Uuid::now_v7();
+    server.comm.add(dead, addr).await.unwrap();
+    let (snapshot, failed) = server.comm.item_ip_stats(item.id, REQUEST_TIMEOUT).await;
+    assert_eq!(failed, vec![dead]);
+    let snapshot = snapshot.unwrap();
+    assert_eq!(snapshot.total_records_without_ip, 1);
+    assert_eq!(snapshot.entries.len(), 2);
+    let e = snapshot.entries[&"192.0.2.1".parse().unwrap()];
+    assert_eq!(e.first_seen_ms, first);
+    assert!(e.last_seen_ms > first);
+    assert_eq!(e.total_records, 7);
+    server.comm.close_all().await;
 }
 
 /// A listener item is counted on every node that kept rows of it: its one

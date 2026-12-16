@@ -4,7 +4,7 @@
 
 use super::by_state::{self, ItemsByState};
 use super::execute_now::{self, ExecuteNowError};
-use super::item_stats;
+use super::{item_ip_stats, item_stats};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -28,8 +28,8 @@ use patrolli_proto::v1::inter_cluster_service_server::{
 };
 use patrolli_proto::v1::{
     CaptureMessage, CaptureRequest, ExecuteNowRequest, ExecuteNowResponse, ForwardAck,
-    ForwardStatus, ItemStatsRequest, ItemStatsResponse, ItemsByStateRequest, ItemsByStateResponse,
-    NodeIdentity, PayloadBatch, SignalType,
+    ForwardStatus, ItemIpStatsRequest, ItemIpStatsResponse, ItemStatsRequest, ItemStatsResponse,
+    ItemsByStateRequest, ItemsByStateResponse, NodeIdentity, PayloadBatch, SignalType,
 };
 use prost::Message;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -439,6 +439,32 @@ impl InterComm {
             listener_items,
             _guard: token.drop_guard(),
         })
+    }
+
+    /// Only merge complete node streams. A successful empty stream is normal:
+    /// the node forwards the item and has never counted a row of its own.
+    pub async fn item_ip_stats(
+        &self,
+        id: Uuid,
+        timeout: Duration,
+    ) -> (Option<patrolli::cache::item::ip_stats::Snapshot>, Vec<Uuid>) {
+        let mut peers = futures::stream::FuturesUnordered::new();
+        for client in self.clients.read().await.values() {
+            let node = client.node_id;
+            let fetch = item_ip_stats::peer(client.transport.clone(), client.bearer.clone(), id);
+            peers.push(async move { (node, tokio::time::timeout(timeout, fetch).await) });
+        }
+        let mut stats = item_ip_stats::local(&self.conf_cache, id);
+        let mut failed = Vec::new();
+        while let Some((node, result)) = peers.next().await {
+            match result {
+                Ok(Ok(Some(snapshot))) => stats.get_or_insert_default().merge(snapshot),
+                Ok(Ok(None)) => (),
+                _ => failed.push(node),
+            }
+        }
+        failed.sort_unstable();
+        (stats, failed)
     }
 
     /// Run a monitor item at once, on whichever node monitors it, and return
@@ -897,7 +923,7 @@ pub struct InterCommServer {
 
 impl InterCommServer {
     /// Build the inter-node gRPC service (`Hello`, `ForwardPayloads`,
-    /// `ProcessorCapture`, `GetItemStats`, `ExecuteNow`, `ListItemsByState`), enforcing bearer auth when `conf.bearer` is set and
+    /// `ProcessorCapture`, `GetItemStats`, `GetItemIpStats`, `ExecuteNow`, `ListItemsByState`), enforcing bearer auth when `conf.bearer` is set and
     /// accepting messages up to [`MAX_GRPC_MESSAGE_SIZE`]. The caller serves it
     /// via `tonic::transport::Server::builder().add_service(...)`. Also spawns
     /// the metrics reporter, which runs until `shutdown` (the same token that
@@ -1095,6 +1121,19 @@ impl InterClusterService for InterCommServer {
             }
         };
         Ok(Response::new(Box::pin(out)))
+    }
+
+    type GetItemIpStatsStream =
+        Pin<Box<dyn Stream<Item = Result<ItemIpStatsResponse, Status>> + Send>>;
+
+    async fn get_item_ip_stats(
+        &self,
+        request: Request<ItemIpStatsRequest>,
+    ) -> Result<Response<Self::GetItemIpStatsStream>, Status> {
+        let id = Uuid::from_slice(&request.into_inner().item_id)
+            .map_err(|_| Status::invalid_argument("invalid item_id"))?;
+        let stats = item_ip_stats::local(&self.conf_cache, id);
+        Ok(Response::new(Box::pin(item_ip_stats::chunks(stats))))
     }
 
     type GetItemStatsStream = Pin<Box<dyn Stream<Item = Result<ItemStatsResponse, Status>> + Send>>;
@@ -1327,6 +1366,7 @@ mod tests {
                 config::item::Config::Listener(config::item::Listener {
                     match_strategy: config::item::ListenerItemMatchStrategy::None,
                     expect_every: None,
+                    ip_stats: None,
                     unforwarded,
                 }),
             )

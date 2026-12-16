@@ -421,7 +421,17 @@ Every per-item event on both streams carries `host` (the name) next to `host_id`
 not hold it, so the caller hands it in from `cache::host`, and the field is left out when the host
 is not cached (a reload sweep of an item whose host left with it).
 
-Both item streams are exempt from the log throttle (`with_exempt_targets` in `build_throttle`),
+`patrolli::item_ip_check` (`cache::item::IP_CHECK_LOG_TARGET`) is an independent debug stream for
+listener items with `config.ip_stats`. One `item ip received` on each retained source IP's first
+batch per five-minute bucket, after aggregation and outside the tracker lock. Key by item, node,
+IP and `first_seen_unix_ms`; `total_records` is cumulative for that cache entry. Expiration and
+capacity eviction are silent; rediscovery starts a fresh entry even within the same bucket.
+An IP that goes quiet has no final event. `source.address` is the record attribute, not necessarily
+the socket peer. The bounded per-node LRU expires on ingest and IP reads. `GET /items/{item_id}/ip-stats`
+merges complete `GetItemIpStats` streams before filtering and paging, independently of bulk health
+snapshots. Neither TTL nor IP activity changes the item's `expect_every` policy.
+
+All three item streams are exempt from the log throttle (`with_exempt_targets` in `build_throttle`),
 for the log output and for export alike: every event is a fact of its own, so `item_id` in the
 signature would only evict the signatures being tracked, and out of it every item would share
 one bucket.
