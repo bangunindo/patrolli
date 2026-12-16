@@ -98,34 +98,32 @@ jobs:
           exit 1
       - name: Build test targets and pre-pull testcontainer images
         # Builds only this shard's targets (skipping benches/, which core-lint
-        # already checks via clippy --all-targets) while pre-pulling the shard's
-        # testcontainer images in the background.
+        # already checks via clippy --all-targets). On the e2e shard, pre-pulls
+        # testcontainer images in the background so pulls overlap compilation.
         env:
           SHARD: ${{ matrix.shard }}
         run: |
+          pull_pid=""
           if [[ "$SHARD" == "e2e" ]]; then
-            images=(
-              quay.io/frrouting/frr:10.7.1
-              jauderho/gobgp:v4.11.0@sha256:405fd42e342da394972c314f08c6b67a1e82d7782138c26806aab6356f9c8a6e
-              otel/opentelemetry-collector-contrib:0.156.0
-              ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.156.0
-            )
-          else
-            images=(
-              clickhouse/clickhouse-server:26.7.3.19
-              apache/kafka:4.3.1
-              redpandadata/redpanda:v26.2.3
-            )
+            printf '%s\n' \
+              quay.io/frrouting/frr:10.7.1 \
+              jauderho/gobgp:v4.11.0@sha256:405fd42e342da394972c314f08c6b67a1e82d7782138c26806aab6356f9c8a6e \
+              clickhouse/clickhouse-server:26.7.3.19 \
+              apache/kafka:4.3.1 \
+              redpandadata/redpanda:v26.2.3 \
+              otel/opentelemetry-collector-contrib:0.156.0 \
+              ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.156.0 \
+              | xargs -P4 -n1 sh -c 'docker pull -q "$1" || true' _ &
+            pull_pid=$!
+            trap 'kill "$pull_pid" 2>/dev/null || true' EXIT
           fi
-          printf '%s\n' "${images[@]}" \
-            | xargs -P4 -n1 sh -c 'docker pull -q "$1" || true' _ &
-          pull_pid=$!
-          trap 'kill "$pull_pid" 2>/dev/null || true' EXIT
           mapfile -t target_args < <(python3 ../../.github/run-core-tests.py list-args "$SHARD")
           cargo test --no-run --locked "${target_args[@]}" \
             --message-format=json-render-diagnostics > "$RUNNER_TEMP/targets.jsonl"
-          wait "$pull_pid" || true
-          trap - EXIT
+          if [[ -n "$pull_pid" ]]; then
+            wait "$pull_pid" || true
+            trap - EXIT
+          fi
       - name: Run tests
         env:
           PATROLLI_TEST_DATABASE_URL: postgres://patrolli:password@localhost:5432/patrolli

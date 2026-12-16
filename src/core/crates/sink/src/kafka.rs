@@ -168,7 +168,7 @@ pub struct Kafka {
 pub type KafkaSink = ExportSink<Kafka>;
 
 impl KafkaSink {
-    // `Worker::new` builds from a `Prepared` exporter; this is for tests/kafka_sink_test.rs.
+    // `Worker::new` builds from a `Prepared` exporter; this is for tests/kafka_sink_e2e.rs.
     #[allow(dead_code)]
     pub async fn new(
         sink_config: config::sink::Sink,

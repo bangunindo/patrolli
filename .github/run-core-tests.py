@@ -13,17 +13,19 @@ from pathlib import Path
 # Start the heaviest suites first (longest processing time first) so slow
 # binaries overlap from t=0 instead of creating tail latency at the end.
 HEAVY_ORDER = {
+    # e2e shard (longest first)
     "cluster_forwarder_e2e": 0,
     "config_propagation_e2e": 1,
-    "bgp_interop_e2e": 2,
-    "otel_e2e_test": 3,
-    "kafka_sink_test": 0,
-    "cluster_node_lock_test": 1,
-    "api_item_stats_ws_test": 2,
-    "clickhouse_insert_test": 3,
-    "api_pipelines_test": 4,
-    "cluster_config_watcher": 5,
-    "shutdown_test": 6,
+    "kafka_sink_e2e": 2,
+    "shutdown_e2e": 3,
+    "bgp_interop_e2e": 4,
+    "clickhouse_insert_e2e": 5,
+    "otel_e2e_test": 6,
+    # unit shard (longest first)
+    "cluster_node_lock_test": 0,
+    "api_item_stats_ws_test": 1,
+    "api_pipelines_test": 2,
+    "cluster_config_watcher": 3,
 }
 
 
