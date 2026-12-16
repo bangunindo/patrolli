@@ -6,20 +6,100 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
+import AppModalBulkStatus, { type IBulkStatusOption } from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
+import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUsersStore } from '@/stores/users.store'
 import appHelper from '@/app/helpers/app.helper'
+import { makeClusterCompositeKey, parseClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import { formatUtcDate } from '@/app/helpers/date.helper'
 import type { IUserRecord } from '@@/shared/types/user.type'
 import { storeToRefs } from 'pinia'
 
 const emit = defineEmits<{
 	paginate: [payload: { limit: number; offset: number; page: number }]
+	'sync-page': [payload: { limit: number; offset: number; page: number }]
 	sort: [payload: { key: string | null; order: 'asc' | 'desc' | null }]
 }>()
 
+const route = useRoute()
 const usersStore = useUsersStore()
 const { filteredUsers, loading, pagination } = storeToRefs(usersStore)
+
+const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
+const getUserKey = (user: IUserRecord) => makeClusterCompositeKey(user.user_id, user.cluster_url)
+
+const userBulkStatusOptions: IBulkStatusOption[] = [
+	{
+		value: 1,
+		label: 'Active',
+		description: 'Activate selected users',
+		dotClass: 'bg-emerald-500'
+	},
+	{
+		value: 0,
+		label: 'Inactive',
+		description: 'Deactivate selected users',
+		dotClass: 'bg-rose-500'
+	}
+]
+
+const {
+	selectedItems: selectedUsers,
+	effectiveSelectedCount,
+	showSelectAllButton,
+	selectionScopeLabel,
+	clearSelection,
+	selectAll: onSelectAllPages,
+	onUpdateSelected,
+	syncWithCurrentItems,
+	removeKey: removeSelectedUserKey,
+	removeKeysByPredicate: removeSelectedUserKeysByPredicate,
+	showBulkStatusModal,
+	bulkActionLoading,
+	bulkStatusProgressText,
+	onConfirmBulkStatus,
+	onBulkDelete
+} = useTableBulkActions<IUserRecord>({
+	items: () => filteredUsers.value,
+	totalRecords: () => pagination.value.totalRecords,
+	getKey: getUserKey,
+	fetchAllMatching: () => usersStore.fetchAllMatchingUsers(getClusterUrls()),
+	singularLabel: 'user',
+	pluralLabel: 'users',
+	updateStatus: (targets, status, onProgress) =>
+		usersStore.bulkUpdateUserStatus(targets, status, onProgress),
+	deleteItems: (targets, onProgress) => usersStore.bulkDeleteUsers(targets, onProgress),
+	onRefetch: refetchUsersAndClampPage
+})
+
+usersStore.$onAction((context) => {
+	if (context.name === 'fetchUsers') {
+		context.after(() => {
+			syncWithCurrentItems()
+		})
+	} else if (context.name === 'deleteUser') {
+		const [userId, clusterURLs] = context.args as [string, string[]?]
+		context.after((result) => {
+			if (
+				result === undefined ||
+				(typeof result === 'object' &&
+					result !== null &&
+					'success' in result &&
+					(result as { success?: boolean }).success === false)
+			) {
+				return
+			}
+			if (clusterURLs?.[0]) {
+				removeSelectedUserKey(makeClusterCompositeKey(userId, clusterURLs[0]))
+				return
+			}
+			removeSelectedUserKeysByPredicate((key) => parseClusterCompositeKey(key).id === userId)
+		})
+	}
+})
 
 const currentSortColumnKey = computed(() => {
 	if (usersStore.filter.order_by === 'username') return 'user'
@@ -118,21 +198,72 @@ const onDeactivate = (user: IUserRecord) => {
 const onDelete = (user: IUserRecord) => {
 	usersStore.toggleModalDelete(true, user, 'delete')
 }
+
+async function refetchUsersAndClampPage() {
+	await usersStore.fetchUsers(getClusterUrls())
+	if (
+		!usersStore.error &&
+		usersStore.users.length === 0 &&
+		usersStore.pagination.currentPage > 1
+	) {
+		const total = usersStore.pagination.totalRecords
+		const rows = Math.max(1, usersStore.pagination.rows)
+		const lastPage = total > 0 ? Math.max(1, Math.ceil(total / rows)) : 1
+		if (total > 0) {
+			emit('paginate', {
+				limit: rows,
+				offset: (lastPage - 1) * rows,
+				page: lastPage
+			})
+		} else {
+			usersStore.pagination.currentPage = 1
+			usersStore.filter.offset = 0
+			emit('sync-page', {
+				limit: rows,
+				offset: 0,
+				page: 1
+			})
+		}
+	}
+}
+
+defineExpose({
+	clearSelection
+})
 </script>
 
 <template>
-	<div class="flex flex-col lg:min-h-0">
+	<div class="flex flex-col gap-4 lg:min-h-0">
+		<AppBulkActionBar
+			v-if="effectiveSelectedCount > 0"
+			:selected-count="effectiveSelectedCount"
+			:total-count="pagination.totalRecords"
+			:show-select-all="showSelectAllButton"
+			:scope-label="selectionScopeLabel"
+			:loading="bulkActionLoading"
+			singular-label="user"
+			plural-label="users"
+			test-id="user-bulk-action-bar"
+			@select-all="onSelectAllPages"
+			@unselect-all="clearSelection"
+			@update-status="showBulkStatusModal = true"
+			@delete="onBulkDelete"
+		/>
+
 		<AppTable
 			:columns="columns"
 			:data="filteredUsers"
 			:loading="loading.table"
 			:has-error="Boolean(usersStore.error)"
-			:use-selection="false"
+			:selected="selectedUsers"
+			:selection-key="getUserKey"
+			:use-selection="true"
 			:use-action="true"
 			:pagination="pagination"
 			entity-label="users"
 			:sort-key="currentSortColumnKey"
 			:sort-order="usersStore.filter.order_dir ?? null"
+			@update:selected="onUpdateSelected"
 			@update:page="onPagination"
 			@update:sort="onSort"
 		>
@@ -270,5 +401,19 @@ const onDelete = (user: IUserRecord) => {
 				</div>
 			</template>
 		</AppTable>
+
+		<AppModalBulkStatus
+			:show-modal="showBulkStatusModal"
+			:selected-count="effectiveSelectedCount"
+			:loading="bulkActionLoading"
+			:progress-text="bulkStatusProgressText"
+			title="Update User Status"
+			singular-label="user"
+			plural-label="users"
+			radio-name="bulk_user_status"
+			:options="userBulkStatusOptions"
+			@dismiss="showBulkStatusModal = false"
+			@confirm="onConfirmBulkStatus"
+		/>
 	</div>
 </template>
