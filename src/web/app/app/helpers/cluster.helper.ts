@@ -112,3 +112,17 @@ export function resolvePipelineBuilderCluster(options: {
 
 	return resolveValidCluster(activeClusterUrl, availableClusters)
 }
+
+export function makeClusterCompositeKey(id: string, clusterUrl?: string | null): string {
+	return `${clusterUrl ?? ''}::${id}`
+}
+
+export function parseClusterCompositeKey(key: string): { clusterUrl?: string; id: string } {
+	const sepIdx = key.indexOf('::')
+	if (sepIdx === -1) {
+		return { id: key }
+	}
+	const clusterUrl = key.slice(0, sepIdx) || undefined
+	const id = key.slice(sepIdx + 2)
+	return { clusterUrl, id }
+}
