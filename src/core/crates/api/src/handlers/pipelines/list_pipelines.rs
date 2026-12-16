@@ -21,7 +21,7 @@ use patrolli::db::schema::{
 };
 use sea_query::extension::postgres::PgExpr;
 use sea_query::{
-    ColumnRef, Expr, ExprTrait, IntoColumnRef, PostgresQueryBuilder, Query as DbQuery,
+    ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, PostgresQueryBuilder, Query as DbQuery,
     QueryStatementBuilder,
 };
 use sea_query_postgres::PostgresBinder;
@@ -192,7 +192,10 @@ pub async fn list_pipelines(
             None,
             Box::new(
                 DbQuery::select()
-                    .expr(Expr::cust("COUNT(DISTINCT pipeline_node_sinks.sink_id)"))
+                    .expr(Func::count_distinct(Expr::col((
+                        PipelineNodeSinks::Table,
+                        PipelineNodeSinks::SinkId,
+                    ))))
                     .from(PipelineCanvases::Table)
                     .inner_join(
                         PipelineNodes::Table,
