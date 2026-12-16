@@ -9,7 +9,6 @@
 
 use parking_lot::Mutex;
 use std::io::{BufRead, BufReader, Read};
-use std::net::{TcpListener, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -146,19 +145,12 @@ fn read_lines(name: &str, pipe: impl Read + Send + 'static) -> Lines {
     lines
 }
 
-/// A TCP port nothing listens on right now. Another process can still take it
-/// before the caller binds it, which is rare enough for tests.
+/// A TCP port allocated from the cross-process file-backed test range.
 pub fn free_tcp_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|s| s.local_addr())
-        .expect("failed to find a free tcp port")
-        .port()
+    super::ports::free_tcp_port()
 }
 
-/// A UDP port nothing is bound to right now; see [`free_tcp_port`].
+/// A UDP port allocated from the cross-process file-backed test range.
 pub fn free_udp_port() -> u16 {
-    UdpSocket::bind("127.0.0.1:0")
-        .and_then(|s| s.local_addr())
-        .expect("failed to find a free udp port")
-        .port()
+    super::ports::free_udp_port()
 }

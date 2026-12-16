@@ -2,17 +2,28 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
-FROM rust:1.100.0 AS build_stage
-RUN apt-get update && apt-get install -y \
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1 AS chef
+WORKDIR /source_code
+
+FROM chef AS planner
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS build_stage
+RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake \
     libclang-dev \
     libcurl4-openssl-dev \
     libsasl2-dev \
     protobuf-compiler \
-    libunwind-dev
-COPY . /source_code/
-WORKDIR /source_code
-RUN cargo build --release --bin patrolli
+    libunwind-dev \
+    lld \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=planner /source_code/recipe.json recipe.json
+ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=lld"
+RUN cargo chef cook --release --locked --bin patrolli --recipe-path recipe.json
+COPY . .
+RUN cargo build --release --locked --bin patrolli
 RUN chmod +x ./target/release/patrolli
 
 FROM ubuntu:26.04
