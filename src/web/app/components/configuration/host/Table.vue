@@ -195,7 +195,7 @@ function toggleModalDelete(host: IHost | null = null) {
 				host.host_id ?? '',
 				clusterUrl ? [clusterUrl] : undefined
 			)
-			if (!res?.success) return
+			if (res?.success === false) return
 			removeSelectedHostKey(targetKey)
 			await refetchHostsAndClampPage()
 		}

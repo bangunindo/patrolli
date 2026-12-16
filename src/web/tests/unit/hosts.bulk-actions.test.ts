@@ -475,7 +475,7 @@ describe('Hosts Bulk Actions & Selection Bar', () => {
 		expect(wrapper.find('[data-testid="host-bulk-action-bar"]').exists()).toBe(false)
 	})
 
-	it('single-row delete clears deleted host selection on success and preserves selection on failure/undefined', async () => {
+	it('single-row delete clears deleted host selection on 204/success and preserves selection on failure', async () => {
 		const h1 = makeHost({ host_id: 'h-1', name: 'host-1', cluster_url: '/c1' })
 		const h2 = makeHost({ host_id: 'h-2', name: 'host-2', cluster_url: '/c1' })
 		vi.mocked(hostsApi.getHosts)
@@ -485,13 +485,14 @@ describe('Hosts Bulk Actions & Selection Bar', () => {
 			await opts.onConfirm()
 		})
 
+		const store = useHostsStore()
 		const wrapper = await mountHostTable({ withActionSlot: true })
 		wrapper.findComponent(AppTable).vm.$emit('update:selected', [h1])
 		await flushPromises()
 		expect(wrapper.find('[data-testid="host-bulk-action-bar"]').exists()).toBe(true)
 
-		// 1. Failed/undefined deleteHost preserves selection and skips refetch
-		vi.mocked(hostsApi.deleteHost).mockResolvedValueOnce(undefined)
+		// 1. Explicit failure preserves selection and skips refetch
+		const deleteSpy = vi.spyOn(store, 'deleteHost').mockResolvedValueOnce({ success: false } as any)
 		const callsBeforeFailedDelete = vi.mocked(hostsApi.getHosts).mock.calls.length
 		const deleteBtn = wrapper
 			.findAll('button, [role="menuitem"], .ui-dropdown-menu-item')
@@ -501,13 +502,15 @@ describe('Hosts Bulk Actions & Selection Bar', () => {
 
 		expect(vi.mocked(hostsApi.getHosts).mock.calls.length).toBe(callsBeforeFailedDelete)
 		expect(wrapper.find('[data-testid="host-bulk-action-bar"]').exists()).toBe(true)
+		deleteSpy.mockRestore()
 
-		// 2. Successful deleteHost removes host from selectedHosts and refetches
-		vi.mocked(hostsApi.deleteHost).mockResolvedValueOnce({ success: true, status_code: 200 })
+		// 2. HTTP 204 No Content (undefined) removes host from selectedHosts and refetches
+		vi.mocked(hostsApi.deleteHost).mockResolvedValueOnce(undefined)
 		await deleteBtn.trigger('click')
 		await flushPromises()
 
 		expect(hostsApi.deleteHost).toHaveBeenLastCalledWith('h-1', ['/c1'])
+		expect(vi.mocked(hostsApi.getHosts).mock.calls.length).toBe(callsBeforeFailedDelete + 1)
 		expect(wrapper.find('[data-testid="host-bulk-action-bar"]').exists()).toBe(false)
 	})
 
