@@ -599,7 +599,30 @@ pub struct Listener {
     /// item is never stale, however long it hears nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expect_every: Option<u64>,
+    /// Track recently observed source.address IPs. Omit to disable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ip_stats: Option<ListenerIpStats>,
     pub unforwarded: ListenerItemUnforwarded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ListenerIpStats {
+    /// Maximum retained addresses per item per node.
+    #[schema(minimum = 1, maximum = 100000, default = 1000)]
+    pub max_entries: usize,
+    /// Expire after this many seconds without a record.
+    #[schema(minimum = 1, default = 86400)]
+    pub ttl: u64,
+}
+
+impl Default for ListenerIpStats {
+    fn default() -> Self {
+        Self {
+            max_entries: 1000,
+            ttl: 86400,
+        }
+    }
 }
 
 /// What a node does with a row of this item when another node monitors the
@@ -635,6 +658,14 @@ impl Listener {
             return Err(anyhow!(
                 "expect_every must be at least 1 second, leave it out to disable"
             ));
+        }
+        if let Some(ip) = self.ip_stats {
+            if !(1..=100_000).contains(&ip.max_entries) {
+                return Err(anyhow!("ip_stats.max_entries must be between 1 and 100000"));
+            }
+            if ip.ttl == 0 {
+                return Err(anyhow!("ip_stats.ttl must be at least 1 second"));
+            }
         }
         Ok(())
     }
@@ -797,6 +828,24 @@ mod tests {
         }
         serde_json::from_value::<Listener>(serde_json::json!({ "unforwarded": "keep" }))
             .unwrap_err();
+    }
+
+    #[test]
+    fn listener_ip_stats_are_opt_in_and_bounded() {
+        let parse = |v| serde_json::from_value::<Listener>(v).unwrap();
+        assert!(parse(json!({})).ip_stats.is_none());
+        assert_eq!(
+            parse(json!({"ip_stats": {}})).ip_stats,
+            Some(Default::default())
+        );
+        for invalid in [
+            json!({"max_entries": 0}),
+            json!({"max_entries": 100001}),
+            json!({"ttl": 0}),
+        ] {
+            assert!(parse(json!({"ip_stats": invalid})).validate().is_err());
+        }
+        assert!(serde_json::from_value::<Listener>(json!({"ip_stats":{"typo":1}})).is_err());
     }
 
     #[test]

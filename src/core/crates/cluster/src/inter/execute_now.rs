@@ -130,6 +130,7 @@ mod tests {
         item.config = Config::Listener(Listener {
             match_strategy: ListenerItemMatchStrategy::None,
             expect_every: None,
+            ip_stats: None,
             unforwarded: Default::default(),
         });
         item
