@@ -13,14 +13,15 @@ from pathlib import Path
 # Start the heaviest suites first (longest processing time first) so slow
 # binaries overlap from t=0 instead of creating tail latency at the end.
 HEAVY_ORDER = {
-    # e2e shard (longest first)
+    # e2e shard (longest first; pair daemon-heavy cluster_forwarder_e2e with
+    # container-bound kafka_sink_e2e rather than config_propagation_e2e)
     "cluster_forwarder_e2e": 0,
-    "config_propagation_e2e": 1,
-    "kafka_sink_e2e": 2,
-    "shutdown_e2e": 3,
-    "bgp_interop_e2e": 4,
-    "clickhouse_insert_e2e": 5,
-    "otel_e2e_test": 6,
+    "kafka_sink_e2e": 1,
+    "config_propagation_e2e": 2,
+    "bgp_interop_e2e": 3,
+    "shutdown_e2e": 4,
+    "otel_e2e_test": 5,
+    "clickhouse_insert_e2e": 6,
     # unit shard (longest first)
     "cluster_node_lock_test": 0,
     "api_item_stats_ws_test": 1,
@@ -61,10 +62,15 @@ def list_args(shard: str) -> None:
         print(arg)
 
 
-def run_binary(artifact: dict) -> subprocess.CompletedProcess:
+def run_binary(
+    artifact: dict, test_threads: int | None = None
+) -> subprocess.CompletedProcess:
+    cmd = [artifact["executable"]]
+    if test_threads is not None:
+        cmd.append(f"--test-threads={test_threads}")
     # Cargo runs each harness from its package root, not the workspace root.
     return subprocess.run(
-        [artifact["executable"]],
+        cmd,
         cwd=Path(artifact["manifest_path"]).parent,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -91,11 +97,15 @@ def run_shard(shard: str) -> None:
     tests.sort(key=lambda a: (HEAVY_ORDER.get(a["target"]["name"], 99), a["target"]["name"]))
 
     # Ports are coordinated via a cross-process lock file outside the OS
-    # ephemeral range, so each shard can safely run 3 binaries concurrently on
-    # its dedicated 4-vCPU runner.
+    # ephemeral range. E2E binaries each spawn multiple patrolli daemons or
+    # testcontainers, so cap them to 2 binaries x 2 libtest threads (4
+    # concurrent test functions on a 4-vCPU runner) to avoid starving node
+    # heartbeats and shutdown drains.
+    max_workers = 2 if shard == "e2e" else 3
+    test_threads = 2 if shard == "e2e" else None
     failed = False
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(run_binary, test) for test in tests]
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = [pool.submit(run_binary, test, test_threads) for test in tests]
         for future in as_completed(futures):
             result = future.result()
             print(f"::group::{result.args[0]}", flush=True)
