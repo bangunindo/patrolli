@@ -2,6 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Domain guides
+
+- [Backend access control](docs/domains/access-control.md): read before changing authentication, authorization, user management, or pipeline access.
+
 ## What this is
 
 `patrolli` — the Rust core of the Patrolli monitoring / telemetry platform (crate `patrolli`, edition 2024).
