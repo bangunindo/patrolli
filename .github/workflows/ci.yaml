@@ -16,9 +16,8 @@ name: CI
 # of src/<image>>, each arch built natively on its own runner (no QEMU).
 #
 # PRs that touch web, and every push to main, run the web e2e (web-e2e.yaml)
-# against the patrolli-core image of their src/core tree. On main it runs
-# after that image is published, so it also catches core changes that break
-# web; that turns the main run red but blocks nothing until a release.
+# against the patrolli-core image of their src/core tree. A new amd64 image
+# can be tested as soon as it's pushed, in parallel with the multi-arch merge.
 on:
   pull_request:
   push:
@@ -65,15 +64,18 @@ jobs:
       web: ${{ needs.changes.outputs.web == 'true' }}
 
   web-e2e:
-    # On main, waits for images-merge so it pulls the core image just published
-    # instead of building src/core itself. images-merge is skipped on PRs and
-    # when core and web are already published; !cancelled() runs past that.
-    needs: [changes, images-merge]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.web == 'true' }}
+    # PRs, forks and already published trees skip core-amd64. Don't fall
+    # back to another build if the scheduled publisher failed.
+    needs: [changes, images-plan, core-amd64]
+    if: >-
+      !cancelled() && !failure() && needs.changes.outputs.web == 'true' &&
+      (needs.core-amd64.result == 'skipped' || needs.core-amd64.outputs.ref != '')
     permissions:
       contents: read
       attestations: read
     uses: ./.github/workflows/web-e2e.yaml
+    with:
+      core-image: ${{ needs.core-amd64.outputs.ref }}
 
   images-plan:
     # Images are tagged by their src/<image> tree hash, so a push that doesn't
@@ -130,38 +132,36 @@ jobs:
           echo "images=$(jq -cn '$ARGS.positional' --args "${images[@]}")" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
-  images-build:
+  # A job depending on a matrix waits for every entry. Give web-e2e a
+  # single producer whose digest is also passed to images-merge.
+  core-amd64:
     needs: images-plan
-    if: needs.images-plan.outputs.images != '[]'
-    strategy:
-      fail-fast: true
-      matrix:
-        image: ${{ fromJSON(needs.images-plan.outputs.images) }}
-        arch: [amd64, arm64]
-        include:
-          - arch: amd64
-            runner: ubuntu-26.04
-          - arch: arm64
-            runner: ubuntu-26.04-arm
-    runs-on: ${{ matrix.runner }}
+    if: contains(fromJSON(needs.images-plan.outputs.images || '[]'), 'core')
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
-    permissions:
+    outputs:
+      ref: ${{ steps.digest.outputs.ref }}
+    permissions: &publish-permissions
       contents: read
       packages: write
       id-token: write
       attestations: write
     env:
-      GHCR_IMAGE: ghcr.io/bangunindo/patrolli-${{ matrix.image }}
-      CACHE_TAG: buildcache-${{ matrix.arch }}
-    steps:
+      IMAGE: core
+      ARCH: amd64
+    steps: &publish-image
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Set registry references
+        run: |
+          echo "GHCR_IMAGE=ghcr.io/bangunindo/patrolli-$IMAGE" >> "$GITHUB_ENV"
+          echo "CACHE_TAG=buildcache-$ARCH" >> "$GITHUB_ENV"
       - id: core
-        if: matrix.image == 'core'
+        if: env.IMAGE == 'core'
         uses: ./.github/actions/build-core-release
       - name: Attest native release binary
-        if: matrix.image == 'core'
+        if: env.IMAGE == 'core'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/core-binary/patrolli
@@ -175,18 +175,18 @@ jobs:
         id: cache
         uses: ./.github/actions/verify-registry-ref
         with:
-          component: ${{ matrix.image }}
+          component: ${{ env.IMAGE }}
           cache-tag: ${{ env.CACHE_TAG }}
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: src/${{ matrix.image }}
+          context: src/${{ env.IMAGE }}
           build-contexts: ${{ steps.core.outputs.build-context }}
-          platforms: linux/${{ matrix.arch }}
+          platforms: linux/${{ env.ARCH }}
           cache-from: ${{ steps.cache.outputs.cache-from }}
           cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:${{ env.CACHE_TAG }},mode=max,ignore-error=true
           labels: |
-            org.opencontainers.image.title=patrolli-${{ matrix.image }}
+            org.opencontainers.image.title=patrolli-${{ env.IMAGE }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=AGPL-3.0-only
           outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true
@@ -217,22 +217,45 @@ jobs:
         if: steps.exported-cache.outcome == 'failure' || steps.attest-cache.outcome == 'failure'
         run: echo "::warning::Could not attest $GHCR_IMAGE:$CACHE_TAG; future builds may run cold"
       - name: Export digest
+        id: digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          echo "ref=$GHCR_IMAGE@$DIGEST" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/digests"
           touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digests-${{ matrix.image }}-${{ matrix.arch }}
+          name: digests-${{ env.IMAGE }}-${{ env.ARCH }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
-  images-merge:
-    # Only tags an image once both of its arches built.
-    needs: [images-plan, images-build]
+  images-build:
+    needs: images-plan
     if: needs.images-plan.outputs.images != '[]'
+    strategy:
+      matrix:
+        image: ${{ fromJSON(needs.images-plan.outputs.images) }}
+        arch: [amd64, arm64]
+        exclude:
+          - image: core
+            arch: amd64
+    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-26.04' || 'ubuntu-26.04-arm' }}
+    timeout-minutes: 120
+    permissions: *publish-permissions
+    env:
+      IMAGE: ${{ matrix.image }}
+      ARCH: ${{ matrix.arch }}
+    steps: *publish-image
+
+  images-merge:
+    # core-amd64 is skipped for a web/docs-only publication.
+    needs: [images-plan, core-amd64, images-build]
+    if: >-
+      !cancelled() && needs.images-build.result == 'success' &&
+      (needs.core-amd64.result == 'success' || !contains(fromJSON(needs.images-plan.outputs.images), 'core'))
     strategy:
       fail-fast: false
       matrix:
@@ -267,6 +290,10 @@ jobs:
         run: |
           sources=()
           for digest in *; do sources+=("$GHCR_IMAGE@sha256:$digest"); done
+          if [[ ${#sources[@]} != 2 ]]; then
+            echo "::error::Expected two image digests for $IMAGE"
+            exit 1
+          fi
           docker buildx imagetools create -t "$GHCR_IMAGE:$TAG" \
             --metadata-file "$RUNNER_TEMP/manifest.json" \
             --annotation "index:org.opencontainers.image.title=patrolli-$IMAGE" \
@@ -283,20 +310,38 @@ jobs:
           push-to-registry: true
 
   ci-ok:
-    needs: [changes, test, web-e2e]
+    needs: [changes, test, web-e2e, images-plan, core-amd64, images-build, images-merge]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Require web E2E when selected
-        if: needs.changes.outputs.web == 'true' && needs.web-e2e.result != 'success'
+      - name: Require all selected jobs
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          PUBLISH: ${{ github.event_name == 'push' && github.repository == 'bangunindo/patrolli' }}
         run: |
-          echo "::error::Web E2E was required but did not succeed"
-          exit 1
-      - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "$RESULTS"
-          for result in $RESULTS; do
-            if [[ "$result" != success && "$result" != skipped ]]; then exit 1; fi
-          done
+          require() {
+            local result
+            result="$(jq -r --arg job "$1" '.[$job].result' <<< "$JOBS")"
+            echo "$1: $result"
+            if [[ "$result" != success ]]; then
+              echo "::error::$1 was required but did not succeed"
+              exit 1
+            fi
+          }
+          require changes
+          require test
+          if [[ "$(jq -r '.changes.outputs.web' <<< "$JOBS")" == true ]]; then
+            require web-e2e
+          fi
+          if [[ "$PUBLISH" == true ]]; then
+            require images-plan
+            images="$(jq -er '."images-plan".outputs.images | fromjson' <<< "$JOBS")"
+            if jq -e 'index("core")' <<< "$images" >/dev/null; then
+              require core-amd64
+            fi
+            if [[ "$images" != '[]' ]]; then
+              require images-build
+              require images-merge
+            fi
+          fi
