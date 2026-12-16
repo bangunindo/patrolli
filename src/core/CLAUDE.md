@@ -58,14 +58,14 @@ cargo test --test otel_e2e_test -- --nocapture
 ```
 
 No test builds a patrolli image: the end-to-end tests (`otel_e2e_test`, `cluster_forwarder_e2e`,
-`config_propagation_e2e`, like `shutdown_test` and `dns_lookup_e2e`) run the `patrolli` binary cargo builds for them
+`config_propagation_e2e`, like `shutdown_e2e` and `dns_lookup_e2e`) run the `patrolli` binary cargo builds for them
 (`CARGO_BIN_EXE_patrolli`), through `crates/app/tests/setup::patrolli::Patrolli`. Docker is still needed for third-party
-servers: `clickhouse_insert_test` and `kafka_sink_test` (their servers), `otel_e2e_test` (OTel
+servers: `clickhouse_insert_e2e` and `kafka_sink_e2e` (their servers), `otel_e2e_test` (OTel
 collectors and telemetrygen, which reach patrolli on the host through the Docker host gateway, so a host
 firewall must let container → host traffic through), `bgp_interop_e2e` (GoBGP and FRR routers, the
 same way), and the `cluster_*` and
 `config_propagation_e2e` binaries only for Postgres, which `PATROLLI_TEST_DATABASE_URL` replaces.
-`shutdown_test`, `lookup_table_e2e` and `dns_lookup_e2e` (an in-test UDP DNS responder) need none;
+`shutdown_e2e`, `lookup_table_e2e` and `dns_lookup_e2e` (an in-test UDP DNS responder) need none;
 `patrolli-dns`'s one `#[ignore]`d test needs outbound HTTPS to a public DoH resolver. `crates/app/tests/setup::setup_db` gives each test its own migrated Postgres
 database: a `postgres:18-alpine` container by default, or, with `PATROLLI_TEST_DATABASE_URL` set to a
 server the user can `CREATE DATABASE` on, a fresh `patrolli_test_<uuid>` database there, dropped when
@@ -293,7 +293,7 @@ parameters a node can answer: ordered by `item_id`, filters on what the cached
   `global.shutdown_timeout` from the signal (`Deadline::NONE` outside shutdown); only the
   hand-over graces (`CANCEL_GRACE`, the processors' `STOP_GRACE`) ignore it. `setup_shutdown` in
   `main.rs` exits the process on a second signal (130/143) or 5s past the deadline (1), flushing
-  the log writer first (`force_exit`). `crates/app/tests/shutdown_test.rs` covers this without Docker.
+  the log writer first (`force_exit`). `crates/app/tests/shutdown_e2e.rs` covers this without Docker.
 - **Panics are fatal**: `common::panic::install` (right after `init_logging`) sets a hook that
   logs the panic through tracing (`panicked, shutting down`, with `location`), cancels the root
   shutdown token, and the process exits with 70 after the orderly teardown, for the service
@@ -425,7 +425,17 @@ Every per-item event on both streams carries `host` (the name) next to `host_id`
 not hold it, so the caller hands it in from `cache::host`, and the field is left out when the host
 is not cached (a reload sweep of an item whose host left with it).
 
-Both item streams are exempt from the log throttle (`with_exempt_targets` in `build_throttle`),
+`patrolli::item_ip_check` (`cache::item::IP_CHECK_LOG_TARGET`) is an independent debug stream for
+listener items with `config.ip_stats`. One `item ip received` on each retained source IP's first
+batch per five-minute bucket, after aggregation and outside the tracker lock. Key by item, node,
+IP and `first_seen_unix_ms`; `total_records` is cumulative for that cache entry. Expiration and
+capacity eviction are silent; rediscovery starts a fresh entry even within the same bucket.
+An IP that goes quiet has no final event. `source.address` is the record attribute, not necessarily
+the socket peer. The bounded per-node LRU expires on ingest and IP reads. `GET /items/{item_id}/ip-stats`
+merges complete `GetItemIpStats` streams before filtering and paging, independently of bulk health
+snapshots. Neither TTL nor IP activity changes the item's `expect_every` policy.
+
+All three item streams are exempt from the log throttle (`with_exempt_targets` in `build_throttle`),
 for the log output and for export alike: every event is a fact of its own, so `item_id` in the
 signature would only evict the signatures being tracked, and out of it every item would share
 one bucket.
@@ -481,7 +491,7 @@ in the log, not the response body. Explicit 4xx (`NOT_FOUND`, `CONFLICT`) are bu
 the database tests instead of a container each), `PATROLLI_TEST_UPSTREAM` (`latest` to test the sinks
 against the newest Kafka, Redpanda and ClickHouse instead of the pinned versions),
 `PATROLLI_TEST_PANIC` (`processor`: the first processor batch panics; read by debug builds only, for
-`crates/app/tests/shutdown_test.rs`).
+`crates/app/tests/shutdown_e2e.rs`).
 - hickory logs routine resolution misses at `warn` (thousands per cold batch), so `init_logging`
   pins `hickory_resolver`, `hickory_net` and `hickory_proto` at `error` unless
   `global.logger.modules` names them. Every UDP DNS query opens its own socket, so `main` raises
@@ -506,7 +516,7 @@ against the newest Kafka, Redpanda and ClickHouse instead of the pinned versions
   work on macOS — capture on Linux.
 - `crates/sink/src/clickhouse` is `pub` (unlike its sibling sinks) purely so integration tests can drive
   the DDL and the `Payload` → Arrow conversion directly. Its schema in `record_batch::schema` and its
-  `ddl` must stay in sync; `crates/app/tests/clickhouse_insert_test.rs` is what catches drift.
-- `crates/sink/src/kafka` is `pub` for the same reason: `crates/app/tests/kafka_sink_test.rs` runs `KafkaSink` against
+  `ddl` must stay in sync; `crates/app/tests/clickhouse_insert_e2e.rs` is what catches drift.
+- `crates/sink/src/kafka` is `pub` for the same reason: `crates/app/tests/kafka_sink_e2e.rs` runs `KafkaSink` against
   Apache Kafka and Redpanda and reads its metrics after `close`. Its `flush` calls `rd_kafka_flush`
   directly because rust-rdkafka's `Producer::flush` never cuts `linger.ms` short (see the comment).

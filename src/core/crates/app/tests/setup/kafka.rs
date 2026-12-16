@@ -13,14 +13,16 @@ use rdkafka::client::DefaultClientContext;
 use rdkafka::consumer::{BaseConsumer, Consumer};
 use rdkafka::message::Message;
 use rdkafka::{ClientConfig, Offset, TopicPartitionList};
-use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use testcontainers::core::{CmdWaitFor, ContainerPort, ExecCommand, Mount, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
-// A path, not `super::upstream`: `bench_kafka` includes this file without the rest of `setup`.
+// Paths, not `super::*`: `bench_kafka` includes this file without the rest of `setup`.
+#[path = "ports.rs"]
+#[allow(clippy::duplicate_mod)]
+mod ports;
 #[path = "upstream.rs"]
 #[allow(clippy::duplicate_mod)]
 mod upstream;
@@ -166,9 +168,9 @@ impl Broker {
     pub async fn start_flavor(flavor: Flavor) -> Result<Self> {
         let mut started = None;
         for attempt in 1..=3 {
-            // Docker must advertise the port the host client can reach. The
-            // probe is released before Docker binds; retry only bind races.
-            let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+            // Docker must advertise the port the host client can reach. Retry
+            // bind races in case an external process claims the port first.
+            let port = ports::free_tcp_port();
             let bootstrap = format!("127.0.0.1:{port}");
             match flavor.image(&bootstrap, port).start().await {
                 Ok(container) => {

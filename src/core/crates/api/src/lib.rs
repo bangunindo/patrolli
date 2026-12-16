@@ -177,6 +177,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         )
         .route("/items/host/{host_id}", post(items::create_host_item))
         .route("/items/{item_id}", get(items::get_item))
+        .route("/items/{item_id}/ip-stats", get(items::get_item_ip_stats))
         .route("/items/{item_id}", put(items::update_item))
         .route("/items/{item_id}/host", put(items::update_host_item))
         .route(

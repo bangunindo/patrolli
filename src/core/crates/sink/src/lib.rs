@@ -8,7 +8,7 @@ pub mod clickhouse;
 pub mod export;
 mod file;
 mod health;
-// Public so `tests/kafka_sink_test.rs` can run `KafkaSink` and read its final metrics after
+// Public so `tests/kafka_sink_e2e.rs` can run `KafkaSink` and read its final metrics after
 // `close`, which `WorkerGroup::close_all_sink` drops along with the sink.
 pub mod kafka;
 mod otap;
