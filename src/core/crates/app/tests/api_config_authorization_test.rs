@@ -856,6 +856,7 @@ async fn config_detail_and_topology_reads_require_view_permission() {
         format!("/api/v1/sinks/{sink}"),
         "/api/v1/processor_builder/graph".to_string(),
         "/api/v1/nodes".to_string(),
+        format!("/api/v1/nodes/{}/links", Uuid::nil()),
     ] {
         operator_grant(&h, "config:view", false).await;
         let (status, body) = send(h.request(Method::GET, &path, &user)).await;

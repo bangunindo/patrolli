@@ -2,14 +2,17 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{
+    Extension,
     extract::{Path, State},
     http::StatusCode,
 };
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::models::serialize_utc_as_local;
 use serde::Serialize;
 use std::sync::Arc;
@@ -38,6 +41,8 @@ pub struct NodeLink {
     params(("id" = Uuid, Path, description = "Source node UUID")),
     responses(
         (status = 200, description = "Outgoing links", body = ResponseData<Vec<NodeLink>>),
+        (status = 401, description = "Unauthorized", body = ResponseError),
+        (status = 403, description = "Forbidden", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "nodes",
@@ -45,8 +50,10 @@ pub struct NodeLink {
 )]
 pub async fn get_node_links(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(id): Path<Uuid>,
 ) -> Result<ResponseData<Vec<NodeLink>>, ResponseError> {
+    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
     let rows = client.query(
         "SELECT src_node_id, dst_node_id, dst_address, status, reason, peer_version, state_since \
