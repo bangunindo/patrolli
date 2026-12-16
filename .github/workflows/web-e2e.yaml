@@ -23,7 +23,11 @@ env:
 
 jobs:
   web-e2e:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: ubuntu-26.04
     # Normally a few minutes; the headroom is for building core from source.
     timeout-minutes: 120
     defaults:
@@ -33,10 +37,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: src/web/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: src/web/package.json
           cache: pnpm
@@ -45,6 +49,7 @@ jobs:
         # The stack binds IPv4 only; don't depend on public DNS for the name.
         run: echo "127.0.0.1 kc.localtest.me" | sudo tee -a /etc/hosts
       - name: Resolve patrolli-core image
+        id: image
         run: |
           # The tree hash only changes when src/core does, so a PR that
           # doesn't touch core finds the image ci.yaml pushed from main.
@@ -52,48 +57,69 @@ jobs:
           policy=always
           if ! docker manifest inspect "$image" >/dev/null 2>&1; then
             echo "::notice::$image is not published; building src/core from source"
-            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
             image=patrolli-core:local
             policy=never
-            docker build -t "$image" ../core
+            echo "build=true" >> "$GITHUB_OUTPUT"
           fi
           echo "Using $image"
           {
             echo "PATROLLI_CORE_IMAGE=$image"
             echo "PATROLLI_CORE_PULL_POLICY=$policy"
           } >> "$GITHUB_ENV"
+      - if: steps.image.outputs.build == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build local core
+        if: steps.image.outputs.build == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: src/core
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.PATROLLI_CORE_IMAGE }}
+          cache-from: type=registry,ref=${{ env.CORE_IMAGE }}:buildcache-amd64
       - run: pnpm install --frozen-lockfile
       - name: Generate ephemeral certs, secrets and configs
         # Also exports E2E_USERNAME and E2E_PASSWORD for Playwright.
         run: ./dev/setup.sh --force
-      - name: Start backend stack
+      - name: Start backend stack, install Chromium and build the frontend
         # Only Postgres has a healthcheck, so --wait returns before core and
         # Keycloak answer.
+        env:
+          CONFIG_FILE: dev/.generated/config-web.yaml
         run: |
-          docker compose -f dev/docker-compose.yml up -d --wait
-          for _ in $(seq 90); do
-            if curl -sf http://localhost:8080/health >/dev/null \
-              && curl -sf http://localhost:30001/health >/dev/null \
-              && curl -sf --cacert dev/certs/ssl/ca.crt https://kc.localtest.me:8443/realms/patrolli >/dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "::error::backend stack did not become ready"
-          exit 1
-      - run: pnpm exec playwright install chromium --with-deps
+          start_backend() {
+            docker compose -f dev/docker-compose.yml up -d --wait
+            for _ in $(seq 90); do
+              if curl -sf http://localhost:8080/health >/dev/null \
+                && curl -sf http://localhost:30001/health >/dev/null \
+                && curl -sf --cacert dev/certs/ssl/ca.crt https://kc.localtest.me:8443/realms/patrolli >/dev/null; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "::error::backend stack did not become ready"
+            return 1
+          }
+          start_backend &
+          backend=$!
+          pnpm exec playwright install chromium --with-deps &
+          browser=$!
+          pnpm build
+          wait "$browser"
+          wait "$backend"
       - name: Run e2e
         timeout-minutes: 20
         env:
           CONFIG_FILE: dev/.generated/config-web.yaml
-        run: pnpm test:e2e
+          E2E_PREBUILT: "1"
+        run: pnpm test:e2e --workers=2 --shard=${{ matrix.shard }}/3
       - name: Backend logs
         if: failure()
         run: docker compose -f dev/docker-compose.yml logs --no-color
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-shard-${{ matrix.shard }}
           path: |
             src/web/playwright-report
             src/web/test-results

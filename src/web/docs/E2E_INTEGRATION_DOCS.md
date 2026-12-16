@@ -139,12 +139,12 @@ The GHCR packages must stay **public** so forks can pull without logging in. `tr
 
 ### C. What the job does
 
-1. Sets up Node 24 and maps `kc.localtest.me` to `127.0.0.1` in `/etc/hosts`.
+1. Sets up the Node version from `package.json` and maps `kc.localtest.me` to `127.0.0.1` in `/etc/hosts`.
 2. Resolves the core image as described above and exports `PATROLLI_CORE_IMAGE` and `PATROLLI_CORE_PULL_POLICY` for Compose.
 3. Runs `pnpm install --frozen-lockfile` and `./dev/setup.sh --force`.
-4. Starts the stack with `docker compose up -d --wait`, then polls the two core `/health` endpoints and the Keycloak realm. Only Postgres has a healthcheck, so `--wait` alone returns too early.
-5. Installs Chromium with `pnpm exec playwright install chromium --with-deps` and runs `pnpm test:e2e` with `CONFIG_FILE=dev/.generated/config-web.yaml`. `CI=true` makes Playwright use one worker and two retries.
-6. On failure, prints the backend logs and uploads `test-results` (traces and screenshots) as the `playwright-report` artifact, kept for 7 days.
+4. Starts the stack, installs Chromium and builds Nuxt in parallel. Only Postgres has a healthcheck, so after `docker compose up -d --wait` the job polls both core `/health` endpoints and the Keycloak realm.
+5. Runs `pnpm test:e2e --workers=2 --shard=<N>/3` across a 3-shard matrix with `CONFIG_FILE=dev/.generated/config-web.yaml` and two retries. `E2E_PREBUILT=1` tells Playwright to preview the build from step 4.
+6. On failure, prints the backend logs and uploads `test-results` (traces and screenshots) as the `playwright-report-shard-<N>` artifact, kept for 7 days.
 
 Reference timings on a 22-core machine with nothing cached: `pnpm install --frozen-lockfile` 45s, Chromium download 25s, stack start 45s, e2e run 3 minutes (including a 20s Nuxt build).
 
