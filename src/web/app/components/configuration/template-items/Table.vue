@@ -11,7 +11,10 @@ import { useTemplateItemsStore } from '@/stores/template-items.store'
 
 import appHelper from '@/app/helpers/app.helper'
 import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
+import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
+import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
+import AppModalBulkStatus, { type IBulkStatusOption } from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import TemplateItemsFilterSidebar, {
 	type TemplateItemsSidebarFilterValue
@@ -20,15 +23,17 @@ import ModalDetail from '@/components/configuration/template-items/ModalDetail.v
 import ModalForm from '@/components/configuration/template-items/ModalForm.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
+import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { FormMode } from '@@/shared/types/app.type'
-import { ItemType, type IItem } from '@@/shared/types/item.type'
+import { ItemType, type IItem, type IItems } from '@@/shared/types/item.type'
 import { watchDebounced } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 
 const route = useRoute()
 const templateItemsStore = useTemplateItemsStore()
 const { confirm } = useConfirm()
+const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
 const templateItemUrlSync = useUrlFilterSync(
 	{
@@ -58,6 +63,60 @@ function syncUrl() {
 }
 
 const showModalDetail = ref<boolean>(false)
+
+const getItemKey = (item: IItems) => makeClusterCompositeKey(item.item_id, item.cluster_url)
+
+const templateItemBulkStatusOptions: IBulkStatusOption[] = [
+	{
+		value: 1,
+		label: 'Active',
+		description: 'Enable monitoring for selected template items',
+		dotClass: 'bg-emerald-500'
+	},
+	{
+		value: 0,
+		label: 'Inactive',
+		description: 'Disable monitoring for selected template items',
+		dotClass: 'bg-rose-500'
+	}
+]
+
+const {
+	selectedItems,
+	effectiveSelectedCount,
+	showSelectAllButton,
+	selectionScopeLabel,
+	clearSelection,
+	selectAll: onSelectAllPages,
+	onUpdateSelected,
+	syncWithCurrentItems,
+	removeKey: removeSelectedItemKey,
+	showBulkStatusModal,
+	bulkActionLoading,
+	bulkStatusProgressText,
+	refetchAndClampPage: refetchItemsAndClampPage,
+	onConfirmBulkStatus,
+	onBulkDelete
+} = useTableBulkActions<IItems>({
+	items: () => templateItemsStore.items,
+	totalRecords: () => templateItemsStore.pagination.totalRecords,
+	getKey: getItemKey,
+	fetchAllMatching: () => templateItemsStore.fetchAllMatchingItems(getClusterUrls()),
+	singularLabel: 'template item',
+	pluralLabel: 'template items',
+	updateStatus: (targets, status, onProgress) =>
+		templateItemsStore.bulkUpdateItemStatus(targets, status, onProgress),
+	deleteItems: (targets, onProgress) => templateItemsStore.bulkDeleteItems(targets, onProgress),
+	paginationClamp: {
+		fetchPage: () => fetchItems(),
+		hasError: () => Boolean(templateItemsStore.error),
+		pagination: templateItemsStore.pagination,
+		setOffset: (offset) => {
+			templateItemsStore.filter.offset = offset
+		},
+		syncUrl
+	}
+})
 
 const headerTable = [
 	{
@@ -131,15 +190,18 @@ function toggleModalDelete(item: IItem | null = null) {
 		cancelText: 'Cancel',
 		confirmVariant: 'destructive',
 		onConfirm: async () => {
-			const urls = appHelper.getClusterUrls(route.query.cluster as string)
-			await templateItemsStore.deleteItem(item.item_id ?? '', urls)
-			fetchItems()
+			const urls = getClusterUrls()
+			const targetKey = getItemKey(item)
+			const res = await templateItemsStore.deleteItem(item.item_id ?? '', urls)
+			if (!res?.success) return
+			removeSelectedItemKey(targetKey)
+			await refetchItemsAndClampPage()
 		}
 	})
 }
 
 async function fetchItems() {
-	templateItemsStore.fetchItems(appHelper.getClusterUrls(route.query.cluster as string))
+	await templateItemsStore.fetchItems(getClusterUrls())
 }
 
 const {
@@ -168,6 +230,7 @@ let lastFetchedName = templateItemsStore.filter.name ?? ''
 
 function onFilter() {
 	lastFetchedName = (templateItemsStore.filter.name ?? '').trim()
+	clearSelection()
 	templateItemsStore.pagination.currentPage = 1
 	templateItemsStore.filter.offset = 0
 	syncUrl()
@@ -218,6 +281,7 @@ function applyRouteState(parsed: ReturnType<typeof templateItemUrlSync.readFromR
 }
 
 templateItemUrlSync.watchExternalRouteChange((parsed) => {
+	clearSelection()
 	applyRouteState(parsed)
 	filterSidebarRef.value?.syncFromApplied()
 	fetchItems()
@@ -234,15 +298,20 @@ watchDebounced(
 		const normalized = (newName ?? '').trim()
 		if (normalized === lastFetchedName) return
 		lastFetchedName = normalized
-		templateItemsStore.pagination.currentPage = 1
-		templateItemsStore.filter.offset = 0
-		syncUrl()
-		fetchItems()
+		onFilter()
 	},
 	{
 		debounce: 500
 	}
 )
+
+templateItemsStore.$onAction((context) => {
+	if (context.name === 'fetchItems') {
+		context.after(() => {
+			syncWithCurrentItems()
+		})
+	}
+})
 </script>
 
 <template>
@@ -294,6 +363,22 @@ watchDebounced(
 			</UiButton>
 		</div>
 
+		<AppBulkActionBar
+			v-if="effectiveSelectedCount > 0"
+			:selected-count="effectiveSelectedCount"
+			:total-count="templateItemsStore.pagination.totalRecords"
+			:show-select-all="showSelectAllButton"
+			:scope-label="selectionScopeLabel"
+			:loading="bulkActionLoading"
+			singular-label="template item"
+			plural-label="template items"
+			test-id="template-item-bulk-action-bar"
+			@select-all="onSelectAllPages"
+			@unselect-all="clearSelection"
+			@update-status="showBulkStatusModal = true"
+			@delete="onBulkDelete"
+		/>
+
 		<div class="w-full flex flex-row gap-4 items-start lg:items-stretch flex-1 lg:min-h-0">
 			<TemplateItemsFilterSidebar
 				ref="filterSidebarRef"
@@ -315,10 +400,14 @@ watchDebounced(
 						hasError: Boolean(templateItemsStore.error),
 						pagination: templateItemsStore.pagination
 					}"
+					:selected="selectedItems"
+					:selection-key="getItemKey"
+					use-selection
 					:sort-key="
 						templateItemsStore.filter.order_by === 'name' ? 'resolved_name' : null
 					"
 					:sort-order="templateItemsStore.filter.order_dir ?? null"
+					@update:selected="onUpdateSelected"
 					@update:page="onChangePage"
 					@update:sort="onSort"
 				>
@@ -441,6 +530,20 @@ watchDebounced(
 		:show-modal="showModalDetail"
 		:item="templateItemsStore.currentItem ?? null"
 		@dismiss="toggleModalDetail(null)"
+	/>
+
+	<AppModalBulkStatus
+		:show-modal="showBulkStatusModal"
+		:selected-count="effectiveSelectedCount"
+		:loading="bulkActionLoading"
+		:progress-text="bulkStatusProgressText"
+		title="Update Template Item Status"
+		singular-label="template item"
+		plural-label="template items"
+		radio-name="bulk_template_item_status"
+		:options="templateItemBulkStatusOptions"
+		@dismiss="showBulkStatusModal = false"
+		@confirm="onConfirmBulkStatus"
 	/>
 </template>
 

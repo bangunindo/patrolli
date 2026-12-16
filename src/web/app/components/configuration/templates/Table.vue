@@ -12,11 +12,14 @@ import { useRouter } from 'vue-router'
 
 import { useTemplatesStore } from '@/stores/templates.store'
 
+import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
+import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalDetail from '@/components/configuration/templates/ModalDetail.vue'
 import ModalTemplateForm from '@/components/configuration/templates/ModalForm.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { FormMode } from '@@/shared/types/app.type'
 import type { ITemplate } from '@@/shared/types/template.type'
@@ -79,6 +82,41 @@ function navigateToItems(template: ITemplate) {
 
 const showModalDetail = ref<boolean>(false)
 
+const getTemplateKey = (template: ITemplate) =>
+	makeClusterCompositeKey(template.template_id, template.cluster_url)
+
+const {
+	selectedItems: selectedTemplates,
+	effectiveSelectedCount,
+	showSelectAllButton,
+	selectionScopeLabel,
+	clearSelection,
+	selectAll: onSelectAllPages,
+	onUpdateSelected,
+	syncWithCurrentItems,
+	removeKey: removeSelectedTemplateKey,
+	bulkActionLoading,
+	refetchAndClampPage: refetchTemplatesAndClampPage,
+	onBulkDelete
+} = useTableBulkActions<ITemplate>({
+	items: () => templatesStore.templates,
+	totalRecords: () => templatesStore.pagination.totalRecords,
+	getKey: getTemplateKey,
+	fetchAllMatching: () => templatesStore.fetchAllMatchingTemplates(),
+	singularLabel: 'template',
+	pluralLabel: 'templates',
+	deleteItems: (targets, onProgress) => templatesStore.bulkDeleteTemplates(targets, onProgress),
+	paginationClamp: {
+		fetchPage: () => templatesStore.fetchTemplates(),
+		hasError: () => Boolean(templatesStore.error),
+		pagination: templatesStore.pagination,
+		setOffset: (offset) => {
+			templatesStore.filter.offset = offset
+		},
+		syncUrl
+	}
+})
+
 function onChangePage(payload: { offset: number; limit: number; page: number }) {
 	templatesStore.pagination.currentPage = payload.page
 	templatesStore.pagination.rows = payload.limit
@@ -128,11 +166,14 @@ function toggleModalDelete(template: ITemplate | null = null) {
 		confirmVariant: 'destructive',
 		onConfirm: async () => {
 			const clusterUrl = template.cluster_url
-			await templatesStore.deleteTemplate(
+			const targetKey = getTemplateKey(template)
+			const res = await templatesStore.deleteTemplate(
 				template.template_id ?? '',
 				clusterUrl ? [clusterUrl] : undefined
 			)
-			templatesStore.fetchTemplates()
+			if (!res?.success) return
+			removeSelectedTemplateKey(targetKey)
+			await refetchTemplatesAndClampPage()
 		}
 	})
 }
@@ -144,6 +185,7 @@ const hasActiveFilter = computed(() => Boolean(templatesStore.filter.name?.trim(
 function resetFilter() {
 	templatesStore.filter.name = undefined
 	lastFetchedName = ''
+	clearSelection()
 	templatesStore.pagination.currentPage = 1
 	templatesStore.filter.offset = 0
 	syncUrl()
@@ -162,6 +204,7 @@ function applyRouteState(parsed: ReturnType<typeof templateUrlSync.readFromRoute
 }
 
 templateUrlSync.watchExternalRouteChange((parsed) => {
+	clearSelection()
 	applyRouteState(parsed)
 	templatesStore.fetchTemplates()
 })
@@ -177,6 +220,7 @@ watchDebounced(
 		const normalized = (newName ?? '').trim()
 		if (normalized === lastFetchedName) return
 		lastFetchedName = normalized
+		clearSelection()
 		templatesStore.pagination.currentPage = 1
 		templatesStore.filter.offset = 0
 		syncUrl()
@@ -186,6 +230,14 @@ watchDebounced(
 		debounce: 500
 	}
 )
+
+templatesStore.$onAction((context) => {
+	if (context.name === 'fetchTemplates') {
+		context.after(() => {
+			syncWithCurrentItems()
+		})
+	}
+})
 </script>
 
 <template>
@@ -218,6 +270,22 @@ watchDebounced(
 			</UiButton>
 		</div>
 
+		<AppBulkActionBar
+			v-if="effectiveSelectedCount > 0"
+			:selected-count="effectiveSelectedCount"
+			:total-count="templatesStore.pagination.totalRecords"
+			:show-select-all="showSelectAllButton"
+			:scope-label="selectionScopeLabel"
+			:loading="bulkActionLoading"
+			:show-update-status="false"
+			singular-label="template"
+			plural-label="templates"
+			test-id="template-bulk-action-bar"
+			@select-all="onSelectAllPages"
+			@unselect-all="clearSelection"
+			@delete="onBulkDelete"
+		/>
+
 		<AppTable
 			v-bind="{
 				columns: headerTable,
@@ -226,8 +294,12 @@ watchDebounced(
 				hasError: Boolean(templatesStore.error),
 				pagination: templatesStore.pagination
 			}"
+			:selected="selectedTemplates"
+			:selection-key="getTemplateKey"
+			use-selection
 			:sort-key="templatesStore.filter.order_by ?? null"
 			:sort-order="templatesStore.filter.order_dir ?? null"
+			@update:selected="onUpdateSelected"
 			@update:page="onChangePage"
 			@update:sort="onSort"
 		>
