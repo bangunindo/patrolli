@@ -20,6 +20,7 @@ use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use serde::Deserialize;
 use std::sync::Arc;
+use tracing::info;
 use utoipa::ToSchema;
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -154,6 +155,7 @@ pub async fn change_password(
             .ctx("issue tokens")?;
 
     tx.commit().await.ctx("commit transaction")?;
+    info!(target: "patrolli::api::audit", "password changed, refresh tokens revoked");
 
     Ok(
         ResponseData::from_status(StatusCode::OK).with_data(TokenResponse {
