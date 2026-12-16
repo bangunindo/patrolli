@@ -2317,6 +2317,16 @@
               }
             }
           },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Item not found",
             "content": {

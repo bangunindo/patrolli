@@ -4,14 +4,17 @@
 
 use super::get_item::fetch_item;
 use crate::OrderByDirection;
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{
+    Extension,
     extract::{Path, Query, State},
     http::StatusCode,
 };
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor, Resource};
 use patrolli::cache::item::ip_stats::Snapshot;
 use patrolli::config::item::{ItemKind, Listener, ListenerIpStats};
 use patrolli::db::query::ItemColumn;
@@ -140,6 +143,7 @@ fn page(
     responses(
         (status = 200, description = "Listener IP statistics", body = ResponseData<ItemIpStatsResponse>),
         (status = 400, description = "Invalid query or non-listener item", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Item not found", body = ResponseError),
         (status = 503, description = "No tracking node available", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -147,9 +151,11 @@ fn page(
 )]
 pub async fn get_item_ip_stats(
     State(state): State<Arc<AppState>>,
+    Extension(actor): Extension<Actor>,
     Path(id): Path<Uuid>,
     query: Result<Query<IpStatsQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<ResponseData<ItemIpStatsResponse>, ResponseError> {
+    require(&actor, Action::ConfigView, Resource::Global)?;
     let Query(query) = query.bad_request("Invalid IP stats query")?;
     if query
         .limit
