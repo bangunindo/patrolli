@@ -149,7 +149,10 @@ pub async fn list_pipelines(
             None,
             Box::new(
                 DbQuery::select()
-                    .expr(Expr::cust("COUNT(DISTINCT host_templates.host_id)"))
+                    .expr(Func::count_distinct(Expr::col((
+                        HostTemplates::Table,
+                        HostTemplates::HostId,
+                    ))))
                     .from(PipelineCanvases::Table)
                     .inner_join(
                         PipelineNodes::Table,
