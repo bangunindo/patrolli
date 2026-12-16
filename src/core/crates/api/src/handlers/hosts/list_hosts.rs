@@ -132,21 +132,30 @@ pub async fn list_hosts(
     const ITEM_COUNT_CTE: &str = "item_count";
     const TEMPLATE_AGG_CTE: &str = "template_agg";
 
-    // item_count cte
+    // Count the items in each host's assigned templates.
     let item_count_cte = {
         let mut q = DbQuery::select();
-        q.from(Items::Table)
+        q.from(HostTemplates::Table)
             .expr_as(
                 Expr::col((HostTemplates::Table, HostTemplates::HostId)),
                 "host_id",
             )
             .expr_as(Func::count(Expr::col(Asterisk)), "item_count")
-            .join(
+            .join_as(
                 JoinType::Join,
                 HostTemplates::Table,
-                Expr::col((HostTemplates::Table, HostTemplates::HostTemplateId))
-                    .eq(Expr::col((Items::Table, Items::HostTemplateId))),
+                "template_definition",
+                Expr::col(("template_definition", HostTemplates::TemplateId))
+                    .equals((HostTemplates::Table, HostTemplates::TemplateId))
+                    .and(Expr::col(("template_definition", HostTemplates::HostId)).is_null()),
             )
+            .join(
+                JoinType::Join,
+                Items::Table,
+                Expr::col((Items::Table, Items::HostTemplateId))
+                    .equals(("template_definition", HostTemplates::HostTemplateId)),
+            )
+            .and_where(Expr::col((HostTemplates::Table, HostTemplates::HostId)).is_not_null())
             .add_group_by([Expr::col((HostTemplates::Table, HostTemplates::HostId))]);
 
         CommonTableExpression::new()
