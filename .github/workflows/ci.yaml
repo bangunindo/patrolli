@@ -70,6 +70,9 @@ jobs:
     # when core and web are already published; !cancelled() runs past that.
     needs: [changes, images-merge]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.web == 'true' }}
+    permissions:
+      contents: read
+      attestations: read
     uses: ./.github/workflows/web-e2e.yaml
 
   images-plan:
@@ -162,30 +165,17 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Verify registry cache
         id: cache
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Branches can move the tag. Verify and import the same immutable digest.
-          if ! digest="$(docker buildx imagetools inspect "$GHCR_IMAGE:$CACHE_TAG" \
-            --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')"; then
-            echo "Cache unavailable; building cold"
-            exit 0
-          fi
-          ref="$GHCR_IMAGE@$digest"
-          if gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yaml" \
-            --source-ref refs/heads/main --deny-self-hosted-runners >/dev/null; then
-            echo "from=type=registry,ref=$ref" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Cache verification failed; building cold"
-          fi
+        uses: ./.github/actions/verify-registry-ref
+        with:
+          component: ${{ matrix.image }}
+          cache-tag: ${{ env.CACHE_TAG }}
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: src/${{ matrix.image }}
           platforms: linux/${{ matrix.arch }}
-          cache-from: ${{ steps.cache.outputs.from }}
-          cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:${{ env.CACHE_TAG }},mode=max
+          cache-from: ${{ steps.cache.outputs.cache-from }}
+          cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:${{ env.CACHE_TAG }},mode=max,ignore-error=true
           labels: |
             org.opencontainers.image.title=patrolli-${{ matrix.image }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -289,6 +279,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
+      - name: Require web E2E when selected
+        if: needs.changes.outputs.web == 'true' && needs.web-e2e.result != 'success'
+        run: |
+          echo "::error::Web E2E was required but did not succeed"
+          exit 1
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
