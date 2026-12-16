@@ -4690,9 +4690,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-channel"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87dec41d00d4f3481707c3eb1987d72310b14b316979547b61af0b74617c7e18"
+checksum = "d16192c918e29a463c12c8adbf256aae8c4fb4e98087ff24175c47262b6e9c94"
 dependencies = [
  "thiserror",
  "tokio",
@@ -4700,9 +4700,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-component-inventory-syntax"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6af15278c969dbbaa189f3bf8b9edd9b11975add05c41d0c046f41408a715b7"
+checksum = "f7eaaa992a35b5b4b3b5e6479550bf40c1a20ffbc38d21c82cea20005346360a"
 dependencies = [
  "proc-macro2",
  "syn 2.0.119",
@@ -4710,9 +4710,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-config"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19f66ef7f0e0865e6d45f98c1a307fdf8029a429a4061f7c592e385018b2354e"
+checksum = "5b38cf3574d611306de8e6a76f1945225be9f2b61745a74d51bf5add7879829d"
 dependencies = [
  "byte-unit",
  "hashbrown 0.17.2",
@@ -4731,9 +4731,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-engine"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6475721865aec2459ab0d1d5cadd8a7366deebe804e4eeeb09052e6822159f6"
+checksum = "b12c2d7a5cef9f4d30d0604df4355430a01d842455b70d227a4fcbe869cee093"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -4770,9 +4770,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-engine-macros"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a169de679c08fa7986eada301652ec35ca1b6ff2991ba96e3ee458ff7f60eb79"
+checksum = "0673efcd3bca0420b39a5d39a23a2b2c9afc01ff7e189f5e0447e0784df77f87"
 dependencies = [
  "otel-arrow-dfe-component-inventory-syntax",
  "proc-macro2",
@@ -4782,15 +4782,15 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-expohisto"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19c7476440072d61dc18b6e490c6acbf9d7813e0b47af2eebf10d794cbfca5c4"
+checksum = "c6579d4f7f11d71d113cae13ffafc9886e197ae93d34e040340ab859a1455124"
 
 [[package]]
 name = "otel-arrow-dfe-pdata"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58c638d8b556c4d179562c0fd2dffe45deafff5c121839d45a7a23281677f26d"
+checksum = "5333fd96d9d5767de23feb887779506e5b5ce279098c08f463eec77c567cb476"
 dependencies = [
  "ahash",
  "arrow",
@@ -4830,9 +4830,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-pdata-codec"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63bce7d1bf7254b1a443dc7f27d65f0aaf9d9b9cb34762c466a22b9647a92bdd"
+checksum = "0346866e26122aecf29e109f0f6cb5341a3df9fd0a35f424816607ee89b9f54e"
 dependencies = [
  "bytes",
  "linkme",
@@ -4846,9 +4846,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-pdata-otlp-macros"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0343829c94e613eee3bbf5fa85c5ec78dad9e133e8176b31227f764e04038906"
+checksum = "e48d5392deb5f50fbb577c6c4b86dc386859f2057f88af36b653125d969ba8bb"
 dependencies = [
  "otel-arrow-dfe-pdata-otlp-model",
  "proc-macro2",
@@ -4858,9 +4858,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-pdata-otlp-model"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39a43b2fdcc8de05b3f8d8defad006794f7fa2ed653df3ff638ee09278fa8cc9"
+checksum = "32e3b317120650935b24674fc62f5e5dfb98f4862594f41763c85d22f232a4b2"
 dependencies = [
  "tonic-prost-build",
 ]
@@ -4873,12 +4873,13 @@ checksum = "f72ca099fdfa6a55842e3f7d6bb053806ba1ec1280324cfebe1166dbadffea16"
 
 [[package]]
 name = "otel-arrow-dfe-query-engine"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15e98f690baa7a63c0d0a7ae0df69e7db8a03cba92e6bf9e729fce79fe49df29"
+checksum = "0ed8cd4fb89c6a3c16e6b218357b4216d93a1b6c7638f436582122ae316376c9"
 dependencies = [
  "arrow",
  "async-trait",
+ "caseless",
  "datafusion",
  "futures-core",
  "memchr",
@@ -4897,9 +4898,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-query-engine-languages"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8b76cce7ba308221334d5df58f344989eac2b5a54fa4fe637b14e12848b3f06"
+checksum = "249179e2ad15ca48a936efa041f28d53c80e52eb038503135eaf771f05e3974e"
 dependencies = [
  "chrono",
  "iso8601",
@@ -4912,9 +4913,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-state"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2b99d2217ea00209f80b0f096fa42d9eb743443fd3f121b211ef30decfe4adc"
+checksum = "55bb427fad68d98920930cfbb27952c26a66fe6e01396463ccbf32a10af1f3ae"
 dependencies = [
  "chrono",
  "flume",
@@ -4929,9 +4930,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-telemetry"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4d5a10161d12393ada08827c7f6c9f8da9545be9eb8ed13777cc461e08c0f89"
+checksum = "c858467208a2c04c59d8cdd87e21997352e787dbfa17d5ada10b371afec90597"
 dependencies = [
  "arc-swap",
  "async-channel",
@@ -4960,9 +4961,9 @@ dependencies = [
 
 [[package]]
 name = "otel-arrow-dfe-telemetry-macros"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e68a82b35dfcb3518e71ac8b031f8412d432343e5149daff5d335af8828eb98"
+checksum = "cc8fb469ee3beb8d47e40765eec99e62569424276354ccc1d1c1313f978fb069"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5423,6 +5424,7 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "arrow",
+ "arrow-select",
  "flume",
  "futures",
  "otel-arrow-dfe-config",

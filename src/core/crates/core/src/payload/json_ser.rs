@@ -37,7 +37,7 @@
 use anyhow::{Context, Result};
 use arrow::array::{
     Array, ArrayRef, AsArray, BooleanArray, DictionaryArray, Float64Array, ListArray,
-    PrimitiveArray, RecordBatch, StringArray, StructArray, UInt64Array,
+    PrimitiveArray, RecordBatch, StructArray, UInt64Array,
 };
 use arrow::datatypes::{
     ArrowPrimitiveType, DataType, DurationNanosecondType, Float64Type, Int32Type, Int64Type,
@@ -60,6 +60,7 @@ use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType;
 use otel_arrow_dfe_pdata::schema::{consts, is_valid_timestamp_time_zone};
 
 use super::Payload;
+use super::attr::StrCol;
 
 /// Output layout: one JSON per record, or one JSON per payload (OTLP hierarchy).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -200,7 +201,7 @@ fn empty_object<S: Serializer>(s: S) -> Result<S::Ok, S::Error> {
 // small column readers that resolve a row to a plain Rust scalar ------------------
 
 fn str_at<'a>(col: &Option<StrCol<'a>>, row: usize) -> &'a str {
-    col.as_ref().and_then(|c| c.at(row)).unwrap_or("")
+    col.as_ref().and_then(|c| c.str_at(row)).unwrap_or("")
 }
 
 fn bin_at<'a>(col: &Option<BinCol<'a>>, row: usize) -> Option<&'a [u8]> {
@@ -378,59 +379,8 @@ fn ts_col(arr: Option<&ArrayRef>) -> Option<Prim<'_, TimestampNanosecondType>> {
     }
 }
 
-/// Dict-aware accessor for a Utf8 column (plain or dictionary-encoded).
-enum StrCol<'a> {
-    Plain(&'a StringArray),
-    Dict8(&'a DictionaryArray<UInt8Type>, &'a StringArray),
-    Dict16(&'a DictionaryArray<UInt16Type>, &'a StringArray),
-}
-
-impl<'a> StrCol<'a> {
-    fn try_new(arr: Option<&'a ArrayRef>) -> Option<Self> {
-        let arr = arr?;
-        match arr.data_type() {
-            DataType::Utf8 => arr
-                .as_any()
-                .downcast_ref::<StringArray>()
-                .map(StrCol::Plain),
-            DataType::Dictionary(k, v) if **v == DataType::Utf8 => match **k {
-                DataType::UInt8 => {
-                    let d = arr.as_any().downcast_ref::<DictionaryArray<UInt8Type>>()?;
-                    let vals = d.values().as_any().downcast_ref::<StringArray>()?;
-                    Some(StrCol::Dict8(d, vals))
-                }
-                DataType::UInt16 => {
-                    let d = arr.as_any().downcast_ref::<DictionaryArray<UInt16Type>>()?;
-                    let vals = d.values().as_any().downcast_ref::<StringArray>()?;
-                    Some(StrCol::Dict16(d, vals))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// Borrow the string at `i` for the column's full lifetime — so dotted-key
-    /// expansion can keep `&'a str` keys in the nested tree without allocating.
-    fn at(&self, i: usize) -> Option<&'a str> {
-        match self {
-            StrCol::Plain(a) => a.is_valid(i).then(|| a.value(i)),
-            StrCol::Dict8(d, vals) => {
-                if !d.is_valid(i) {
-                    return None;
-                }
-                let k = d.keys().value(i) as usize;
-                vals.is_valid(k).then(|| vals.value(k))
-            }
-            StrCol::Dict16(d, vals) => {
-                if !d.is_valid(i) {
-                    return None;
-                }
-                let k = d.keys().value(i) as usize;
-                vals.is_valid(k).then(|| vals.value(k))
-            }
-        }
-    }
+fn str_col(arr: Option<&ArrayRef>) -> Option<StrCol<'_>> {
+    StrCol::try_new(arr?).ok()
 }
 
 /// Dict-aware accessor for Binary / FixedSizeBinary columns (plain or
@@ -562,7 +512,7 @@ impl<'a> AnyValCols<'a> {
     fn new(lookup: impl Fn(&str) -> Option<&'a ArrayRef>) -> Self {
         Self {
             typ: prim::<UInt8Type>(lookup(consts::ATTRIBUTE_TYPE)),
-            str: StrCol::try_new(lookup(consts::ATTRIBUTE_STR)),
+            str: str_col(lookup(consts::ATTRIBUTE_STR)),
             int: prim::<Int64Type>(lookup(consts::ATTRIBUTE_INT)),
             dbl: prim::<Float64Type>(lookup(consts::ATTRIBUTE_DOUBLE)),
             bol: lookup(consts::ATTRIBUTE_BOOL)
@@ -599,7 +549,7 @@ impl AnyValSer<'_> {
         let c = self.cols;
         let row = self.row;
         match AttributeValueType::try_from(c.typ_at(row)) {
-            Ok(AttributeValueType::Str) => match c.str.as_ref().and_then(|x| x.at(row)) {
+            Ok(AttributeValueType::Str) => match c.str.as_ref().and_then(|x| x.str_at(row)) {
                 Some(v) => s.serialize_str(v),
                 None => s.serialize_none(),
             },
@@ -640,7 +590,7 @@ impl AnyValSer<'_> {
         let row = self.row;
         match AttributeValueType::try_from(c.typ_at(row)) {
             Ok(AttributeValueType::Str) => {
-                single(s, "stringValue", c.str.as_ref().and_then(|x| x.at(row)))
+                single(s, "stringValue", c.str.as_ref().and_then(|x| x.str_at(row)))
             }
             Ok(AttributeValueType::Int) => single(
                 s,
@@ -814,7 +764,7 @@ struct AttrTable<'a> {
 impl<'a> AttrTable<'a> {
     fn new(batch: &'a RecordBatch, width: ParentWidth) -> Self {
         Self {
-            key: StrCol::try_new(batch.column_by_name(consts::ATTRIBUTE_KEY)),
+            key: str_col(batch.column_by_name(consts::ATTRIBUTE_KEY)),
             vals: AnyValCols::new(|n| batch.column_by_name(n)),
             index: build_parent_index(batch, width),
             pool: Cell::default(),
@@ -848,7 +798,7 @@ impl Serialize for AttrsSer<'_, '_> {
                         (t.key.as_ref(), t.index.get(self.parent_id))
                 {
                     for row in rows.iter() {
-                        if let Some(key) = key_col.at(row) {
+                        if let Some(key) = key_col.str_at(row) {
                             seq.serialize_element(&OtlpKv {
                                 key,
                                 val: AnyValSer {
@@ -1181,7 +1131,7 @@ fn build_nested<'a>(
             pool,
         };
         for row in rows.iter() {
-            if let Some(key) = key_col.at(row) {
+            if let Some(key) = key_col.str_at(row) {
                 insert_into_obj(&mut root, key, NestedNode::Leaf(row), &mut b);
             }
         }
@@ -1271,7 +1221,7 @@ impl<'a> ResourceCols<'a> {
         Some(Self {
             id: prim::<UInt16Type>(st.column_by_name(consts::ID)),
             dropped: prim::<UInt32Type>(st.column_by_name(consts::DROPPED_ATTRIBUTES_COUNT)),
-            schema_url: StrCol::try_new(st.column_by_name(consts::SCHEMA_URL)),
+            schema_url: str_col(st.column_by_name(consts::SCHEMA_URL)),
         })
     }
 
@@ -1300,8 +1250,8 @@ impl<'a> ScopeCols<'a> {
             .downcast_ref::<StructArray>()?;
         Some(Self {
             id: prim::<UInt16Type>(st.column_by_name(consts::ID)),
-            name: StrCol::try_new(st.column_by_name(consts::NAME)),
-            version: StrCol::try_new(st.column_by_name(consts::VERSION)),
+            name: str_col(st.column_by_name(consts::NAME)),
+            version: str_col(st.column_by_name(consts::VERSION)),
             dropped: prim::<UInt32Type>(st.column_by_name(consts::DROPPED_ATTRIBUTES_COUNT)),
         })
     }
@@ -1352,7 +1302,7 @@ fn serialize_resource_obj<S: Serializer>(
 fn resource_schema_url<'a>(cols: &Option<ResourceCols<'a>>, row: usize) -> &'a str {
     cols.as_ref()
         .and_then(|r| r.schema_url.as_ref())
-        .and_then(|c| c.at(row))
+        .and_then(|c| c.str_at(row))
         .unwrap_or("")
 }
 
@@ -1830,16 +1780,16 @@ fn logs(records: &OtapArrowRecords, layout: Layout, mode: Mode) -> Result<Vec<By
         ),
         log_attrs: AttrTable::from_records(records, ArrowPayloadType::LogAttrs, ParentWidth::U16),
         id: prim::<UInt16Type>(batch.column_by_name(consts::ID)),
-        scope_schema_url: StrCol::try_new(batch.column_by_name(consts::SCHEMA_URL)),
+        scope_schema_url: str_col(batch.column_by_name(consts::SCHEMA_URL)),
         time: ts_col(batch.column_by_name(consts::TIME_UNIX_NANO)),
         observed: ts_col(batch.column_by_name(consts::OBSERVED_TIME_UNIX_NANO)),
         severity_number: prim::<Int32Type>(batch.column_by_name(consts::SEVERITY_NUMBER)),
-        severity_text: StrCol::try_new(batch.column_by_name(consts::SEVERITY_TEXT)),
+        severity_text: str_col(batch.column_by_name(consts::SEVERITY_TEXT)),
         trace_id: BinCol::try_new(batch.column_by_name(consts::TRACE_ID)),
         span_id: BinCol::try_new(batch.column_by_name(consts::SPAN_ID)),
         flags: prim::<UInt32Type>(batch.column_by_name(consts::FLAGS)),
         dropped: prim::<UInt32Type>(batch.column_by_name(consts::DROPPED_ATTRIBUTES_COUNT)),
-        event_name: StrCol::try_new(batch.column_by_name(consts::EVENT_NAME)),
+        event_name: str_col(batch.column_by_name(consts::EVENT_NAME)),
         body,
     };
     emit(&ctx, layout)
@@ -1860,7 +1810,7 @@ impl<'a> EventCols<'a> {
         Self {
             id: prim::<UInt32Type>(batch.column_by_name(consts::ID)),
             time: ts_col(batch.column_by_name(consts::TIME_UNIX_NANO)),
-            name: StrCol::try_new(batch.column_by_name(consts::NAME)),
+            name: str_col(batch.column_by_name(consts::NAME)),
             dropped: prim::<UInt32Type>(batch.column_by_name(consts::DROPPED_ATTRIBUTES_COUNT)),
         }
     }
@@ -1916,7 +1866,7 @@ impl<'a> LinkCols<'a> {
             id: prim::<UInt32Type>(batch.column_by_name(consts::ID)),
             trace_id: BinCol::try_new(batch.column_by_name(consts::TRACE_ID)),
             span_id: BinCol::try_new(batch.column_by_name(consts::SPAN_ID)),
-            trace_state: StrCol::try_new(batch.column_by_name(consts::TRACE_STATE)),
+            trace_state: str_col(batch.column_by_name(consts::TRACE_STATE)),
             flags: prim::<UInt32Type>(batch.column_by_name(consts::FLAGS)),
             dropped: prim::<UInt32Type>(batch.column_by_name(consts::DROPPED_ATTRIBUTES_COUNT)),
         }
@@ -1975,7 +1925,7 @@ impl<'a> StatusCols<'a> {
         Some(Self {
             st,
             code: prim::<Int32Type>(st.column_by_name(consts::STATUS_CODE)),
-            message: StrCol::try_new(st.column_by_name(consts::STATUS_MESSAGE)),
+            message: str_col(st.column_by_name(consts::STATUS_MESSAGE)),
         })
     }
 
@@ -2230,12 +2180,12 @@ fn traces(records: &OtapArrowRecords, layout: Layout, mode: Mode) -> Result<Vec<
             ParentWidth::U32,
         ),
         id: prim::<UInt16Type>(batch.column_by_name(consts::ID)),
-        scope_schema_url: StrCol::try_new(batch.column_by_name(consts::SCHEMA_URL)),
+        scope_schema_url: str_col(batch.column_by_name(consts::SCHEMA_URL)),
         trace_id: BinCol::try_new(batch.column_by_name(consts::TRACE_ID)),
         span_id: BinCol::try_new(batch.column_by_name(consts::SPAN_ID)),
         parent_span_id: BinCol::try_new(batch.column_by_name(consts::PARENT_SPAN_ID)),
-        trace_state: StrCol::try_new(batch.column_by_name(consts::TRACE_STATE)),
-        name: StrCol::try_new(batch.column_by_name(consts::NAME)),
+        trace_state: str_col(batch.column_by_name(consts::TRACE_STATE)),
+        name: str_col(batch.column_by_name(consts::NAME)),
         kind: prim::<Int32Type>(batch.column_by_name(consts::KIND)),
         start: ts_col(batch.column_by_name(consts::START_TIME_UNIX_NANO)),
         duration: prim::<DurationNanosecondType>(
@@ -3143,13 +3093,13 @@ fn metrics(records: &OtapArrowRecords, layout: Layout, mode: Mode) -> Result<Vec
             ParentWidth::U16,
         ),
         id: prim::<UInt16Type>(batch.column_by_name(consts::ID)),
-        name: StrCol::try_new(batch.column_by_name(consts::NAME)),
-        description: StrCol::try_new(batch.column_by_name(consts::DESCRIPTION)),
-        unit: StrCol::try_new(batch.column_by_name(consts::UNIT)),
+        name: str_col(batch.column_by_name(consts::NAME)),
+        description: str_col(batch.column_by_name(consts::DESCRIPTION)),
+        unit: str_col(batch.column_by_name(consts::UNIT)),
         metric_type: prim::<UInt8Type>(batch.column_by_name(consts::METRIC_TYPE)),
         aggr: prim::<Int32Type>(batch.column_by_name(consts::AGGREGATION_TEMPORALITY)),
         is_monotonic: bool_col(batch.column_by_name(consts::IS_MONOTONIC)),
-        scope_schema_url: StrCol::try_new(batch.column_by_name(consts::SCHEMA_URL)),
+        scope_schema_url: str_col(batch.column_by_name(consts::SCHEMA_URL)),
         number: NumberDp::new(records),
         histogram: HistogramDp::new(records),
         exp: ExpHistogramDp::new(records),

@@ -150,6 +150,79 @@ fn filter(op: KeyValueOp, value: &str) -> Config {
 }
 
 #[tokio::test]
+async fn mask_attributes_reaches_the_sink_without_losing_records() {
+    let mut h = Harness::new();
+    let config = serde_json::from_value(serde_json::json!({
+        "type": "mask_attributes", "config": {
+            "masks": [{"table": "resource", "attribute_key": "host", "operation": "full",
+                "preserve_length": true, "mask_with": "*"},
+                {"table": "resource", "attribute_key": "absent", "operation": "full",
+                    "mask_with": "[REDACTED]"}]
+        }
+    }))
+    .unwrap();
+    let p = h.processor(config, &[]);
+    let s = h.sink(&[p]).await;
+    for pl in signals() {
+        h.send(Some(p), pl);
+    }
+    let rx = h.topics.get(&s).unwrap();
+    let batches: Vec<_> = rx.try_iter().collect();
+    assert_eq!(batches.len(), 3);
+    for pl in batches {
+        assert_eq!(crate::test_payloads::attr_strs(&pl,
+            otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType::ResourceAttrs,
+            "host"), vec!["*"]);
+    }
+    assert_eq!(h.node(p), (6, 0, 0));
+    assert_eq!(h.metrics().total_records_sent, 6);
+}
+
+#[tokio::test]
+async fn masking_failure_after_record_replacement_drops_the_batch_and_fails_preview() {
+    use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType::ScopeAttrs;
+    use otel_arrow_dfe_pdata::schema::consts;
+
+    let mut h = Harness::new();
+    let config = serde_json::from_value(serde_json::json!({
+        "type": "mask_attributes", "config": {"masks": [
+            {"table": "record", "attribute_key": "email", "operation": "full", "mask_with": "*"},
+            {"table": "scope", "attribute_key": "token", "operation": "full", "mask_with": "*"}
+        ]}
+    }))
+    .unwrap();
+    let p = h.processor(config, &[]);
+    let sink = h.sink(&[p]).await;
+    let mut pl = crate::test_payloads::logs_with_attrs(
+        &[],
+        &[("token", "private")],
+        &[&[("email", "a")], &[("email", "b")]],
+    );
+    // OTAP counts required columns, so a duplicate type can hide a missing parent.
+    let scope = pl.data.get(ScopeAttrs).unwrap();
+    let schema = scope.schema();
+    let key = schema.index_of(consts::ATTRIBUTE_KEY).unwrap();
+    let ty = schema.index_of(consts::ATTRIBUTE_TYPE).unwrap();
+    let value = schema.index_of(consts::ATTRIBUTE_STR).unwrap();
+    let malformed = scope.project(&[key, ty, ty, value]).unwrap();
+    pl.data.set(ScopeAttrs, malformed).unwrap();
+
+    h.send(Some(p), pl.clone());
+    assert!(h.received(sink).is_empty());
+    assert_eq!(h.node(p), (2, 0, 2));
+    assert_eq!(h.metrics().total_records_errored, 2);
+    assert_eq!(h.metrics().total_records_sent, 0);
+
+    let graph = h.cache.processor.read();
+    let Node::Processor(processor) = &graph.get_step(p).unwrap().node else {
+        unreachable!()
+    };
+    let preview = preview::Chain::new(vec![processor.clone()]);
+    let error = preview.run(pl, &h.cache).unwrap_err();
+    assert!(format!("{error:#}").contains("masking Scope attributes"));
+}
+
+#[tokio::test]
 async fn fan_out_counts_input_once_and_sends_once_per_sink() {
     let mut h = Harness::new();
     let p = h.processor(Config::Null, &[]);
@@ -549,6 +622,81 @@ async fn capture_with_rebatch_over_u16_does_not_panic() {
     let received = h.received(s);
     assert_eq!(received.iter().sum::<usize>(), n);
     assert!(received.iter().all(|&items| items <= u16::MAX as usize));
+}
+
+/// An OTAP batch can use every u16 metric ID, but merging two fragments
+/// supports only 65,535 IDs. Both batches have just two data points.
+#[tokio::test]
+async fn capture_skips_unmergeable_metrics_without_using_the_sample_slot() {
+    use arrow::array::{RecordBatch, UInt16Array};
+    use arrow::compute::take_record_batch;
+    use futures::FutureExt;
+    use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType::UnivariateMetrics;
+    use otel_arrow_dfe_pdata::schema::consts::ID;
+
+    wait_for_capture_gate().await;
+    let mut h = Harness::new();
+    let p = h.processor(Config::Null, &[]);
+    let s = h.sink(&[p]).await;
+    let mut sub = h
+        .cache
+        .processor
+        .subscribe_capture(p, &capture_request(p, 1))
+        .unwrap();
+
+    // Extend just the metric table. Only IDs 0 and 1 have data points.
+    let mut pl = signals().remove(1);
+    let max = usize::from(u16::MAX);
+    let root = pl.data.get(UnivariateMetrics).unwrap();
+    let root = take_record_batch(root, &UInt16Array::from(vec![0; max + 1])).unwrap();
+    let mut columns = root.columns().to_vec();
+    columns[root.schema().index_of(ID).unwrap()] =
+        Arc::new(UInt16Array::from_iter_values(0..=u16::MAX));
+    let root = RecordBatch::try_new(root.schema(), columns).unwrap();
+    for rows in [max + 1, max] {
+        pl.data.set(UnivariateMetrics, root.slice(0, rows)).unwrap();
+        h.send(Some(p), pl.clone());
+        let received = h.topics[&s].try_recv().unwrap();
+        assert_eq!((received.num_rows(), received.num_items()), (rows, 2));
+        assert!(h.topics[&s].is_empty());
+        assert_eq!(
+            sub.recv().now_or_never().transpose().unwrap().is_some(),
+            rows == max
+        );
+    }
+    assert_eq!(h.node(p), (4, 0, 0));
+}
+
+#[tokio::test]
+async fn capture_split_error_still_processes_the_original_batch() {
+    use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType::ResourceAttrs;
+    use otel_arrow_dfe_pdata::schema::consts;
+
+    wait_for_capture_gate().await;
+    let mut h = Harness::new();
+    let p = h.processor(Config::Null, &[]);
+    let s = h.sink(&[p]).await;
+    let _sub = h
+        .cache
+        .processor
+        .subscribe_capture(p, &capture_request(p, 1))
+        .unwrap();
+
+    // A missing parent ID prevents slicing the child table, but the
+    // unsplit batch can still pass through the null processor.
+    let mut pl = signals().remove(0);
+    let attrs = pl.data.get(ResourceAttrs).unwrap();
+    let schema = attrs.schema();
+    let key = schema.index_of(consts::ATTRIBUTE_KEY).unwrap();
+    let ty = schema.index_of(consts::ATTRIBUTE_TYPE).unwrap();
+    let value = schema.index_of(consts::ATTRIBUTE_STR).unwrap();
+    let malformed = attrs.project(&[key, ty, ty, value]).unwrap();
+    pl.data.set(ResourceAttrs, malformed).unwrap();
+    assert!(pl.split_items(1).is_err());
+
+    h.send(Some(p), pl);
+    assert_eq!(h.received(s), [2]);
+    assert_eq!(h.node(p), (2, 0, 0));
 }
 
 /// Shutdown with a sink that stopped consuming: `close` waits out its drain

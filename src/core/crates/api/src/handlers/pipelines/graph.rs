@@ -914,3 +914,59 @@ mod tests {
         assert!(find_cycle(&edges(&[(k, c)], &[(c, k)])).is_some());
     }
 }
+
+#[cfg(test)]
+mod masking_tests {
+    use super::*;
+    use crate::handlers::processors::create_processor::CreateProcessorRequest;
+    use crate::handlers::processors::update_processor::UpdateProcessorRequest;
+    use serde_json::json;
+
+    #[test]
+    fn masking_is_validated_on_processor_and_pipeline_saves() {
+        for (operation, preserve, replacement, pattern, valid) in [
+            ("full", false, json!(null), None, true),
+            ("full", false, json!(""), None, true),
+            ("full", true, json!("xx"), None, false),
+            ("partial", false, json!("*"), None, false),
+            ("partial", false, json!("*"), Some("x"), true),
+            ("partial", false, json!(2), Some("x"), false),
+            ("partial", false, json!(null), Some("x"), false),
+        ] {
+            let mut config = json!({"type": "mask_attributes", "config": {
+                "masks": [{"table": "record", "attribute_key": "email", "operation": operation,
+                    "preserve_length": preserve, "mask_with": replacement},
+                    {"table": "resource", "attribute_key": "token", "operation": "full",
+                        "mask_with": "[REDACTED]"}]
+            }});
+            if let Some(pattern) = pattern {
+                config["config"]["masks"][0]["value_regex"] = json!(pattern);
+            }
+            let body = json!({"name": "mask", "adm_status": 1, "config": config});
+            let create = serde_json::from_value::<CreateProcessorRequest>(body.clone());
+            let update = serde_json::from_value::<UpdateProcessorRequest>(body);
+            let group: GraphProcessorGroupContentInput = serde_json::from_value(json!({
+                "processors": [{"processor_id": Uuid::now_v7(), "name": "mask", "config": config}]
+            }))
+            .unwrap();
+            assert_eq!(
+                create.is_ok_and(|request| request.validate().is_ok()),
+                valid
+            );
+            assert_eq!(
+                update.is_ok_and(|request| request.validate().is_ok()),
+                valid
+            );
+            assert_eq!(group.validate().is_ok(), valid);
+        }
+        let bad_regex = json!({"type": "mask_attributes", "config": {
+            "masks": [{"table": "record", "attribute_key": "x", "operation": "partial",
+                "value_regex": "(", "mask_with": "*"}]
+        }});
+        let group: GraphProcessorGroupContentInput = serde_json::from_value(json!({
+            "processors": [{"processor_id": Uuid::now_v7(), "name": "mask", "config": bad_regex}]
+        }))
+        .unwrap();
+        assert!(format!("{:#}", group.validate().unwrap_err()).contains("regex"));
+    }
+}

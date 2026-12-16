@@ -15,10 +15,13 @@ use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::generate_count_query;
-use patrolli::db::schema::{AdmStatus, PipelineHosts, PipelineSinks, Pipelines, Visibility};
+use patrolli::db::schema::{
+    AdmStatus, HostTemplates, Items, PipelineCanvases, PipelineNodeSinks, PipelineNodeSourceItems,
+    PipelineNodes, Pipelines, Visibility,
+};
 use sea_query::extension::postgres::PgExpr;
 use sea_query::{
-    ColumnRef, Expr, ExprTrait, IntoColumnRef, PostgresQueryBuilder, Query as DbQuery,
+    ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, PostgresQueryBuilder, Query as DbQuery,
     QueryStatementBuilder,
 };
 use sea_query_postgres::PostgresBinder;
@@ -140,16 +143,44 @@ pub async fn list_pipelines(
 
     let total_query = generate_count_query(&query);
 
-    // Count the pipeline's allowed host and sink subsets for each list row.
+    // Count hosts and sinks used in the canvas.
     query.expr_as(
         Expr::SubQuery(
             None,
             Box::new(
                 DbQuery::select()
-                    .expr(Expr::cust("COUNT(*)"))
-                    .from(PipelineHosts::Table)
+                    .expr(Func::count_distinct(Expr::col((
+                        HostTemplates::Table,
+                        HostTemplates::HostId,
+                    ))))
+                    .from(PipelineCanvases::Table)
+                    .inner_join(
+                        PipelineNodes::Table,
+                        Expr::col((PipelineNodes::Table, PipelineNodes::CanvasId))
+                            .equals((PipelineCanvases::Table, PipelineCanvases::CanvasId)),
+                    )
+                    .inner_join(
+                        PipelineNodeSourceItems::Table,
+                        Expr::col((
+                            PipelineNodeSourceItems::Table,
+                            PipelineNodeSourceItems::NodeId,
+                        ))
+                        .equals((PipelineNodes::Table, PipelineNodes::NodeId)),
+                    )
+                    .inner_join(
+                        Items::Table,
+                        Expr::col((Items::Table, Items::ItemId)).equals((
+                            PipelineNodeSourceItems::Table,
+                            PipelineNodeSourceItems::ItemId,
+                        )),
+                    )
+                    .inner_join(
+                        HostTemplates::Table,
+                        Expr::col((HostTemplates::Table, HostTemplates::HostTemplateId))
+                            .equals((Items::Table, Items::HostTemplateId)),
+                    )
                     .and_where(
-                        Expr::col((PipelineHosts::Table, PipelineHosts::PipelineId))
+                        Expr::col((PipelineCanvases::Table, PipelineCanvases::PipelineId))
                             .eq(Expr::col((Pipelines::Table, Pipelines::PipelineId))),
                     )
                     .to_owned()
@@ -164,10 +195,23 @@ pub async fn list_pipelines(
             None,
             Box::new(
                 DbQuery::select()
-                    .expr(Expr::cust("COUNT(*)"))
-                    .from(PipelineSinks::Table)
+                    .expr(Func::count_distinct(Expr::col((
+                        PipelineNodeSinks::Table,
+                        PipelineNodeSinks::SinkId,
+                    ))))
+                    .from(PipelineCanvases::Table)
+                    .inner_join(
+                        PipelineNodes::Table,
+                        Expr::col((PipelineNodes::Table, PipelineNodes::CanvasId))
+                            .equals((PipelineCanvases::Table, PipelineCanvases::CanvasId)),
+                    )
+                    .inner_join(
+                        PipelineNodeSinks::Table,
+                        Expr::col((PipelineNodeSinks::Table, PipelineNodeSinks::NodeId))
+                            .equals((PipelineNodes::Table, PipelineNodes::NodeId)),
+                    )
                     .and_where(
-                        Expr::col((PipelineSinks::Table, PipelineSinks::PipelineId))
+                        Expr::col((PipelineCanvases::Table, PipelineCanvases::PipelineId))
                             .eq(Expr::col((Pipelines::Table, Pipelines::PipelineId))),
                     )
                     .to_owned()

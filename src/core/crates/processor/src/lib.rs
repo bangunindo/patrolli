@@ -9,6 +9,7 @@ mod attribute_filter;
 mod attribute_lookup;
 mod attribute_transform;
 mod dns_lookup;
+mod mask_attributes;
 pub mod preview;
 #[cfg(test)]
 mod test_alloc;
@@ -266,6 +267,18 @@ impl Worker {
                 self.log_node(step, n.elapsed(), pl_len, None, None);
                 Some(pl)
             }
+            Config::MaskAttributes(config) => match mask_attributes::mask_attributes(pl, config) {
+                Ok(pl) => {
+                    self.log_node(step, n.elapsed(), pl_len, None, None);
+                    Some(pl)
+                }
+                Err(e) => {
+                    // Only the table context is safe to log, not the underlying Arrow error.
+                    warn!(processor_id = %step.id(), error = %e, "attribute masking failed, batch dropped");
+                    self.log_node(step, n.elapsed(), pl_len, None, Some(pl_len));
+                    None
+                }
+            },
             Config::AttributeFilter(filter) => {
                 let res = attribute_filter::attribute_filter(pl, filter);
                 match res {
@@ -363,7 +376,40 @@ impl Worker {
         }
     }
 
-    // returns true if capture was sent
+    /// Reserve this second's sample only for a batch we can capture.
+    fn claim_capture(&self, processor_id: Uuid, pl: &payload::Payload) -> Option<Arc<Capture>> {
+        let captures = self.config_cache.processor.captures.read();
+        let capture = captures.get(&processor_id)?;
+        let ts = capture.last_send.load(Ordering::Relaxed);
+        let now = common::uptime();
+        if now.saturating_sub(Duration::from_nanos(ts)) < Duration::from_secs(1) {
+            return None;
+        }
+
+        // OTAP batches metrics by data point, but reindexing two pieces
+        // accepts at most u16::MAX metric rows, including rows without points.
+        // A whole-batch sample needs no merge. Leave the slot for the next
+        // batch if splitting this one could exceed the reindex limit.
+        if matches!(pl.data, OtapArrowRecords::Metrics(_))
+            && pl.num_rows() > usize::from(u16::MAX)
+            && pl.num_items() as u64 > capture.req.max_count
+        {
+            return None;
+        }
+
+        capture
+            .last_send
+            .compare_exchange(
+                ts,
+                now.as_nanos() as u64,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .ok()?;
+        Some(Arc::clone(capture))
+    }
+
+    /// Returns false when there are no subscribers left.
     fn send_capture(
         &self,
         capture: &Capture,
@@ -421,67 +467,31 @@ impl Worker {
                 // A captured batch is processed as two pieces, the sample and
                 // the rest, then rebatched. That is one payload, unless together
                 // they hold more items than one payload can.
-                let (pl, rebatched) = if let capture_guard =
-                    self.config_cache.processor.captures.read()
-                    && let Some(capture) = capture_guard.get(&processor.id)
-                    && let ts = capture.last_send.load(Ordering::Relaxed)
-                    && common::uptime().saturating_sub(Duration::from_nanos(ts))
-                        >= Duration::from_secs(1)
-                    && capture
-                        .last_send
-                        .compare_exchange(
-                            ts,
-                            common::uptime().as_nanos() as u64,
-                            Ordering::Relaxed,
-                            Ordering::Relaxed,
-                        )
-                        .is_ok()
-                {
-                    let (pl, rest, delivered) = match pl.split_items(capture.req.max_count as usize)
-                    {
-                        Ok((Some(capture_pl_in), rest)) => {
-                            let capture_pl_out =
-                                self.run_processor(step, capture_pl_in.clone(), processor, n);
-                            let delivered = match self.send_capture(
-                                capture,
-                                &capture_pl_in,
-                                capture_pl_out.as_ref(),
-                            ) {
-                                Ok(delivered) => delivered,
-                                Err(e) => {
-                                    debug!(
-                                        processor_id = %processor.id,
-                                        error = %format!("{e:#}"),
-                                        "capture serialization failed"
-                                    );
-                                    true
-                                }
-                            };
-                            let rest = rest.and_then(|pl| {
-                                self.run_processor(step, pl, processor, Instant::now())
-                            });
-                            (capture_pl_out, rest, delivered)
-                        }
-                        Ok((None, Some(pl))) => {
-                            (self.run_processor(step, pl, processor, n), None, true)
-                        }
-                        Ok((None, None)) => (None, None, true),
-                        Err(e) => {
-                            warn!(
+                let (pl, rebatched) = if let Some(capture) = self.claim_capture(processor.id, &pl)
+                    && let Ok((Some(sample), rest)) = pl
+                        .split_items(capture.req.max_count as usize)
+                        .inspect_err(|e| {
+                            debug!(
                                 processor_id = %processor.id,
                                 error = %format!("{e:#}"),
-                                "capture split failed, batch dropped"
+                                "capture split failed, skipping sample"
                             );
-                            (None, None, true)
-                        }
-                    };
-                    let capture = Arc::clone(capture);
-                    drop(capture_guard);
-                    if !delivered {
-                        self.config_cache
+                        }) {
+                    let pl = self.run_processor(step, sample.clone(), processor, n);
+                    match self.send_capture(&capture, &sample, pl.as_ref()) {
+                        Ok(true) => {}
+                        Ok(false) => self
+                            .config_cache
                             .processor
-                            .remove_capture_if_inactive(processor.id, &capture);
+                            .remove_capture_if_inactive(processor.id, &capture),
+                        Err(e) => debug!(
+                            processor_id = %processor.id,
+                            error = %format!("{e:#}"),
+                            "capture serialization failed"
+                        ),
                     }
+                    let rest =
+                        rest.and_then(|pl| self.run_processor(step, pl, processor, Instant::now()));
                     match (pl, rest) {
                         (Some(pl), Some(rest)) => {
                             let mut batch = PayloadBatch::new();

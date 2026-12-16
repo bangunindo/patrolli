@@ -1069,6 +1069,24 @@ processors:
   # `attribute_collect` captures incoming attributes into mutable lookup tables.
   # Commented for the same reason as the block above — it references the example
   # table ids — and parsed by a unit test, so it cannot drift either.
+  # Mask multiple attributes, rebuilding each affected table once.
+  # - id: 019c98c8-5512-70a2-906e-7ccd03618712
+  #   name: mask_email
+  #   type: mask_attributes
+  #   config:
+  #     masks:
+  #       - table: record                  # record | scope | resource
+  #         attribute_key: email           # exact, case-sensitive match
+  #         operation: partial             # partial | full
+  #         value_regex: '^[^@\s]([^@\s]*)@' # partial only: mask capture groups
+  #         preserve_length: true          # repeat one Unicode character per input character
+  #         length: 2                      # optional: mask at most 2 characters per match; keep the rest
+  #         mask_with: '*'
+  #       - table: resource
+  #         attribute_key: api.token
+  #         operation: full
+  #         mask_with: '[REDACTED]'         # full without preserve_length also accepts null, 2, ''
+
   # BEGIN attribute_collect example
   # - id: 019c98c8-5512-70a2-906e-7ccd03618711
   #   name: collect_interfaces
