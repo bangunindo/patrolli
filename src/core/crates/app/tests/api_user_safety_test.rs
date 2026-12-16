@@ -74,6 +74,18 @@ async fn passwordless_superadmins_do_not_count_toward_recovery() {
         .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
+    let linked = h
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "UPDATE users SET oidc_subject = $1 WHERE username = 'sso-only'",
+            &[&"fixture-oidc-subject"],
+        )
+        .await
+        .unwrap();
+    assert_eq!(linked, 1);
 
     for method in [Method::DELETE, Method::PATCH, Method::PUT] {
         let (status, body) = send(removal(&h, &alice, method, member_role)).await;
