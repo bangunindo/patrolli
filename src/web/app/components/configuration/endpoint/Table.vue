@@ -171,7 +171,7 @@ function toggleModalDelete(endpoint: IEndpoint | null = null) {
 				endpoint.endpoint_id ?? '',
 				clusterUrl ? [clusterUrl] : undefined
 			)
-			if (!res?.success) return
+			if (res?.success === false) return
 			removeSelectedEndpointKey(targetKey)
 			await refetchEndpointsAndClampPage()
 		}

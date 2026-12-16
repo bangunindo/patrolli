@@ -178,7 +178,7 @@ function toggleModalDelete(sink: ISink | null = null) {
 				sink.sink_id ?? '',
 				clusterUrl ? [clusterUrl] : undefined
 			)
-			if (!res?.success) return
+			if (res?.success === false) return
 			removeSelectedSinkKey(targetKey)
 			await refetchSinksAndClampPage()
 		}

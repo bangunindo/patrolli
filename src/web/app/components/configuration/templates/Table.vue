@@ -171,7 +171,7 @@ function toggleModalDelete(template: ITemplate | null = null) {
 				template.template_id ?? '',
 				clusterUrl ? [clusterUrl] : undefined
 			)
-			if (!res?.success) return
+			if (res?.success === false) return
 			removeSelectedTemplateKey(targetKey)
 			await refetchTemplatesAndClampPage()
 		}

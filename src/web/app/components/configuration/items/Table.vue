@@ -316,7 +316,7 @@ function toggleModalDelete(item: IItem | null = null) {
 			const urls = item.cluster_url ? [item.cluster_url] : getClusterUrls()
 			const targetKey = getItemKey(item)
 			const res = await itemsStore.deleteItem(item.item_id ?? '', urls)
-			if (!res?.success) return
+			if (res?.success === false) return
 			removeSelectedItemKey(targetKey)
 			await refetchItemsAndClampPage()
 		}

@@ -177,7 +177,7 @@ function toggleModalDelete(listener: IListener | null = null) {
 				listener.listener_id ?? '',
 				clusterUrl ? [clusterUrl] : undefined
 			)
-			if (!res?.success) return
+			if (res?.success === false) return
 			removeSelectedListenerKey(targetKey)
 			await refetchListenersAndClampPage()
 		}

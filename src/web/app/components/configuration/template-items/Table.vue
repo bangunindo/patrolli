@@ -193,7 +193,7 @@ function toggleModalDelete(item: IItem | null = null) {
 			const urls = getClusterUrls()
 			const targetKey = getItemKey(item)
 			const res = await templateItemsStore.deleteItem(item.item_id ?? '', urls)
-			if (!res?.success) return
+			if (res?.success === false) return
 			removeSelectedItemKey(targetKey)
 			await refetchItemsAndClampPage()
 		}
