@@ -93,4 +93,17 @@ async fn ip_stats_query_uses_resolved_config_and_pages_distinct_addresses() {
     .await
     .unwrap();
     assert_eq!(get(id, "").await.0, StatusCode::BAD_REQUEST);
+    db.execute(
+        "UPDATE items SET type='listener', listener_id=$2 WHERE item_id=$1",
+        &[&id, &listener],
+    )
+    .await
+    .unwrap();
+    db.execute(
+        "DELETE FROM role_permissions WHERE role_id = (SELECT role_id FROM users WHERE user_id = $1) AND action = 'config:view'",
+        &[&user.user_id],
+    )
+    .await
+    .unwrap();
+    assert_eq!(get(id, "").await.0, StatusCode::FORBIDDEN);
 }

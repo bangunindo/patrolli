@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+mod api_router;
+mod authorization;
 mod error;
 mod handlers;
 pub mod jwt;
@@ -12,20 +14,19 @@ use utoipa::{
     openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
 };
 
+use crate::api_router::{Access::*, ApiRouter};
 use crate::handlers::{
     OrderByDirection, auth, endpoints, health, hosts, items, listeners, nodes, pipelines,
     processor_builder, processors, sinks, templates, users,
 };
-use crate::jwt::require_auth;
 use crate::state::AppState;
 use axum::extract::MatchedPath;
 use axum::http::{Method, Request, header};
-use axum::{
-    Router, middleware,
-    response::Response,
-    routing::{any, delete, get, patch, post, put},
+use axum::{Router, middleware, response::Response, routing::MethodFilter};
+use patrolli::{
+    authz::Action::{ConfigCreate, ConfigDelete, ConfigEdit, ConfigView},
+    config::cluster::CorsConfig,
 };
-use patrolli::config::cluster::CorsConfig;
 use std::sync::Arc;
 use std::time::Duration;
 use tower_http::cors::CorsLayer;
@@ -33,7 +34,6 @@ use tower_http::trace::TraceLayer;
 use tower_http::{compression::CompressionLayer, decompression::RequestDecompressionLayer};
 use tracing::{Span, debug, field::Empty, info, info_span};
 use utoipa::OpenApi;
-use utoipa_swagger_ui::SwaggerUi;
 use uuid::Uuid;
 
 struct SecurityAddon;
@@ -147,156 +147,421 @@ async fn audit_mutation(req: axum::extract::Request, next: middleware::Next) -> 
 pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Router {
     let state = Arc::new(state);
 
-    // API routes
-    let mut api_routes = Router::new()
-        // Nodes
-        .route("/nodes", get(nodes::list_nodes))
-        .route("/nodes/{id}/links", get(nodes::get_node_links))
-        // Hosts
-        .route("/hosts", get(hosts::list_hosts))
-        .route("/hosts", post(hosts::create_host))
-        .route("/hosts/{id}", put(hosts::update_host))
-        .route("/hosts/{id}", delete(hosts::delete_host))
-        // Templates
-        .route("/templates", get(templates::list_templates))
-        .route("/templates/{id}", get(templates::get_template))
-        .route("/templates", post(templates::create_template))
-        .route("/templates/{id}", put(templates::update_template))
-        .route("/templates/{id}", delete(templates::delete_template))
-        .route("/templates/link/{id}", put(templates::link_template))
-        .route("/templates/unlink/{id}", put(templates::unlink_template))
-        .route("/templates/apply", post(templates::apply_template))
-        .route("/templates/unapply", post(templates::unapply_template))
-        // Items
-        .route("/items", get(items::list_items))
-        .route("/items/by-state", get(items::list_items_by_state))
+    let router = ApiRouter::new(state)
+        .route(MethodFilter::GET, "/health", Public, health::health_check)
         .route(
-            "/items/template/{template_id}",
-            post(items::create_template_item),
-        )
-        .route("/items/host/{host_id}", post(items::create_host_item))
-        .route("/items/{item_id}", get(items::get_item))
-        .route("/items/{item_id}/ip-stats", get(items::get_item_ip_stats))
-        .route("/items/{item_id}", put(items::update_item))
-        .route("/items/{item_id}/host", put(items::update_host_item))
-        .route(
-            "/items/{item_id}/template",
-            put(items::update_template_item),
+            MethodFilter::GET,
+            "/api/v1/nodes",
+            Permission(ConfigView),
+            nodes::list_nodes,
         )
         .route(
-            "/items/{item_id}/applied-template",
-            put(items::update_applied_template_item),
-        )
-        .route("/items/{item_id}", delete(items::delete_item))
-        .route("/items/{item_id}/execute-now", post(items::execute_now))
-        // Endpoints
-        .route("/endpoints", get(endpoints::list_endpoints))
-        .route("/endpoints", post(endpoints::create_endpoint))
-        .route("/endpoints/{endpoint_id}", put(endpoints::update_endpoint))
-        .route(
-            "/endpoints/{endpoint_id}",
-            delete(endpoints::delete_endpoint),
-        )
-        // Listeners
-        .route("/listeners", get(listeners::list_listeners))
-        .route("/listeners", post(listeners::create_listener))
-        .route("/listeners/{listener_id}", put(listeners::update_listener))
-        .route(
-            "/listeners/{listener_id}",
-            delete(listeners::delete_listener),
-        )
-        // Sinks
-        .route("/sinks", get(sinks::list_sinks))
-        .route("/sinks", post(sinks::create_sink))
-        .route("/sinks/{sink_id}", get(sinks::get_sink))
-        .route("/sinks/{sink_id}", put(sinks::update_sink))
-        .route("/sinks/{sink_id}", delete(sinks::delete_sink))
-        // Processor
-        .route("/processors", get(processors::list_processors))
-        .route("/processors", post(processors::create_processor))
-        .route(
-            "/processors/{processor_id}",
-            put(processors::update_processor),
+            MethodFilter::GET,
+            "/api/v1/nodes/{id}/links",
+            Permission(ConfigView),
+            nodes::get_node_links,
         )
         .route(
-            "/processors/{processor_id}",
-            delete(processors::delete_processor),
-        )
-        // Processor Builder
-        .route(
-            "/processor_builder/graph",
-            get(processor_builder::get_graph),
-        )
-        // Pipelines
-        .route("/pipelines", get(pipelines::list_pipelines))
-        .route("/pipelines", post(pipelines::create_pipeline))
-        .route("/pipelines/{pipeline_id}", get(pipelines::get_pipeline))
-        .route(
-            "/pipelines/{pipeline_id}",
-            delete(pipelines::delete_pipeline),
-        )
-        .route("/pipelines/{pipeline_id}", put(pipelines::update_pipeline))
-        .route(
-            "/pipelines/{pipeline_id}/canvases/{canvas_id}/graph",
-            get(pipelines::get_pipeline_graph),
+            MethodFilter::GET,
+            "/api/v1/hosts",
+            Permission(ConfigView),
+            hosts::list_hosts,
         )
         .route(
-            "/pipelines/{pipeline_id}/canvases/{canvas_id}/graph",
-            put(pipelines::update_pipeline_graph),
+            MethodFilter::POST,
+            "/api/v1/hosts",
+            Permission(ConfigCreate),
+            hosts::create_host,
         )
         .route(
-            "/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}",
-            get(pipelines::get_pipeline_node),
+            MethodFilter::PUT,
+            "/api/v1/hosts/{id}",
+            Permission(ConfigEdit),
+            hosts::update_host,
         )
         .route(
-            "/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}",
-            put(pipelines::update_pipeline_node),
+            MethodFilter::DELETE,
+            "/api/v1/hosts/{id}",
+            Permission(ConfigDelete),
+            hosts::delete_host,
         )
-        // Users
-        .route("/users", get(users::list_users))
-        .route("/users", post(users::create_user))
-        .route("/users/summary", get(users::get_user_summary))
-        .route("/users/{user_id}", get(users::get_user))
-        .route("/users/{user_id}", patch(users::update_user))
-        .route("/users/{user_id}", delete(users::delete_user))
-        .route("/users/{user_id}/unlink-sso", post(users::unlink_sso));
-
-    api_routes = api_routes.layer(axum::middleware::from_fn_with_state(
-        state.clone(),
-        require_auth,
-    ));
-
-    // WebSocket route for subscribing to capture events
-    let mut ws_routes = Router::new().route(
-        "/items/subscribe_stats",
-        any(items::subscribe_stats::ws_subscribe_stats),
-    );
-    ws_routes = ws_routes.route(
-        "/processors/subscribe_capture/{processor_id}",
-        any(processors::subscribe_capture::ws_subscribe_capture),
-    );
-    ws_routes = ws_routes.route(
-        "/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}/preview",
-        any(pipelines::preview_pipeline_node::ws_preview_pipeline_node),
-    );
-    ws_routes = ws_routes.layer(axum::middleware::from_fn_with_state(
-        state.clone(),
-        require_auth,
-    ));
-
-    // Auth routes
-    let auth_routes = Router::new()
-        .route("/login", post(auth::login))
-        .route("/logout", post(auth::logout))
-        .route("/refresh", post(auth::refresh));
-
-    let mut auth_protected_routes =
-        Router::new().route("/change-password", post(auth::change_password));
-
-    auth_protected_routes = auth_protected_routes.layer(axum::middleware::from_fn_with_state(
-        state.clone(),
-        require_auth,
-    ));
+        .route(
+            MethodFilter::GET,
+            "/api/v1/templates",
+            Permission(ConfigView),
+            templates::list_templates,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/templates/{id}",
+            Permission(ConfigView),
+            templates::get_template,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/templates",
+            Permission(ConfigCreate),
+            templates::create_template,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/templates/{id}",
+            Permission(ConfigEdit),
+            templates::update_template,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/templates/{id}",
+            Permission(ConfigDelete),
+            templates::delete_template,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/templates/link/{id}",
+            AllOf(&[ConfigEdit, ConfigCreate]),
+            templates::link_template,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/templates/unlink/{id}",
+            Permission(ConfigEdit),
+            templates::unlink_template,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/templates/apply",
+            AllOf(&[ConfigEdit, ConfigCreate]),
+            templates::apply_template,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/templates/unapply",
+            Permission(ConfigEdit),
+            templates::unapply_template,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/items",
+            Permission(ConfigView),
+            items::list_items,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/items/by-state",
+            Permission(ConfigView),
+            items::list_items_by_state,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/items/template/{template_id}",
+            Permission(ConfigCreate),
+            items::create_template_item,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/items/host/{host_id}",
+            Permission(ConfigCreate),
+            items::create_host_item,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/items/{item_id}",
+            Permission(ConfigView),
+            items::get_item,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/items/{item_id}/ip-stats",
+            Permission(ConfigView),
+            items::get_item_ip_stats,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/items/{item_id}",
+            Permission(ConfigEdit),
+            items::update_item,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/items/{item_id}/host",
+            Permission(ConfigEdit),
+            items::update_host_item,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/items/{item_id}/template",
+            Permission(ConfigEdit),
+            items::update_template_item,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/items/{item_id}/applied-template",
+            Permission(ConfigEdit),
+            items::update_applied_template_item,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/items/{item_id}",
+            Permission(ConfigDelete),
+            items::delete_item,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/items/{item_id}/execute-now",
+            Permission(ConfigEdit),
+            items::execute_now,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/endpoints",
+            Permission(ConfigView),
+            endpoints::list_endpoints,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/endpoints",
+            Permission(ConfigCreate),
+            endpoints::create_endpoint,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/endpoints/{endpoint_id}",
+            Permission(ConfigEdit),
+            endpoints::update_endpoint,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/endpoints/{endpoint_id}",
+            Permission(ConfigDelete),
+            endpoints::delete_endpoint,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/listeners",
+            Permission(ConfigView),
+            listeners::list_listeners,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/listeners",
+            Permission(ConfigCreate),
+            listeners::create_listener,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/listeners/{listener_id}",
+            Permission(ConfigEdit),
+            listeners::update_listener,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/listeners/{listener_id}",
+            Permission(ConfigDelete),
+            listeners::delete_listener,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/sinks",
+            Permission(ConfigView),
+            sinks::list_sinks,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/sinks",
+            Permission(ConfigCreate),
+            sinks::create_sink,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/sinks/{sink_id}",
+            Permission(ConfigView),
+            sinks::get_sink,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/sinks/{sink_id}",
+            Permission(ConfigEdit),
+            sinks::update_sink,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/sinks/{sink_id}",
+            Permission(ConfigDelete),
+            sinks::delete_sink,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/processors",
+            Permission(ConfigView),
+            processors::list_processors,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/processors",
+            Permission(ConfigCreate),
+            processors::create_processor,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/processors/{processor_id}",
+            Permission(ConfigEdit),
+            processors::update_processor,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/processors/{processor_id}",
+            Permission(ConfigDelete),
+            processors::delete_processor,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/processor_builder/graph",
+            Permission(ConfigView),
+            processor_builder::get_graph,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/pipelines",
+            Authenticated,
+            pipelines::list_pipelines,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/pipelines",
+            Authenticated,
+            pipelines::create_pipeline,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/pipelines/{pipeline_id}",
+            Authenticated,
+            pipelines::get_pipeline,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/pipelines/{pipeline_id}",
+            Authenticated,
+            pipelines::delete_pipeline,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/pipelines/{pipeline_id}",
+            Authenticated,
+            pipelines::update_pipeline,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/graph",
+            Authenticated,
+            pipelines::get_pipeline_graph,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/graph",
+            Authenticated,
+            pipelines::update_pipeline_graph,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}",
+            Authenticated,
+            pipelines::get_pipeline_node,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}",
+            Authenticated,
+            pipelines::update_pipeline_node,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/users",
+            ResourceScoped,
+            users::list_users,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/users",
+            ResourceScoped,
+            users::create_user,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/users/summary",
+            ResourceScoped,
+            users::get_user_summary,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/users/{user_id}",
+            ResourceScoped,
+            users::get_user,
+        )
+        .route(
+            MethodFilter::PATCH,
+            "/api/v1/users/{user_id}",
+            ResourceScoped,
+            users::update_user,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/users/{user_id}",
+            ResourceScoped,
+            users::delete_user,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/users/{user_id}/role",
+            ResourceScoped,
+            users::assign_user_role,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/users/{user_id}/unlink-sso",
+            ResourceScoped,
+            users::unlink_sso,
+        )
+        .websocket(
+            "/ws/v1/items/subscribe_stats",
+            Permission(ConfigView),
+            items::subscribe_stats::ws_subscribe_stats,
+        )
+        .websocket(
+            "/ws/v1/processors/subscribe_capture/{processor_id}",
+            Authenticated,
+            processors::subscribe_capture::ws_subscribe_capture,
+        )
+        .websocket(
+            "/ws/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}/preview",
+            Authenticated,
+            pipelines::preview_pipeline_node::ws_preview_pipeline_node,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/auth/login",
+            Public,
+            auth::login,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/auth/logout",
+            Public,
+            auth::logout,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/auth/refresh",
+            Public,
+            auth::refresh,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/auth/change-password",
+            ResourceScoped,
+            auth::change_password,
+        )
+        .mount_public_swagger()
+        .finish();
 
     // CORS configuration
     let mut cors = CorsLayer::new()
@@ -323,18 +588,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         cors = cors.allow_origin(cors_config.allow_origins.clone());
     }
 
-    // Main router with all components
-    Router::new()
-        .route("/health", get(health::health_check))
-        .nest("/api/v1/auth", auth_routes)
-        .nest("/api/v1/auth", auth_protected_routes)
-        .nest("/api/v1", api_routes)
-        .nest("/ws/v1", ws_routes)
-        // Swagger UI
-        .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()))
-        // Add state
-        .with_state(state)
-        // Add middleware
+    router
         .layer(cors)
         // Inside the trace layer, so the audit event inherits the request span.
         .layer(middleware::from_fn(audit_mutation))

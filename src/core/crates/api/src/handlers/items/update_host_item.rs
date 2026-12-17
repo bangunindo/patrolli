@@ -86,6 +86,8 @@ impl UpdateHostItemRequest {
 	),
 	request_body = UpdateHostItemRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Item updated", body = ResponseData<UpdateHostItemRequest>),
         (status = 400, description = "Item is not a host item", body = ResponseError),
         (status = 404, description = "Item not found", body = ResponseError),

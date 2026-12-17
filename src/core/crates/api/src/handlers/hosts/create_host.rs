@@ -58,6 +58,8 @@ pub enum Monitoring {
     responses(
         (status = 201, description = "Host created", body = ResponseData<CreateHostResponse>),
         (status = 400, description = "Invalid input", body = ResponseError),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "hosts",

@@ -73,6 +73,8 @@ pub struct UpdateEndpointResponse {
     request_body = UpdateEndpointRequest,
     responses(
         (status = 200, description = "Endpoint updated", body = ResponseData<UpdateEndpointResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Endpoint not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),

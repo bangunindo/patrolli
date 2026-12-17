@@ -116,6 +116,8 @@ pub struct ListHostResponse {
     params(ListHostParams),
     responses(
         (status = 200, description = "List of hosts", body = ListHostResponse),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "hosts",

@@ -34,6 +34,8 @@ type EmptyResponse = ();
     ),
     request_body = LinkTemplateRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Template updated", body = ResponseData<EmptyResponse>),
         (status = 404, description = "Template not found/Template destination not found", body = ResponseError),
         (status = 400, description = "Cannot link template to itself", body = ResponseError),

@@ -102,12 +102,16 @@ impl Harness {
 
     /// Inserts a user and signs an access token for it.
     pub async fn user(&self, username: &str) -> TestUser {
+        self.user_with_role(username, "member").await
+    }
+
+    pub async fn user_with_role(&self, username: &str, builtin_key: &str) -> TestUser {
         let user_id = Uuid::now_v7();
         let client = self.pool.get().await.expect("failed to get connection");
         client
             .execute(
-                "INSERT INTO users (user_id, username) VALUES ($1, $2)",
-                &[&user_id, &username],
+                "INSERT INTO users (user_id, username, role_id) VALUES ($1, $2, (SELECT role_id FROM roles WHERE builtin_key = $3))",
+                &[&user_id, &username, &builtin_key],
             )
             .await
             .expect("failed to insert user");
@@ -118,10 +122,27 @@ impl Harness {
         TestUser { user_id, token }
     }
 
-    /// A request to `path` as `user`.
-    pub fn request(&self, method: Method, path: &str, user: &TestUser) -> RequestBuilder {
+    pub async fn set_local_password(&self, user: &TestUser, password: &str) {
+        self.pool
+            .get()
+            .await
+            .expect("failed to get connection")
+            .execute(
+                "UPDATE users SET password_hash = crypt($2, gen_salt('bf', 4)) WHERE user_id = $1",
+                &[&user.user_id, &password],
+            )
+            .await
+            .expect("failed to set local password");
+    }
+
+    pub fn unauthenticated_request(&self, method: Method, path: &str) -> RequestBuilder {
         self.http
             .request(method, format!("{}{}", self.base_url, path))
+    }
+
+    /// A request to `path` as `user`.
+    pub fn request(&self, method: Method, path: &str, user: &TestUser) -> RequestBuilder {
+        self.unauthenticated_request(method, path)
             .bearer_auth(&user.token)
     }
 }

@@ -140,6 +140,7 @@ fn page(
     responses(
         (status = 200, description = "Listener IP statistics", body = ResponseData<ItemIpStatsResponse>),
         (status = 400, description = "Invalid query or non-listener item", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Item not found", body = ResponseError),
         (status = 503, description = "No tracking node available", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)

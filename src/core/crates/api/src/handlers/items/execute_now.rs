@@ -33,6 +33,7 @@ pub struct ExecuteNowResponse {
         (status = 202, description = "Item scheduled for the next tick, not completed", body = ResponseData<ExecuteNowResponse>),
         (status = 400, description = "Invalid item UUID"),
         (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Item not found in any node's cache", body = ResponseError),
         (status = 409, description = "Item is already running", body = ResponseError),
         (status = 422, description = "Item is not schedulable", body = ResponseError),

@@ -91,7 +91,7 @@ async fn seed_labeled(h: &Harness, user: &TestUser, resource: &str) {
 #[tokio::test]
 async fn list_labels_use_jsonb_containment_and_combine_before_pagination() {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     for resource in ["hosts", "listeners", "sinks", "items"] {
         seed_labeled(&h, &user, resource).await;
         for (labels, expected) in [
@@ -169,7 +169,7 @@ async fn list_labels_use_jsonb_containment_and_combine_before_pagination() {
 #[tokio::test]
 async fn all_five_lists_filter_stored_status_and_reject_invalid_query_values() {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     for resource in ["hosts", "listeners", "sinks"] {
         seed_labeled(&h, &user, resource).await;
     }
@@ -289,7 +289,7 @@ async fn all_five_lists_filter_stored_status_and_reject_invalid_query_values() {
 #[tokio::test]
 async fn list_hosts_template_ids_are_any_of_without_duplicates_or_partial_templates() {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     let host = create_host(&h, &user, "both-templates", 1).await;
     let other = create_host(&h, &user, "one-template", 0).await;
     create_host(&h, &user, "no-template", 1).await;
@@ -367,7 +367,7 @@ async fn list_hosts_template_ids_are_any_of_without_duplicates_or_partial_templa
 #[tokio::test]
 async fn list_items_filters_effective_status_and_host_node_before_pagination() {
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     let node_a = Uuid::now_v7();
     let node_b = Uuid::now_v7();
     let client = h.pool.get().await.unwrap();
@@ -607,7 +607,7 @@ async fn list_items_filters_by_the_state_the_nodes_hold() {
     use std::time::Duration;
 
     let h = Harness::start().await;
-    let user = h.user("alice").await;
+    let user = h.user_with_role("alice", "operator").await;
     let host = create_host(&h, &user, "state-host", 1).await;
     let client = h.pool.get().await.unwrap();
 
