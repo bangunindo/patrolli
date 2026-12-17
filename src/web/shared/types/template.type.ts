@@ -54,3 +54,30 @@ export interface ITemplateSelect extends ITemplate {
 export interface ITemplateApplyForm extends z.infer<typeof BulkApplyTemplateBody> {}
 
 export interface ITemplateUnapplyForm extends z.infer<typeof BulkUnapplyTemplateBody> {}
+
+export interface IBulkTemplateDeleteItem {
+	template_id: string
+	cluster_url?: string
+}
+
+export interface IBulkTemplateDeleteRequest {
+	items: IBulkTemplateDeleteItem[]
+}
+
+export interface IBulkTemplateBffSuccess {
+	template_id: string
+	cluster_url?: string
+}
+
+export interface IBulkTemplateBffFailure {
+	template_id: string
+	cluster_url?: string
+	error: string
+}
+
+export interface IBulkTemplateBffResponse extends IBaseResponse {
+	data?: {
+		succeeded: IBulkTemplateBffSuccess[]
+		failed: IBulkTemplateBffFailure[]
+	}
+}

@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { watchDebounced } from '@vueuse/core'
-import { onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import UserStatsCards from '@/components/users/UserStatsCards.vue'
 import UserToolbar from '@/components/users/UserToolbar.vue'
 import UserTable from '@/components/users/UserTable.vue'
@@ -24,6 +24,7 @@ definePageMeta({
 
 const appStore = useAppStore()
 const usersStore = useUsersStore()
+const userTableRef = ref<InstanceType<typeof UserTable> | null>(null)
 
 const userUrlSync = useUrlFilterSync(
 	{
@@ -60,6 +61,7 @@ function applyRouteState(parsed: ReturnType<typeof userUrlSync.readFromRoute>) {
 }
 
 userUrlSync.watchExternalRouteChange((parsed) => {
+	userTableRef.value?.clearSelection()
 	applyRouteState(parsed)
 	usersStore.fetchUsers()
 })
@@ -70,6 +72,7 @@ watchDebounced(
 		const normalized = (newUsername ?? '').trim()
 		if (normalized === lastFetchedUsername) return
 		lastFetchedUsername = normalized
+		userTableRef.value?.clearSelection()
 		usersStore.filter.offset = 0
 		usersStore.pagination.currentPage = 1
 		syncUrl()
@@ -81,6 +84,7 @@ watchDebounced(
 )
 
 const onResetFilter = () => {
+	userTableRef.value?.clearSelection()
 	usersStore.filter.username = undefined
 	lastFetchedUsername = ''
 	usersStore.filter.offset = 0
@@ -99,6 +103,14 @@ const onPagination = (payload: { limit: number; offset: number; page: number }) 
 	usersStore.pagination.rows = payload.limit
 	syncUrl()
 	usersStore.fetchUsers()
+}
+
+const onSyncPage = (payload: { limit: number; offset: number; page: number }) => {
+	usersStore.filter.limit = payload.limit
+	usersStore.filter.offset = payload.offset
+	usersStore.pagination.currentPage = payload.page
+	usersStore.pagination.rows = payload.limit
+	syncUrl()
 }
 
 const onSort = (payload: { key: string | null; order: 'asc' | 'desc' | null }) => {
@@ -192,7 +204,12 @@ const handleSuccessNotification = (message: string) => {
 			</div>
 
 			<div class="w-full flex flex-col lg:min-h-0">
-				<UserTable @paginate="onPagination" @sort="onSort" />
+				<UserTable
+					ref="userTableRef"
+					@paginate="onPagination"
+					@sync-page="onSyncPage"
+					@sort="onSort"
+				/>
 			</div>
 		</AppLayoutPageContainer>
 

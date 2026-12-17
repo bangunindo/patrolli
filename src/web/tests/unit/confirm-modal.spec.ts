@@ -206,4 +206,22 @@ describe('Global ModalConfirmation & useConfirm', () => {
 		handleCancel()
 		expect(await secondPromise).toBe('cancel')
 	})
+
+	it('does not mutate caller options when setConfirmLoadingText is called', async () => {
+		const { confirm, setConfirmLoadingText, confirmState, handleCancel } = useConfirm()
+		const originalOptions = {
+			title: 'Delete Hosts',
+			confirmText: 'Delete',
+			confirmLoadingText: 'Deleting...'
+		}
+
+		const promise = confirm(originalOptions)
+		setConfirmLoadingText('Deleting 2 / 5...')
+
+		expect(confirmState.options?.confirmLoadingText).toBe('Deleting 2 / 5...')
+		expect(originalOptions.confirmLoadingText).toBe('Deleting...')
+
+		handleCancel()
+		expect(await promise).toBe('cancel')
+	})
 })

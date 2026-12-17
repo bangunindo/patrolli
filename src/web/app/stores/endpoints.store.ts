@@ -9,7 +9,15 @@ import { defineStore } from 'pinia'
 import endpointsApi from '@/app/api/endpoints.api'
 
 import hostsApi from '@/app/api/hosts.api'
+import {
+	createClusterEntityMatcher,
+	fetchAllMatchingEntities,
+	runBulkEntityBatches,
+	type IBulkEntityActionProgress,
+	type IBulkEntityActionResult
+} from '@/app/helpers/bulk.helper'
 import { hydrateMissingByList } from '@/app/helpers/selection-hydration.helper'
+import type { TAdmStatus } from '@@/shared/types/api.type'
 import { FormMode } from '@@/shared/types/app.type'
 import {
 	EndpointType,
@@ -97,6 +105,119 @@ export const useEndpointsStore = defineStore(
 					loading.table = false
 				}
 			}
+		}
+
+		const fetchAllMatchingEndpoints = async (
+			clusterURLs?: string[],
+			batchSize = 200
+		): Promise<IEndpoint[]> =>
+			fetchAllMatchingEntities<IEndpoint>({
+				batchSize,
+				defaultError: 'Failed to fetch all matching endpoints',
+				getId: (e) => e.endpoint_id,
+				getClusterUrl: (e) => e.cluster_url,
+				fetchPage: async (offset, limit) => {
+					const response = await endpointsApi.getEndpoints(
+						{ ...filter, limit, offset },
+						clusterURLs,
+						{ suppressErrorToast: true, rethrowErrors: true }
+					)
+					return {
+						success: response?.success,
+						items: response?.data?.endpoints ?? [],
+						total: response?.data?.total ?? 0,
+						error: response?.error?.detail || response?.error?.title
+					}
+				}
+			})
+
+		const bulkUpdateEndpointStatus = async (
+			targetEndpoints: IEndpoint[],
+			admStatus: TAdmStatus,
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IEndpoint>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetEndpoints,
+				idKey: 'endpoint_id',
+				getId: (e) => e.endpoint_id,
+				getClusterUrl: (e) => e.cluster_url,
+				defaultError: 'Failed to update endpoint status',
+				executeBatch: (batch) =>
+					endpointsApi.bulkUpdateEndpointStatus(
+						{
+							items: batch.map((endpoint) => ({
+								endpoint_id: endpoint.endpoint_id,
+								host_id: endpoint.host_id,
+								name: endpoint.name,
+								config: endpoint.config,
+								adm_status: admStatus,
+								...(endpoint.cluster_url
+									? { cluster_url: endpoint.cluster_url }
+									: {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(e) => e.endpoint_id,
+					(e) => e.cluster_url
+				)
+				endpoints.value = endpoints.value.map((e) =>
+					matches(e) ? { ...e, adm_status: admStatus } : e
+				)
+			}
+
+			return { succeeded, failed }
+		}
+
+		const bulkDeleteEndpoints = async (
+			targetEndpoints: IEndpoint[],
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IEndpoint>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetEndpoints,
+				idKey: 'endpoint_id',
+				getId: (e) => e.endpoint_id,
+				getClusterUrl: (e) => e.cluster_url,
+				defaultError: 'Failed to delete endpoint',
+				executeBatch: (batch) =>
+					endpointsApi.bulkDeleteEndpoints(
+						{
+							items: batch.map((endpoint) => ({
+								endpoint_id: endpoint.endpoint_id,
+								...(endpoint.cluster_url
+									? { cluster_url: endpoint.cluster_url }
+									: {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(e) => e.endpoint_id,
+					(e) => e.cluster_url
+				)
+				endpoints.value = endpoints.value.filter((e) => !matches(e))
+			}
+
+			return { succeeded, failed }
 		}
 
 		const fetchHosts = async (
@@ -239,10 +360,13 @@ export const useEndpointsStore = defineStore(
 			selection,
 			resetFilter,
 			fetchEndpoints,
+			fetchAllMatchingEndpoints,
 			fetchHosts,
 			createEndpoint,
 			updateEndpoint,
 			deleteEndpoint,
+			bulkUpdateEndpointStatus,
+			bulkDeleteEndpoints,
 			endpointModalShow,
 			endpointFormMode,
 			toggleEndpointModalForm,

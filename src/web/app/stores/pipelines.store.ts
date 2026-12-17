@@ -6,11 +6,19 @@ import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import pipelinesApi from '@/app/api/pipelines.api'
 import appHelper from '@/app/helpers/app.helper'
+import {
+	createClusterEntityMatcher,
+	fetchAllMatchingEntities,
+	runBulkEntityBatches,
+	type IBulkEntityActionProgress,
+	type IBulkEntityActionResult
+} from '@/app/helpers/bulk.helper'
 import { formatUtcDate } from '@/app/helpers/date.helper'
 import {
 	createHostsPaginatedResource,
 	createSinksPaginatedResource
 } from '@/app/helpers/pipeline-resource.helper'
+import type { TAdmStatus } from '@@/shared/types/api.type'
 import { FormMode } from '@@/shared/types/app.type'
 import type {
 	CreatePipelineRequest,
@@ -166,6 +174,33 @@ export const usePipelineStore = defineStore(
 			loading.table = false
 		}
 
+		function mapPipelineItem(item: any): IPipelineItem {
+			const status: PipelineStatus = item.adm_status === 1 ? 'running' : 'stopped'
+			const access: PipelineAccess = item.visibility === 1 ? 'public' : 'private'
+			const hostIds: string[] = item.host_ids || []
+			const sinkIds: string[] = item.sink_ids || []
+			const clusterUrl = item.cluster_url || ''
+			return {
+				id: item.pipeline_id,
+				name: item.name,
+				code: `pipe-${item.pipeline_id.slice(0, 8)}`,
+				status,
+				adm_status: item.adm_status,
+				access,
+				visibility: item.visibility,
+				assignedHostsCount: item.host_count ?? hostIds.length,
+				assignedSinksCount: item.sink_count ?? sinkIds.length,
+				lastUpdate: formatUtcDate(item.last_updated, undefined, 'Just now'),
+				assignedHosts: hostIds,
+				assignedSinks: sinkIds,
+				createdAt: item.created_at,
+				cluster_url: clusterUrl,
+				cluster_name:
+					item.cluster_name || (clusterUrl ? appHelper.getClusterName(clusterUrl) : ''),
+				raw: item
+			} as IPipelineItem
+		}
+
 		const fetchPipelines = async (clusterURLs?: string[]) => {
 			const requestId = ++tableRequestId
 			loading.table = true
@@ -175,33 +210,7 @@ export const usePipelineStore = defineStore(
 				if (requestId !== tableRequestId) return
 				if (response?.success && response.data) {
 					const items = response.data.pipelines ?? []
-					pipelines.value = items.map((item: any) => {
-						const status: PipelineStatus = item.adm_status === 1 ? 'running' : 'stopped'
-						const access: PipelineAccess = item.visibility === 1 ? 'public' : 'private'
-						const hostIds: string[] = item.host_ids || []
-						const sinkIds: string[] = item.sink_ids || []
-						const clusterUrl = item.cluster_url || ''
-						return {
-							id: item.pipeline_id,
-							name: item.name,
-							code: `pipe-${item.pipeline_id.slice(0, 8)}`,
-							status,
-							adm_status: item.adm_status,
-							access,
-							visibility: item.visibility,
-							assignedHostsCount: item.host_count ?? hostIds.length,
-							assignedSinksCount: item.sink_count ?? sinkIds.length,
-							lastUpdate: formatUtcDate(item.last_updated, undefined, 'Just now'),
-							assignedHosts: hostIds,
-							assignedSinks: sinkIds,
-							createdAt: item.created_at,
-							cluster_url: clusterUrl,
-							cluster_name:
-								item.cluster_name ||
-								(clusterUrl ? appHelper.getClusterName(clusterUrl) : ''),
-							raw: item
-						} as IPipelineItem
-					})
+					pipelines.value = items.map(mapPipelineItem)
 					pagination.totalRecords = response.data.total ?? 0
 				}
 			} catch (err: any) {
@@ -213,6 +222,31 @@ export const usePipelineStore = defineStore(
 				}
 			}
 		}
+
+		const fetchAllMatchingPipelines = async (
+			clusterURLs?: string[],
+			batchSize = 200
+		): Promise<IPipelineItem[]> =>
+			fetchAllMatchingEntities<IPipelineItem>({
+				batchSize,
+				defaultError: 'Failed to fetch all matching pipelines',
+				getId: (p) => p.id,
+				getClusterUrl: (p) => p.cluster_url,
+				fetchPage: async (offset, limit) => {
+					const response = await pipelinesApi.getPipelines(
+						{ ...filter, limit, offset },
+						clusterURLs,
+						{ suppressErrorToast: true, rethrowErrors: true }
+					)
+					const responseError = (response as any)?.error
+					return {
+						success: response?.success,
+						items: (response?.data?.pipelines ?? []).map(mapPipelineItem),
+						total: response?.data?.total ?? 0,
+						error: responseError?.detail || responseError?.title
+					}
+				}
+			})
 
 		function fetchHostsForCluster(clusterURL?: string, search = '') {
 			return hostsResource.fetchFirst(resolveClusterUrls(clusterURL), search)
@@ -421,35 +455,91 @@ export const usePipelineStore = defineStore(
 			}
 		}
 
-		async function startSelected(ids: string[] = []) {
-			await Promise.all(
-				ids.map(async (id) => {
-					const target = pipelines.value.find((p) => p.id === id)
-					if (target && target.status !== 'running') {
-						await togglePipelineStatus(id, target.cluster_url)
-					}
-				})
-			)
+		const bulkUpdatePipelineStatus = async (
+			targetPipelines: IPipelineItem[],
+			admStatus: TAdmStatus,
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IPipelineItem>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetPipelines,
+				idKey: 'pipeline_id',
+				getId: (p) => p.id,
+				getClusterUrl: (p) => p.cluster_url,
+				defaultError: 'Failed to update pipeline status',
+				executeBatch: (batch) =>
+					pipelinesApi.bulkUpdatePipelines(
+						{
+							items: batch.map((pipeline) => ({
+								pipeline_id: pipeline.id,
+								adm_status: admStatus,
+								...(pipeline.cluster_url
+									? { cluster_url: pipeline.cluster_url }
+									: {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(p) => p.id,
+					(p) => p.cluster_url
+				)
+				const nextStatus: PipelineStatus = admStatus === 1 ? 'running' : 'stopped'
+				pipelines.value = pipelines.value.map((p) =>
+					matches(p) ? { ...p, adm_status: admStatus, status: nextStatus } : p
+				)
+			}
+
+			return { succeeded, failed }
 		}
 
-		async function stopSelected(ids: string[] = []) {
-			await Promise.all(
-				ids.map(async (id) => {
-					const target = pipelines.value.find((p) => p.id === id)
-					if (target && target.status === 'running') {
-						await togglePipelineStatus(id, target.cluster_url)
-					}
-				})
-			)
-		}
+		const bulkDeletePipelines = async (
+			targetPipelines: IPipelineItem[],
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IPipelineItem>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetPipelines,
+				idKey: 'pipeline_id',
+				getId: (p) => p.id,
+				getClusterUrl: (p) => p.cluster_url,
+				defaultError: 'Failed to delete pipeline',
+				executeBatch: (batch) =>
+					pipelinesApi.bulkDeletePipelines(
+						{
+							items: batch.map((pipeline) => ({
+								pipeline_id: pipeline.id,
+								...(pipeline.cluster_url
+									? { cluster_url: pipeline.cluster_url }
+									: {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
 
-		async function deleteSelected(ids: string[] = []) {
-			await Promise.all(
-				ids.map(async (id) => {
-					const target = pipelines.value.find((p) => p.id === id)
-					await deletePipeline(id, target?.cluster_url)
-				})
-			)
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(p) => p.id,
+					(p) => p.cluster_url
+				)
+				pipelines.value = pipelines.value.filter((p) => !matches(p))
+			}
+
+			return { succeeded, failed }
 		}
 
 		return {
@@ -467,13 +557,13 @@ export const usePipelineStore = defineStore(
 			availableSinksTotal,
 			sinksSearchQuery,
 			sinkNameCache,
-			startSelected,
-			stopSelected,
-			deleteSelected,
+			bulkUpdatePipelineStatus,
+			bulkDeletePipelines,
 			togglePipelineStatus,
 			deletePipeline,
 			resetFilter,
 			fetchPipelines,
+			fetchAllMatchingPipelines,
 			fetchHostsForCluster,
 			loadMoreHosts,
 			resolveAllHostIds,
