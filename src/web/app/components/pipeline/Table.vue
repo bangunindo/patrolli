@@ -6,18 +6,25 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { watchDebounced } from '@vueuse/core'
+import appHelper from '@/app/helpers/app.helper'
+import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
+import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
+import AppModalBulkStatus, { type IBulkStatusOption } from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { usePipelineStore } from '@/stores/pipelines.store'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IPipelineItem } from '@@/shared/types/pipeline.type'
 
+const route = useRoute()
 const router = useRouter()
 const pipelineStore = usePipelineStore()
 const { confirm } = useConfirm()
+const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
 const pipelineUrlSync = useUrlFilterSync(
 	{
@@ -40,58 +47,88 @@ function syncUrl() {
 	})
 }
 
-// Selection state for AppTable
-const selectedPipelines = ref<IPipelineItem[]>([])
+const getPipelineKey = (pipeline: IPipelineItem) =>
+	makeClusterCompositeKey(pipeline.id, pipeline.cluster_url)
 
-// Status confirmation modal state (Start / Stop)
+const pipelineBulkStatusOptions: IBulkStatusOption[] = [
+	{
+		value: 1,
+		label: 'Running',
+		description: 'Start selected pipelines',
+		dotClass: 'bg-emerald-500'
+	},
+	{
+		value: 0,
+		label: 'Stopped',
+		description: 'Stop selected pipelines',
+		dotClass: 'bg-rose-500'
+	}
+]
+
+const {
+	selectedItems: selectedPipelines,
+	effectiveSelectedCount,
+	showSelectAllButton,
+	selectionScopeLabel,
+	clearSelection,
+	selectAll: onSelectAllPages,
+	onUpdateSelected,
+	syncWithCurrentItems,
+	removeKey: removeSelectedPipelineKey,
+	showBulkStatusModal,
+	bulkActionLoading,
+	bulkStatusProgressText,
+	refetchAndClampPage: refetchPipelinesAndClampPage,
+	onConfirmBulkStatus,
+	onBulkDelete
+} = useTableBulkActions<IPipelineItem>({
+	items: () => pipelineStore.pipelines,
+	totalRecords: () => pipelineStore.pagination.totalRecords,
+	getKey: getPipelineKey,
+	fetchAllMatching: () => pipelineStore.fetchAllMatchingPipelines(getClusterUrls()),
+	singularLabel: 'pipeline',
+	pluralLabel: 'pipelines',
+	statusLabels: { active: 'Running', inactive: 'Stopped' },
+	updateStatus: (targets, status, onProgress) =>
+		pipelineStore.bulkUpdatePipelineStatus(targets, status, onProgress),
+	deleteItems: (targets, onProgress) => pipelineStore.bulkDeletePipelines(targets, onProgress),
+	paginationClamp: {
+		fetchPage: () => pipelineStore.fetchPipelines(getClusterUrls()),
+		hasError: () => Boolean(pipelineStore.error),
+		pagination: pipelineStore.pagination,
+		setOffset: (offset) => {
+			pipelineStore.filter.offset = offset
+		},
+		syncUrl
+	}
+})
+
 const showModalStatus = ref(false)
 const pendingStatusAction = ref<'start' | 'stop'>('start')
-const pendingStatusType = ref<'single' | 'bulk'>('single')
 const pendingSingleStatusPipeline = ref<IPipelineItem | null>(null)
 
 function promptStatusSingle(pipeline: IPipelineItem, action: 'start' | 'stop') {
 	pendingStatusAction.value = action
-	pendingStatusType.value = 'single'
 	pendingSingleStatusPipeline.value = pipeline
-	showModalStatus.value = true
-}
-
-function promptStatusBulk(action: 'start' | 'stop') {
-	pendingStatusAction.value = action
-	pendingStatusType.value = 'bulk'
 	showModalStatus.value = true
 }
 
 const statusModalTitle = computed(() => {
 	const actionText = pendingStatusAction.value === 'start' ? 'Start' : 'Stop'
-	if (pendingStatusType.value === 'single') {
-		return `${actionText} Pipeline`
-	}
-	return `${actionText} Selected Pipelines`
+	return `${actionText} Pipeline`
 })
 
 const statusModalMessage = computed(() => {
 	const actionText = pendingStatusAction.value === 'start' ? 'start' : 'stop'
-	if (pendingStatusType.value === 'single') {
-		return `Are you sure you want to ${actionText} the pipeline "${pendingSingleStatusPipeline.value?.name}"?`
-	}
-	return `Are you sure you want to ${actionText} ${selectedPipelines.value.length} selected pipelines?`
+	return `Are you sure you want to ${actionText} the pipeline "${pendingSingleStatusPipeline.value?.name}"?`
 })
 
 async function onStatusConfirm() {
-	if (pendingStatusType.value === 'single' && pendingSingleStatusPipeline.value) {
+	if (pendingSingleStatusPipeline.value) {
 		await pipelineStore.togglePipelineStatus(
 			pendingSingleStatusPipeline.value.id,
 			pendingSingleStatusPipeline.value.cluster_url
 		)
-	} else if (pendingStatusType.value === 'bulk') {
-		const ids = selectedPipelines.value.map((p) => p.id)
-		if (pendingStatusAction.value === 'start') {
-			await pipelineStore.startSelected(ids)
-		} else {
-			await pipelineStore.stopSelected(ids)
-		}
-		selectedPipelines.value = []
 	}
 	showModalStatus.value = false
 }
@@ -133,7 +170,7 @@ function onChangePage(payload: { limit: number; offset: number; page?: number })
 		pipelineStore.filter.limit = payload.limit
 		pipelineStore.filter.offset = payload.offset
 		syncUrl()
-		pipelineStore.fetchPipelines()
+		pipelineStore.fetchPipelines(getClusterUrls())
 	}
 }
 
@@ -141,7 +178,7 @@ function onSort(payload: { key?: string; order?: 'asc' | 'desc' | null }) {
 	pipelineStore.filter.order_by = (payload.key as any) ?? undefined
 	pipelineStore.filter.order_dir = payload.order ?? undefined
 	syncUrl()
-	pipelineStore.fetchPipelines()
+	pipelineStore.fetchPipelines(getClusterUrls())
 }
 
 let lastFetchedName = pipelineStore.filter.name ?? ''
@@ -149,10 +186,12 @@ let lastFetchedName = pipelineStore.filter.name ?? ''
 const hasActiveFilter = computed(() => Boolean(pipelineStore.filter.name?.trim()))
 
 async function onFilter() {
+	lastFetchedName = (pipelineStore.filter.name ?? '').trim()
+	clearSelection()
 	pipelineStore.pagination.currentPage = 1
 	pipelineStore.filter.offset = 0
 	syncUrl()
-	pipelineStore.fetchPipelines()
+	pipelineStore.fetchPipelines(getClusterUrls())
 }
 
 function resetFilter() {
@@ -173,13 +212,14 @@ function applyRouteState(parsed: ReturnType<typeof pipelineUrlSync.readFromRoute
 }
 
 pipelineUrlSync.watchExternalRouteChange((parsed) => {
+	clearSelection()
 	applyRouteState(parsed)
-	pipelineStore.fetchPipelines()
+	pipelineStore.fetchPipelines(getClusterUrls())
 })
 
 onMounted(() => {
 	applyRouteState(pipelineUrlSync.readFromRoute())
-	pipelineStore.fetchPipelines()
+	pipelineStore.fetchPipelines(getClusterUrls())
 })
 
 watchDebounced(
@@ -198,14 +238,7 @@ watchDebounced(
 pipelineStore.$onAction((context) => {
 	if (context.name == 'fetchPipelines') {
 		context.after(() => {
-			const pipelineIds = selectedPipelines.value.flatMap((p: any) => p.id)
-			const selected = pipelineStore.pipelines.filter((pipeline) => {
-				return typeof pipeline.id.includeTexts === 'function'
-					? pipeline.id.includeTexts(pipelineIds)
-					: pipelineIds.includes(pipeline.id)
-			})
-
-			selectedPipelines.value = selected
+			syncWithCurrentItems()
 		})
 	}
 })
@@ -243,25 +276,6 @@ async function navigateToBuilder(pipeline?: IPipelineItem) {
 	})
 }
 
-// Bulk Actions
-function promptBulkDelete() {
-	const count = selectedPipelines.value.length
-	const ids = selectedPipelines.value.map((p) => p.id)
-	void confirm({
-		title: 'Delete Pipeline',
-		badge: 'Delete',
-		badgeTone: 'destructive',
-		description: `Are you sure you want to delete ${count} selected pipelines?\nThis action cannot be undone.`,
-		confirmText: 'Delete',
-		cancelText: 'Cancel',
-		confirmVariant: 'destructive',
-		onConfirm: async () => {
-			await pipelineStore.deleteSelected(ids)
-			selectedPipelines.value = []
-		}
-	})
-}
-
 function promptDeleteSingle(pipeline: IPipelineItem) {
 	void confirm({
 		title: 'Delete Pipeline',
@@ -272,8 +286,10 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 		cancelText: 'Cancel',
 		confirmVariant: 'destructive',
 		onConfirm: async () => {
-			await pipelineStore.deletePipeline(pipeline.id, pipeline.cluster_url)
-			selectedPipelines.value = selectedPipelines.value.filter((p) => p.id !== pipeline.id)
+			const deleted = await pipelineStore.deletePipeline(pipeline.id, pipeline.cluster_url)
+			if (!deleted) return
+			removeSelectedPipelineKey(getPipelineKey(pipeline))
+			await refetchPipelinesAndClampPage()
 		}
 	})
 }
@@ -313,55 +329,24 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 					<span>Reset</span>
 				</UiButton>
 			</div>
-
-			<!-- Bulk Actions Toolbar (Figma Design) -->
-			<div v-if="selectedPipelines.length > 0" class="w-full md:w-auto">
-				<div
-					class="flex flex-wrap items-center gap-2 p-1 px-2 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-[#BAE6FD] dark:border-sky-800/80 animate-in fade-in duration-150"
-				>
-					<span
-						class="px-2.5 py-1 rounded-md text-xs font-semibold bg-primary text-primary-foreground shadow-xs"
-					>
-						{{ selectedPipelines.length }} Selected
-					</span>
-
-					<!-- Stop Selected Button -->
-					<UiButton
-						variant="outline"
-						size="sm"
-						class="h-8 gap-1.5 text-xs text-foreground border-[#D8D9DB] dark:border-border bg-white dark:bg-card hover:bg-slate-50 dark:hover:bg-accent"
-						@click="promptStatusBulk('stop')"
-					>
-						<UiIcon name="stop-circle-outline" size="14px" class="text-amber-500" />
-						<span>Stop Selected</span>
-					</UiButton>
-
-					<!-- Start Selected Button -->
-					<UiButton
-						variant="outline"
-						size="sm"
-						class="h-8 gap-1.5 text-xs text-emerald-600 border-emerald-600/30 bg-white dark:bg-card hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
-						@click="promptStatusBulk('start')"
-					>
-						<UiIcon name="play-circle-outline" size="14px" />
-						<span>Start Selected</span>
-					</UiButton>
-
-					<!-- Delete Selected Button -->
-					<UiButton
-						variant="outline"
-						size="sm"
-						class="h-8 gap-1.5 text-xs text-[#C5192D] border-[#C5192D]/40 bg-white dark:bg-card hover:bg-rose-50 dark:hover:bg-rose-950/40"
-						@click="promptBulkDelete"
-					>
-						<UiIcon name="delete-outline" size="14px" />
-						<span>Delete Selected</span>
-					</UiButton>
-				</div>
-			</div>
 		</div>
 
-		<!-- Central AppTable Component -->
+		<AppBulkActionBar
+			v-if="effectiveSelectedCount > 0"
+			:selected-count="effectiveSelectedCount"
+			:total-count="pipelineStore.pagination.totalRecords"
+			:show-select-all="showSelectAllButton"
+			:scope-label="selectionScopeLabel"
+			:loading="bulkActionLoading"
+			singular-label="pipeline"
+			plural-label="pipelines"
+			test-id="pipeline-bulk-action-bar"
+			@select-all="onSelectAllPages"
+			@unselect-all="clearSelection"
+			@update-status="showBulkStatusModal = true"
+			@delete="onBulkDelete"
+		/>
+
 		<AppTable
 			v-bind="{
 				columns: headerTable,
@@ -370,12 +355,13 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 				hasError: Boolean(pipelineStore.error),
 				pagination: pipelineStore.pagination
 			}"
-			v-model:selected="selectedPipelines"
-			selection-key="id"
+			:selected="selectedPipelines"
+			:selection-key="getPipelineKey"
 			use-selection
 			use-action
 			:sort-key="pipelineStore.filter.order_by ?? null"
 			:sort-order="pipelineStore.filter.order_dir ?? null"
+			@update:selected="onUpdateSelected"
 			@update:sort="onSort"
 			@update:page="onChangePage"
 		>
@@ -549,6 +535,20 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 				</UiDialogFooter>
 			</UiDialogContent>
 		</UiDialog>
+
+		<AppModalBulkStatus
+			:show-modal="showBulkStatusModal"
+			:selected-count="effectiveSelectedCount"
+			:loading="bulkActionLoading"
+			:progress-text="bulkStatusProgressText"
+			title="Update Pipeline Status"
+			singular-label="pipeline"
+			plural-label="pipelines"
+			radio-name="bulk_pipeline_status"
+			:options="pipelineBulkStatusOptions"
+			@dismiss="showBulkStatusModal = false"
+			@confirm="onConfirmBulkStatus"
+		/>
 	</div>
 </template>
 

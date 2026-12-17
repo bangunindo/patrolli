@@ -4,6 +4,14 @@
 
 import { computed, reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
+import {
+	createClusterEntityMatcher,
+	fetchAllMatchingEntities,
+	runBulkEntityBatches,
+	type IBulkEntityActionProgress,
+	type IBulkEntityActionResult
+} from '@/app/helpers/bulk.helper'
+import type { TAdmStatus } from '@@/shared/types/api.type'
 import { FormMode } from '@@/shared/types/app.type'
 import type {
 	CreateUserRequest,
@@ -138,6 +146,13 @@ export const useUsersStore = defineStore('users', () => {
 
 	let tableRequestId = 0
 
+	function mapUserRecord(u: any): IUserRecord {
+		return {
+			...u,
+			clusters: u.clusters || (u.cluster_name ? [u.cluster_name] : [])
+		}
+	}
+
 	const fetchUsers = async (clusterURLs?: string[]) => {
 		const requestId = ++tableRequestId
 		loading.table = true
@@ -152,10 +167,7 @@ export const useUsersStore = defineStore('users', () => {
 			])
 			if (requestId !== tableRequestId) return
 			if (response?.success) {
-				users.value = (response.data?.users ?? []).map((u: any) => ({
-					...u,
-					clusters: u.clusters || (u.cluster_name ? [u.cluster_name] : [])
-				}))
+				users.value = (response.data?.users ?? []).map(mapUserRecord)
 				pagination.totalRecords = response.data?.total ?? 0
 			}
 			return response
@@ -168,6 +180,111 @@ export const useUsersStore = defineStore('users', () => {
 				loading.table = false
 			}
 		}
+	}
+
+	const fetchAllMatchingUsers = async (
+		clusterURLs?: string[],
+		batchSize = 200
+	): Promise<IUserRecord[]> =>
+		fetchAllMatchingEntities<IUserRecord>({
+			batchSize,
+			defaultError: 'Failed to fetch all matching users',
+			getId: (u) => u.user_id,
+			getClusterUrl: (u) => u.cluster_url,
+			fetchPage: async (offset, limit) => {
+				const response = await usersApi.getUsers(
+					{ ...filter, limit, offset },
+					clusterURLs,
+					{ suppressErrorToast: true, rethrowErrors: true }
+				)
+				const responseError = (response as any)?.error
+				return {
+					success: response?.success,
+					items: (response?.data?.users ?? []).map(mapUserRecord),
+					total: response?.data?.total ?? 0,
+					error: responseError?.detail || responseError?.title
+				}
+			}
+		})
+
+	const bulkUpdateUserStatus = async (
+		targetUsers: IUserRecord[],
+		admStatus: TAdmStatus,
+		onProgress?: (progress: IBulkEntityActionProgress) => void
+	): Promise<IBulkEntityActionResult<IUserRecord>> => {
+		const { succeeded, failed } = await runBulkEntityBatches({
+			targetItems: targetUsers,
+			idKey: 'user_id',
+			getId: (u) => u.user_id,
+			getClusterUrl: (u) => u.cluster_url,
+			defaultError: 'Failed to update user status',
+			executeBatch: (batch) =>
+				usersApi.bulkUpdateUsers(
+					{
+						items: batch.map((user) => ({
+							user_id: user.user_id,
+							adm_status: admStatus,
+							...(user.cluster_url ? { cluster_url: user.cluster_url } : {})
+						}))
+					},
+					{
+						suppressSuccessToast: true,
+						suppressErrorToast: true,
+						rethrowErrors: true
+					}
+				),
+			onProgress
+		})
+
+		if (succeeded.length > 0) {
+			const matches = createClusterEntityMatcher(
+				succeeded,
+				(u) => u.user_id,
+				(u) => u.cluster_url
+			)
+			users.value = users.value.map((u) => (matches(u) ? { ...u, adm_status: admStatus } : u))
+		}
+
+		return { succeeded, failed }
+	}
+
+	const bulkDeleteUsers = async (
+		targetUsers: IUserRecord[],
+		onProgress?: (progress: IBulkEntityActionProgress) => void
+	): Promise<IBulkEntityActionResult<IUserRecord>> => {
+		const { succeeded, failed } = await runBulkEntityBatches({
+			targetItems: targetUsers,
+			idKey: 'user_id',
+			getId: (u) => u.user_id,
+			getClusterUrl: (u) => u.cluster_url,
+			defaultError: 'Failed to delete user',
+			executeBatch: (batch) =>
+				usersApi.bulkDeleteUsers(
+					{
+						items: batch.map((user) => ({
+							user_id: user.user_id,
+							...(user.cluster_url ? { cluster_url: user.cluster_url } : {})
+						}))
+					},
+					{
+						suppressSuccessToast: true,
+						suppressErrorToast: true,
+						rethrowErrors: true
+					}
+				),
+			onProgress
+		})
+
+		if (succeeded.length > 0) {
+			const matches = createClusterEntityMatcher(
+				succeeded,
+				(u) => u.user_id,
+				(u) => u.cluster_url
+			)
+			users.value = users.value.filter((u) => !matches(u))
+		}
+
+		return { succeeded, failed }
 	}
 
 	const createUser = async (payload: CreateUserRequest, clusterURLs?: string[]) => {
@@ -306,6 +423,9 @@ export const useUsersStore = defineStore('users', () => {
 		userSummary,
 		fetchUserSummary,
 		fetchUsers,
+		fetchAllMatchingUsers,
+		bulkUpdateUserStatus,
+		bulkDeleteUsers,
 		toggleModalForm,
 		toggleModalDelete,
 		toggleModalDetail,

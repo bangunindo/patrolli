@@ -22,6 +22,13 @@ import {
 	resolveClusterTargets
 } from '@@/server/services/cluster.service'
 import type { ICluster } from '@@/shared/types/cluster.type'
+import type { IBulkUserDeleteItem, IBulkUserUpdateItem } from '@@/shared/types/user.type'
+import {
+	extractUpstreamError,
+	forwardBulkClusterRequest,
+	isUpstreamSuccess,
+	runBulkClusterOperation
+} from '@@/server/utils/bulk'
 
 export async function readUserRequestBody(event: H3Event): Promise<Record<string, any>> {
 	try {
@@ -424,4 +431,64 @@ export async function handleUsersSummary(event: H3Event) {
 			user_cluster: userCluster
 		}
 	}
+}
+
+export async function handleBulkUpdateUsers(event: H3Event) {
+	return runBulkClusterOperation<IBulkUserUpdateItem, 'user_id'>(event, {
+		idKey: 'user_id',
+		defaultError: 'Failed to update user status',
+		validateItem: (item) => {
+			if (item.adm_status !== 0 && item.adm_status !== 1) {
+				return 'Invalid adm_status'
+			}
+			return null
+		},
+		executeItem: async ({ item, id, cluster, clusterHeader, initialHeaders }) => {
+			const { result } = await forwardBulkClusterRequest(event, {
+				cluster,
+				reqHeaders: initialHeaders,
+				clusterHeader,
+				method: 'PATCH',
+				path: `/api/v1/users/${encodeURIComponent(id)}`,
+				body: {
+					adm_status: item.adm_status
+				}
+			})
+
+			if (!isUpstreamSuccess(result)) {
+				return {
+					ok: false,
+					unauthorized: result.status === 401,
+					error: extractUpstreamError(result, 'Failed to update user status')
+				}
+			}
+			return { ok: true }
+		}
+	})
+}
+
+export async function handleBulkDeleteUsers(event: H3Event) {
+	return runBulkClusterOperation<IBulkUserDeleteItem, 'user_id'>(event, {
+		idKey: 'user_id',
+		defaultError: 'Failed to delete user',
+		validateItem: () => null,
+		executeItem: async ({ id, cluster, clusterHeader, initialHeaders }) => {
+			const { result } = await forwardBulkClusterRequest(event, {
+				cluster,
+				reqHeaders: initialHeaders,
+				clusterHeader,
+				method: 'DELETE',
+				path: `/api/v1/users/${encodeURIComponent(id)}`
+			})
+
+			if (!isUpstreamSuccess(result)) {
+				return {
+					ok: false,
+					unauthorized: result.status === 401,
+					error: extractUpstreamError(result, 'Failed to delete user')
+				}
+			}
+			return { ok: true }
+		}
+	})
 }
