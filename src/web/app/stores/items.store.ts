@@ -13,9 +13,17 @@ import hostsApi from '@/app/api/hosts.api'
 import listenerApi from '@/app/api/listeners.api'
 import nodesApi from '@/app/api/nodes.api'
 import templatesApi from '@/app/api/templates.api'
+import {
+	createClusterEntityMatcher,
+	fetchAllMatchingEntities,
+	runBulkEntityBatches,
+	type IBulkEntityActionProgress,
+	type IBulkEntityActionResult
+} from '@/app/helpers/bulk.helper'
 import { mapExecuteNowError } from '@/app/helpers/item.helper'
 import { hydrateMissingById, hydrateMissingByList } from '@/app/helpers/selection-hydration.helper'
 import type { ItemHealthFilterState } from '@@/shared/constants/items.constant'
+import type { TAdmStatus } from '@@/shared/types/api.type'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IClusterNodeSelect } from '@@/shared/types/cluster.type'
 import type { IEndpointSelect } from '@@/shared/types/endpoint.type'
@@ -239,6 +247,123 @@ export const useItemsStore = defineStore(
 					loading.table = false
 				}
 			}
+		}
+
+		const fetchAllMatchingItems = async (
+			clusterURLs?: string[],
+			batchSize = 200
+		): Promise<IItems[]> =>
+			fetchAllMatchingEntities<IItems>({
+				batchSize,
+				defaultError: 'Failed to fetch all matching items',
+				getId: (i) => i.item_id,
+				getClusterUrl: (i) => i.cluster_url,
+				fetchPage: async (offset, limit) => {
+					const { states, ...listParams } = filter
+					const requestConfig = {
+						suppressErrorToast: true,
+						rethrowErrors: true
+					}
+					const response = states?.length
+						? await itemsApi.getItemsByState(
+								{ ...buildByStateParams(states), limit, offset },
+								clusterURLs,
+								requestConfig
+							)
+						: await itemsApi.getItems(
+								{ ...listParams, limit, offset },
+								clusterURLs,
+								requestConfig
+							)
+					return {
+						success: response?.success,
+						items: response?.data?.items ?? [],
+						total: response?.data?.total ?? 0,
+						error: response?.error?.detail || response?.error?.title
+					}
+				}
+			})
+
+		const bulkUpdateItemStatus = async (
+			targetItems: IItems[],
+			admStatus: TAdmStatus,
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IItems>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems,
+				idKey: 'item_id',
+				getId: (i) => i.item_id,
+				getClusterUrl: (i) => i.cluster_url,
+				defaultError: 'Failed to update item status',
+				executeBatch: (batch) =>
+					itemsApi.bulkUpdateItemStatus(
+						{
+							items: batch.map((item) => ({
+								item_id: item.item_id,
+								adm_status: admStatus,
+								...(item.cluster_url ? { cluster_url: item.cluster_url } : {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(i) => i.item_id,
+					(i) => i.cluster_url
+				)
+				items.value = items.value.map((i) =>
+					matches(i) ? { ...i, adm_status: admStatus } : i
+				)
+			}
+
+			return { succeeded, failed }
+		}
+
+		const bulkDeleteItems = async (
+			targetItems: IItems[],
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IItems>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems,
+				idKey: 'item_id',
+				getId: (i) => i.item_id,
+				getClusterUrl: (i) => i.cluster_url,
+				defaultError: 'Failed to delete item',
+				executeBatch: (batch) =>
+					itemsApi.bulkDeleteItems(
+						{
+							items: batch.map((item) => ({
+								item_id: item.item_id,
+								...(item.cluster_url ? { cluster_url: item.cluster_url } : {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(i) => i.item_id,
+					(i) => i.cluster_url
+				)
+				items.value = items.value.filter((i) => !matches(i))
+			}
+
+			return { succeeded, failed }
 		}
 
 		const fetchTemplates = async (clusterURLs?: string[]) => {
@@ -631,6 +756,7 @@ export const useItemsStore = defineStore(
 			selection,
 			resetFilter,
 			fetchItems,
+			fetchAllMatchingItems,
 			fetchNodes,
 			fetchHosts,
 			fetchTemplates,
@@ -644,6 +770,8 @@ export const useItemsStore = defineStore(
 			updateItemApliedTemplate,
 			updateItemTemplate,
 			deleteItem,
+			bulkUpdateItemStatus,
+			bulkDeleteItems,
 			itemsModalShow,
 			itemsFormMode,
 			toggleItemsModalForm,

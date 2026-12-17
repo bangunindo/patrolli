@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as zod from 'zod'
+import type { IBaseResponse, TAdmStatus } from '@@/shared/types/api.type'
 import {
 	CreateUserRequest,
 	type ListUserResponseInner,
@@ -67,4 +68,41 @@ export interface IUserSummaryApiResponse {
 	status_code: number
 	success: boolean
 	data: IUserSummaryData
+}
+
+export interface IBulkUserUpdateItem {
+	user_id: string
+	adm_status: TAdmStatus
+	cluster_url?: string
+}
+
+export interface IBulkUserDeleteItem {
+	user_id: string
+	cluster_url?: string
+}
+
+export interface IBulkUserUpdateRequest {
+	items: IBulkUserUpdateItem[]
+}
+
+export interface IBulkUserDeleteRequest {
+	items: IBulkUserDeleteItem[]
+}
+
+export interface IBulkUserBffSuccess {
+	user_id: string
+	cluster_url?: string
+}
+
+export interface IBulkUserBffFailure {
+	user_id: string
+	cluster_url?: string
+	error: string
+}
+
+export type IBulkUserBffResponse = IBaseResponse & {
+	data?: {
+		succeeded: IBulkUserBffSuccess[]
+		failed: IBulkUserBffFailure[]
+	}
 }

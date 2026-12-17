@@ -6,9 +6,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import appHelper from '@/app/helpers/app.helper'
+import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
 import { useConfirm } from '@/composables/useConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
+import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useEndpointsStore } from '@/stores/endpoints.store'
 import { FormMode } from '@@/shared/types/app.type'
@@ -18,6 +20,8 @@ import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
+import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
+import AppModalBulkStatus from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import EndpointFilterSidebar, {
 	type EndpointSidebarFilterValue
@@ -61,6 +65,46 @@ const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as str
 const { endpoints, endpointModalShow } = storeToRefs(endpointsStore)
 
 const showModalDetail = ref<boolean>(false)
+
+const getEndpointKey = (endpoint: IEndpoint) =>
+	makeClusterCompositeKey(endpoint.endpoint_id, endpoint.cluster_url)
+
+const {
+	selectedItems: selectedEndpoints,
+	effectiveSelectedCount,
+	showSelectAllButton,
+	selectionScopeLabel,
+	clearSelection,
+	selectAll: onSelectAllPages,
+	onUpdateSelected,
+	syncWithCurrentItems,
+	removeKey: removeSelectedEndpointKey,
+	showBulkStatusModal,
+	bulkActionLoading,
+	bulkStatusProgressText,
+	refetchAndClampPage: refetchEndpointsAndClampPage,
+	onConfirmBulkStatus,
+	onBulkDelete
+} = useTableBulkActions<IEndpoint>({
+	items: () => endpointsStore.endpoints,
+	totalRecords: () => endpointsStore.pagination.totalRecords,
+	getKey: getEndpointKey,
+	fetchAllMatching: () => endpointsStore.fetchAllMatchingEndpoints(getClusterUrls()),
+	singularLabel: 'endpoint',
+	pluralLabel: 'endpoints',
+	updateStatus: (targets, status, onProgress) =>
+		endpointsStore.bulkUpdateEndpointStatus(targets, status, onProgress),
+	deleteItems: (targets, onProgress) => endpointsStore.bulkDeleteEndpoints(targets, onProgress),
+	paginationClamp: {
+		fetchPage: () => endpointsStore.fetchEndpoints(getClusterUrls()),
+		hasError: () => Boolean(endpointsStore.error),
+		pagination: endpointsStore.pagination,
+		setOffset: (offset) => {
+			endpointsStore.filter.offset = offset
+		},
+		syncUrl
+	}
+})
 
 const headerTable = [
 	{
@@ -122,11 +166,14 @@ function toggleModalDelete(endpoint: IEndpoint | null = null) {
 		confirmVariant: 'destructive',
 		onConfirm: async () => {
 			const clusterUrl = endpoint.cluster_url
-			await endpointsStore.deleteEndpoint(
+			const targetKey = getEndpointKey(endpoint)
+			const res = await endpointsStore.deleteEndpoint(
 				endpoint.endpoint_id ?? '',
 				clusterUrl ? [clusterUrl] : undefined
 			)
-			endpointsStore.fetchEndpoints(getClusterUrls())
+			if (res?.success === false) return
+			removeSelectedEndpointKey(targetKey)
+			await refetchEndpointsAndClampPage()
 		}
 	})
 }
@@ -157,6 +204,7 @@ let lastFetchedName = endpointsStore.filter.name ?? ''
 
 function onFilter() {
 	lastFetchedName = (endpointsStore.filter.name ?? '').trim()
+	clearSelection()
 	endpointsStore.pagination.currentPage = 1
 	endpointsStore.filter.offset = 0
 	syncUrl()
@@ -211,6 +259,7 @@ function applyRouteState(parsed: ReturnType<typeof endpointUrlSync.readFromRoute
 }
 
 endpointUrlSync.watchExternalRouteChange((parsed) => {
+	clearSelection()
 	applyRouteState(parsed)
 	filterSidebarRef.value?.syncFromApplied()
 	const urls = getClusterUrls()
@@ -234,15 +283,20 @@ watchDebounced(
 		const normalized = (newName ?? '').trim()
 		if (normalized === lastFetchedName) return
 		lastFetchedName = normalized
-		endpointsStore.pagination.currentPage = 1
-		endpointsStore.filter.offset = 0
-		syncUrl()
-		endpointsStore.fetchEndpoints(getClusterUrls())
+		onFilter()
 	},
 	{
 		debounce: 500
 	}
 )
+
+endpointsStore.$onAction((context) => {
+	if (context.name === 'fetchEndpoints') {
+		context.after(() => {
+			syncWithCurrentItems()
+		})
+	}
+})
 </script>
 
 <template>
@@ -291,6 +345,22 @@ watchDebounced(
 			</UiButton>
 		</div>
 
+		<AppBulkActionBar
+			v-if="effectiveSelectedCount > 0"
+			:selected-count="effectiveSelectedCount"
+			:total-count="endpointsStore.pagination.totalRecords"
+			:show-select-all="showSelectAllButton"
+			:scope-label="selectionScopeLabel"
+			:loading="bulkActionLoading"
+			singular-label="endpoint"
+			plural-label="endpoints"
+			test-id="endpoint-bulk-action-bar"
+			@select-all="onSelectAllPages"
+			@unselect-all="clearSelection"
+			@update-status="showBulkStatusModal = true"
+			@delete="onBulkDelete"
+		/>
+
 		<div class="w-full flex flex-row gap-4 items-start lg:items-stretch flex-1 lg:min-h-0">
 			<EndpointFilterSidebar
 				ref="filterSidebarRef"
@@ -315,8 +385,12 @@ watchDebounced(
 						hasError: Boolean(endpointsStore.error),
 						pagination: endpointsStore.pagination
 					}"
+					:selected="selectedEndpoints"
+					:selection-key="getEndpointKey"
+					use-selection
 					:sort-key="endpointsStore.filter.order_by ?? null"
 					:sort-order="endpointsStore.filter.order_dir ?? null"
+					@update:selected="onUpdateSelected"
 					@update:page="onChangePage"
 					@update:sort="onSort"
 				>
@@ -421,6 +495,19 @@ watchDebounced(
 		:show-modal="showModalDetail"
 		:endpoint="endpointsStore.currentEndpoint ?? null"
 		@dismiss="toggleModalDetail(null)"
+	/>
+
+	<AppModalBulkStatus
+		:show-modal="showBulkStatusModal"
+		:selected-count="effectiveSelectedCount"
+		:loading="bulkActionLoading"
+		:progress-text="bulkStatusProgressText"
+		title="Update Endpoint Status"
+		singular-label="endpoint"
+		plural-label="endpoints"
+		radio-name="bulk_endpoint_status"
+		@dismiss="showBulkStatusModal = false"
+		@confirm="onConfirmBulkStatus"
 	/>
 </template>
 

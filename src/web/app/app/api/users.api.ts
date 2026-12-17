@@ -2,8 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { AxiosRequestConfig } from 'axios'
+import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
 import type {
 	CreateUserRequest,
+	IBulkUserBffResponse,
+	IBulkUserDeleteRequest,
+	IBulkUserUpdateRequest,
 	IListUsersQueryParams,
 	IUserSummaryApiResponse,
 	ResponseDataCreateUserResponse,
@@ -19,12 +24,14 @@ const usersApi = {
 
 	async getUsers(
 		query?: IListUsersQueryParams,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<ResponseDataListUserResponse | undefined> {
 		return httpService.get(
 			this.path,
 			{
-				params: query ?? {}
+				params: query ?? {},
+				...config
 			},
 			clusterURLs
 		)
@@ -87,6 +94,26 @@ const usersApi = {
 		} catch (error: any) {
 			throw new Error(error.message || 'Failed to delete user')
 		}
+	},
+
+	async bulkUpdateUsers(
+		payload: IBulkUserUpdateRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkUserBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-update`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
+	},
+
+	async bulkDeleteUsers(
+		payload: IBulkUserDeleteRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkUserBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-delete`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
 	}
 }
 

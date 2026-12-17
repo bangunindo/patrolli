@@ -6,9 +6,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import appHelper from '@/app/helpers/app.helper'
+import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
 import { useConfirm } from '@/composables/useConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
+import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useHostsStore } from '@/stores/hosts.store'
 import { FormMode } from '@@/shared/types/app.type'
@@ -16,15 +18,18 @@ import type { IHost } from '@@/shared/types/host.type'
 import { watchDebounced } from '@vueuse/core'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { toast } from 'vue-sonner'
 
+import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
+import AppModalBulkStatus, { type IBulkStatusOption } from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import HostFilterSidebar, {
 	type HostSidebarFilterValue
 } from '@/components/configuration/host/FilterSidebar.vue'
+import ModalBulkTemplates from '@/components/configuration/host/ModalBulkTemplates.vue'
 import ModalDetail from '@/components/configuration/host/ModalDetail.vue'
 import ModalHostForm from '@/components/configuration/host/ModalForm.vue'
-import ToggleTemplate from '@/components/configuration/host/ToggleTemplate.vue'
 
 const route = useRoute()
 const hostsStore = useHostsStore()
@@ -60,8 +65,66 @@ function syncUrl() {
 	})
 }
 
+const getHostKey = (host: IHost) => makeClusterCompositeKey(host.host_id, host.cluster_url)
+
 const showModalDetail = ref<boolean>(false)
-const selectedHosts = ref<IHost[]>([])
+const showBulkTemplatesModal = ref<boolean>(false)
+const bulkTemplatesTargetHosts = ref<IHost[]>([])
+
+const hostBulkStatusOptions: IBulkStatusOption[] = [
+	{
+		value: 1,
+		label: 'Active',
+		description: 'Enable monitoring for selected hosts',
+		dotClass: 'bg-emerald-500'
+	},
+	{
+		value: 0,
+		label: 'Inactive',
+		description: 'Disable monitoring for selected hosts',
+		dotClass: 'bg-rose-500'
+	}
+]
+
+const {
+	selectedItems: selectedHosts,
+	selectAllPages,
+	effectiveSelectedCount,
+	showSelectAllButton,
+	selectionScopeLabel,
+	clearSelection,
+	selectAll: onSelectAllPages,
+	onUpdateSelected,
+	syncWithCurrentItems,
+	removeKey: removeSelectedHostKey,
+	narrowToItems: narrowSelectedHosts,
+	resolveTargets: resolveTargetHosts,
+	showBulkStatusModal,
+	bulkActionLoading,
+	bulkStatusProgressText,
+	refetchAndClampPage: refetchHostsAndClampPage,
+	onConfirmBulkStatus,
+	onBulkDelete
+} = useTableBulkActions<IHost>({
+	items: () => hostsStore.hosts,
+	totalRecords: () => hostsStore.pagination.totalRecords,
+	getKey: getHostKey,
+	fetchAllMatching: () => hostsStore.fetchAllMatchingHosts(getClusterUrls()),
+	singularLabel: 'host',
+	pluralLabel: 'hosts',
+	updateStatus: (targets, status, onProgress) =>
+		hostsStore.bulkUpdateHostStatus(targets, status, onProgress),
+	deleteItems: (targets, onProgress) => hostsStore.bulkDeleteHosts(targets, onProgress),
+	paginationClamp: {
+		fetchPage: () => hostsStore.fetchHosts(getClusterUrls()),
+		hasError: () => Boolean(hostsStore.error),
+		pagination: hostsStore.pagination,
+		setOffset: (offset) => {
+			hostsStore.filter.offset = offset
+		},
+		syncUrl
+	}
+})
 
 function toggleModalDetail(host: IHost | null = null) {
 	hostsStore.currentHost = host
@@ -127,8 +190,14 @@ function toggleModalDelete(host: IHost | null = null) {
 		confirmVariant: 'destructive',
 		onConfirm: async () => {
 			const clusterUrl = host.cluster_url
-			await hostsStore.deleteHost(host.host_id ?? '', clusterUrl ? [clusterUrl] : undefined)
-			hostsStore.fetchHosts(getClusterUrls())
+			const targetKey = getHostKey(host)
+			const res = await hostsStore.deleteHost(
+				host.host_id ?? '',
+				clusterUrl ? [clusterUrl] : undefined
+			)
+			if (res?.success === false) return
+			removeSelectedHostKey(targetKey)
+			await refetchHostsAndClampPage()
 		}
 	})
 }
@@ -164,6 +233,7 @@ let lastFetchedName = hostsStore.filter.name ?? ''
 
 function onFilter() {
 	lastFetchedName = (hostsStore.filter.name ?? '').trim()
+	clearSelection()
 	hostsStore.pagination.currentPage = 1
 	hostsStore.filter.offset = 0
 	syncUrl()
@@ -218,6 +288,7 @@ function applyRouteState(parsed: ReturnType<typeof hostUrlSync.readFromRoute>) {
 }
 
 hostUrlSync.watchExternalRouteChange((parsed) => {
+	clearSelection()
 	applyRouteState(parsed)
 	filterSidebarRef.value?.syncFromApplied()
 	const urls = getClusterUrls()
@@ -250,17 +321,52 @@ watchDebounced(
 )
 
 hostsStore.$onAction((context) => {
-	if (context.name == 'fetchHosts') {
+	if (context.name === 'fetchHosts') {
 		context.after(() => {
-			const selected = hostsStore.hosts.filter((host) => {
-				const hostIds = selectedHosts.value.flatMap((h: any) => h.host_id)
-				return host.host_id.includeTexts(hostIds)
-			})
-
-			selectedHosts.value = selected
+			syncWithCurrentItems()
 		})
 	}
 })
+
+async function onOpenBulkTemplates() {
+	if (effectiveSelectedCount.value === 0 || bulkActionLoading.value) return
+	if (!selectAllPages.value) {
+		bulkTemplatesTargetHosts.value = [...selectedHosts.value]
+		showBulkTemplatesModal.value = true
+		return
+	}
+
+	bulkActionLoading.value = true
+	try {
+		const targetHosts = await resolveTargetHosts()
+		if (targetHosts.length === 0) {
+			clearSelection()
+			toast.warning('No matching hosts found')
+			return
+		}
+		bulkTemplatesTargetHosts.value = targetHosts
+		showBulkTemplatesModal.value = true
+	} catch (error: any) {
+		toast.error(error?.message || 'Failed to load selected hosts')
+	} finally {
+		bulkActionLoading.value = false
+	}
+}
+
+async function onBulkTemplatesSuccess() {
+	showBulkTemplatesModal.value = false
+	bulkTemplatesTargetHosts.value = []
+	clearSelection()
+	await refetchHostsAndClampPage()
+}
+
+async function onBulkTemplatesPartialRefresh(failedHosts?: IHost[]) {
+	if (failedHosts && failedHosts.length > 0) {
+		bulkTemplatesTargetHosts.value = failedHosts
+		narrowSelectedHosts(failedHosts)
+	}
+	await refetchHostsAndClampPage()
+}
 </script>
 
 <template>
@@ -309,6 +415,35 @@ hostsStore.$onAction((context) => {
 			</UiButton>
 		</div>
 
+		<AppBulkActionBar
+			v-if="effectiveSelectedCount > 0"
+			:selected-count="effectiveSelectedCount"
+			:total-count="hostsStore.pagination.totalRecords"
+			:show-select-all="showSelectAllButton"
+			:scope-label="selectionScopeLabel"
+			:loading="bulkActionLoading"
+			singular-label="host"
+			plural-label="hosts"
+			test-id="host-bulk-action-bar"
+			@select-all="onSelectAllPages"
+			@unselect-all="clearSelection"
+			@update-status="showBulkStatusModal = true"
+			@delete="onBulkDelete"
+		>
+			<template #extra-actions>
+				<UiButton
+					variant="outline"
+					size="sm"
+					type="button"
+					:disabled="bulkActionLoading"
+					class="h-8 bg-white/80 border-sky-500 text-sky-600 hover:bg-sky-100/60 hover:text-sky-700 dark:bg-sky-950/40 dark:border-sky-500 dark:text-sky-300 dark:hover:bg-sky-900/50"
+					@click="onOpenBulkTemplates"
+				>
+					Link template
+				</UiButton>
+			</template>
+		</AppBulkActionBar>
+
 		<div class="w-full flex flex-row gap-4 items-start lg:items-stretch flex-1 lg:min-h-0">
 			<HostFilterSidebar
 				ref="filterSidebarRef"
@@ -326,8 +461,6 @@ hostsStore.$onAction((context) => {
 			/>
 
 			<div class="flex-1 min-w-0 flex flex-col gap-3 lg:min-h-0 max-h-full">
-				<ToggleTemplate v-if="selectedHosts.length > 0" :hosts="selectedHosts" />
-
 				<AppTable
 					v-bind="{
 						columns: headerTable,
@@ -336,11 +469,12 @@ hostsStore.$onAction((context) => {
 						hasError: Boolean(hostsStore.error),
 						pagination: hostsStore.pagination
 					}"
-					v-model:selected="selectedHosts"
-					selection-key="host_id"
+					:selected="selectedHosts"
+					:selection-key="getHostKey"
 					use-selection
 					:sort-key="hostsStore.filter.order_by ?? null"
 					:sort-order="hostsStore.filter.order_dir ?? null"
+					@update:selected="onUpdateSelected"
 					@update:sort="onSort"
 					@update:page="onChangePage"
 				>
@@ -485,6 +619,28 @@ hostsStore.$onAction((context) => {
 		:show-modal="showModalDetail"
 		:host="hostsStore.currentHost"
 		@dismiss="showModalDetail = false"
+	/>
+
+	<ModalBulkTemplates
+		:show-modal="showBulkTemplatesModal"
+		:hosts="bulkTemplatesTargetHosts"
+		@dismiss="showBulkTemplatesModal = false"
+		@success="onBulkTemplatesSuccess"
+		@refresh="onBulkTemplatesPartialRefresh"
+	/>
+
+	<AppModalBulkStatus
+		:show-modal="showBulkStatusModal"
+		:selected-count="effectiveSelectedCount"
+		:loading="bulkActionLoading"
+		:progress-text="bulkStatusProgressText"
+		title="Update Host Status"
+		singular-label="host"
+		plural-label="hosts"
+		radio-name="bulk_host_status"
+		:options="hostBulkStatusOptions"
+		@dismiss="showBulkStatusModal = false"
+		@confirm="onConfirmBulkStatus"
 	/>
 </template>
 

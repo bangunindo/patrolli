@@ -1182,4 +1182,258 @@ describe('Nitro Auth Refresh Endpoint (/api/auth/refresh)', () => {
 		expect(cookieStr).toContain('auth_state=;')
 		expect(cookieStr).not.toContain('theme_preference=;')
 	})
+
+	it('deduplicates proactive refresh across concurrent executeSingleClusterRequestWithAuthRetry calls on the same event', async () => {
+		const clusters: ICluster[] = [
+			{
+				key: 'patrolli1',
+				name: 'patrolli1',
+				url: 'http://localhost:8080',
+				clientPath: '/patrolli1'
+			}
+		]
+		vi.spyOn(clusterUtils, 'getClustersConfig').mockReturnValue(clusters)
+
+		const expiredPayload = Buffer.from(
+			JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 })
+		).toString('base64url')
+		const expiredToken = `hdr.${expiredPayload}.sig`
+
+		const forwardSpy = vi
+			.spyOn(clusterUtils, 'forwardToCluster')
+			.mockImplementation(async (_cluster, path) => {
+				if (path === '/api/v1/auth/refresh') {
+					await new Promise((resolve) => setTimeout(resolve, 15))
+					return {
+						status: 200,
+						headers: new Headers(),
+						data: {
+							access_token: 'fresh-proactive-token',
+							refresh_token: 'next-rt',
+							expires_in: 600
+						}
+					}
+				}
+				return { status: 200, headers: new Headers(), data: { success: true } }
+			})
+
+		const { executeSingleClusterRequestWithAuthRetry } =
+			await import('@@/server/services/auth-refresh.service')
+		const event = createMockEvent(
+			undefined,
+			`access_token=${expiredToken}; refresh_token=old-rt; auth_provider=local`
+		)
+
+		const seenAuthHeaders: string[] = []
+		await Promise.all(
+			[1, 2, 3, 4].map((idx) =>
+				executeSingleClusterRequestWithAuthRetry(event as any, {
+					item: clusters[0]!,
+					reqHeaders: { authorization: `Bearer ${expiredToken}` },
+					clusterHeader: '/patrolli1',
+					execute: async (_c, headers) => {
+						seenAuthHeaders.push(`${idx}:${headers.authorization}`)
+						return { status: 200 }
+					}
+				})
+			)
+		)
+
+		const refreshCalls = forwardSpy.mock.calls.filter(
+			([, path]) => path === '/api/v1/auth/refresh'
+		)
+		expect(refreshCalls).toHaveLength(1)
+		expect(seenAuthHeaders).toHaveLength(4)
+		seenAuthHeaders.forEach((entry) => {
+			expect(entry).toContain('Bearer fresh-proactive-token')
+		})
+	})
+
+	it('deduplicates reactive 401 refresh across concurrent executeSingleClusterRequestWithAuthRetry calls and retries all workers', async () => {
+		const clusters: ICluster[] = [
+			{
+				key: 'patrolli1',
+				name: 'patrolli1',
+				url: 'http://localhost:8080',
+				clientPath: '/patrolli1'
+			}
+		]
+		vi.spyOn(clusterUtils, 'getClustersConfig').mockReturnValue(clusters)
+
+		const validPayload = Buffer.from(
+			JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })
+		).toString('base64url')
+		const initialToken = `hdr.${validPayload}.sig`
+
+		const forwardSpy = vi
+			.spyOn(clusterUtils, 'forwardToCluster')
+			.mockImplementation(async (_cluster, path) => {
+				if (path === '/api/v1/auth/refresh') {
+					await new Promise((resolve) => setTimeout(resolve, 15))
+					return {
+						status: 200,
+						headers: new Headers(),
+						data: {
+							access_token: 'fresh-401-token',
+							refresh_token: 'next-rt',
+							expires_in: 600
+						}
+					}
+				}
+				return { status: 200, headers: new Headers(), data: { success: true } }
+			})
+
+		const { executeSingleClusterRequestWithAuthRetry } =
+			await import('@@/server/services/auth-refresh.service')
+		const event = createMockEvent(
+			undefined,
+			`access_token=${initialToken}; refresh_token=old-rt; auth_provider=local`
+		)
+
+		const results = await Promise.all(
+			[1, 2, 3, 4].map(() =>
+				executeSingleClusterRequestWithAuthRetry(event as any, {
+					item: clusters[0]!,
+					reqHeaders: { authorization: `Bearer ${initialToken}` },
+					clusterHeader: '/patrolli1',
+					execute: async (_c, headers) => ({
+						status: headers.authorization === 'Bearer fresh-401-token' ? 200 : 401
+					})
+				})
+			)
+		)
+
+		const refreshCalls = forwardSpy.mock.calls.filter(
+			([, path]) => path === '/api/v1/auth/refresh'
+		)
+		expect(refreshCalls).toHaveLength(1)
+		expect(results.every((r) => r.result.status === 200)).toBe(true)
+	})
+
+	it('does not retry refresh after a failed refresh across concurrent and subsequent calls on the same event', async () => {
+		const clusters: ICluster[] = [
+			{
+				key: 'patrolli1',
+				name: 'patrolli1',
+				url: 'http://localhost:8080',
+				clientPath: '/patrolli1'
+			}
+		]
+		vi.spyOn(clusterUtils, 'getClustersConfig').mockReturnValue(clusters)
+
+		const validPayload = Buffer.from(
+			JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })
+		).toString('base64url')
+		const initialToken = `hdr.${validPayload}.sig`
+
+		const forwardSpy = vi
+			.spyOn(clusterUtils, 'forwardToCluster')
+			.mockImplementation(async (_cluster, path) => {
+				if (path === '/api/v1/auth/refresh') {
+					await new Promise((resolve) => setTimeout(resolve, 10))
+					return {
+						status: 401,
+						headers: new Headers(),
+						data: { success: false, error: { detail: 'Refresh token expired' } }
+					}
+				}
+				return { status: 401, headers: new Headers(), data: { success: false } }
+			})
+
+		const { executeSingleClusterRequestWithAuthRetry } =
+			await import('@@/server/services/auth-refresh.service')
+		const event = createMockEvent(
+			undefined,
+			`access_token=${initialToken}; refresh_token=expired-rt; auth_provider=local`
+		)
+
+		const wave1 = await Promise.all(
+			[1, 2, 3, 4].map(() =>
+				executeSingleClusterRequestWithAuthRetry(event as any, {
+					item: clusters[0]!,
+					reqHeaders: { authorization: `Bearer ${initialToken}` },
+					clusterHeader: '/patrolli1',
+					execute: async () => ({ status: 401 })
+				})
+			)
+		)
+		const wave2 = await Promise.all(
+			[5, 6].map(() =>
+				executeSingleClusterRequestWithAuthRetry(event as any, {
+					item: clusters[0]!,
+					reqHeaders: { authorization: `Bearer ${initialToken}` },
+					clusterHeader: '/patrolli1',
+					execute: async () => ({ status: 401 })
+				})
+			)
+		)
+
+		const refreshCalls = forwardSpy.mock.calls.filter(
+			([, path]) => path === '/api/v1/auth/refresh'
+		)
+		expect(refreshCalls).toHaveLength(1)
+		expect([...wave1, ...wave2].every((r) => r.result.status === 401)).toBe(true)
+	})
+
+	it('immediately uses _refreshedAccessToken on subsequent workers without hitting 401 first', async () => {
+		const clusters: ICluster[] = [
+			{
+				key: 'patrolli1',
+				name: 'patrolli1',
+				url: 'http://localhost:8080',
+				clientPath: '/patrolli1'
+			}
+		]
+		vi.spyOn(clusterUtils, 'getClustersConfig').mockReturnValue(clusters)
+
+		const validPayload = Buffer.from(
+			JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })
+		).toString('base64url')
+		const initialToken = `hdr.${validPayload}.sig`
+
+		vi.spyOn(clusterUtils, 'forwardToCluster').mockImplementation(async (_cluster, path) => {
+			if (path === '/api/v1/auth/refresh') {
+				return {
+					status: 200,
+					headers: new Headers(),
+					data: {
+						access_token: 'fresh-401-token',
+						refresh_token: 'next-rt',
+						expires_in: 600
+					}
+				}
+			}
+			return { status: 200, headers: new Headers(), data: { success: true } }
+		})
+
+		const { executeSingleClusterRequestWithAuthRetry } =
+			await import('@@/server/services/auth-refresh.service')
+		const event = createMockEvent(
+			undefined,
+			`access_token=${initialToken}; refresh_token=old-rt; auth_provider=local`
+		)
+
+		await executeSingleClusterRequestWithAuthRetry(event as any, {
+			item: clusters[0]!,
+			reqHeaders: { authorization: `Bearer ${initialToken}` },
+			clusterHeader: '/patrolli1',
+			execute: async (_c, headers) => ({
+				status: headers.authorization === 'Bearer fresh-401-token' ? 200 : 401
+			})
+		})
+
+		const laterWorkerTokens: Array<string | undefined> = []
+		const laterResult = await executeSingleClusterRequestWithAuthRetry(event as any, {
+			item: clusters[0]!,
+			reqHeaders: { authorization: `Bearer ${initialToken}` },
+			clusterHeader: '/patrolli1',
+			execute: async (_c, headers) => {
+				laterWorkerTokens.push(headers.authorization)
+				return { status: 200 }
+			}
+		})
+
+		expect(laterWorkerTokens).toEqual(['Bearer fresh-401-token'])
+		expect(laterResult.result.status).toBe(200)
+	})
 })
