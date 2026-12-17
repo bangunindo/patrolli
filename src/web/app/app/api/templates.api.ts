@@ -2,7 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { AxiosRequestConfig } from 'axios'
+import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
+import type { IBaseResponse } from '@@/shared/types/api.type'
 import type {
+	IBulkTemplateBffResponse,
+	IBulkTemplateDeleteRequest,
 	ITemplateApplyForm,
 	ITemplateForm,
 	ITemplateLinkToPayload,
@@ -18,11 +23,13 @@ const templatesApi = {
 
 	async getTemplates(
 		query?: ITemplateListParams,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<ITemplateListResponse | undefined> {
 		return httpService.get(
 			this.path,
 			{
+				...config,
 				params: query ?? {}
 			},
 			clusterURLs
@@ -80,18 +87,30 @@ const templatesApi = {
 
 	async applyTemplate(
 		payload: ITemplateApplyForm,
-		clusterURLs?: string[]
-	): Promise<null | undefined> {
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
+	): Promise<IBaseResponse | null | undefined> {
 		const url = `${this.path}/apply`
-		return httpService.post(url, payload, undefined, clusterURLs)
+		return httpService.post(url, payload, config, clusterURLs)
 	},
 
 	async unapplyTemplate(
 		payload: ITemplateUnapplyForm,
-		clusterURLs?: string[]
-	): Promise<null | undefined> {
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
+	): Promise<IBaseResponse | null | undefined> {
 		const url = `${this.path}/unapply`
-		return httpService.post(url, payload, undefined, clusterURLs)
+		return httpService.post(url, payload, config, clusterURLs)
+	},
+
+	async bulkDeleteTemplates(
+		payload: IBulkTemplateDeleteRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkTemplateBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-delete`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
 	}
 }
 

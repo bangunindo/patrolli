@@ -2,7 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { AxiosRequestConfig } from 'axios'
+import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
 import type {
+	IBulkItemBffResponse,
+	IBulkItemDeleteRequest,
+	IBulkItemStatusRequest,
 	IExecuteNowResponse,
 	IItemByStateListParams,
 	IItemByStateListResponse,
@@ -18,11 +23,13 @@ const itemsApi = {
 
 	async getItems(
 		query?: IItemListParams,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<IItemListResponse | undefined> {
 		return httpService.get(
 			this.path,
 			{
+				...config,
 				params: query ?? {}
 			},
 			clusterURLs
@@ -31,11 +38,13 @@ const itemsApi = {
 
 	async getItemsByState(
 		query: IItemByStateListParams,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<IItemByStateListResponse | undefined> {
 		return httpService.get(
 			`${this.path}/by-state`,
 			{
+				...config,
 				params: query
 			},
 			clusterURLs
@@ -122,6 +131,26 @@ const itemsApi = {
 			},
 			clusterURLs
 		)
+	},
+
+	async bulkUpdateItemStatus(
+		payload: IBulkItemStatusRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkItemBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-status`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
+	},
+
+	async bulkDeleteItems(
+		payload: IBulkItemDeleteRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkItemBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-delete`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
 	}
 }
 
