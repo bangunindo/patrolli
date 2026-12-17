@@ -221,6 +221,10 @@ async fn user_responses(
     snapshot: &AuthorizationSnapshot,
     users: Vec<User>,
 ) -> Result<Vec<UserResponse>, ResponseError> {
+    if users.is_empty() {
+        return Ok(Vec::new());
+    }
+
     let role_ids: Vec<_> = users.iter().map(|user| user.role_id).collect();
     let (sql, values) = Query::select()
         .columns([Roles::RoleId, Roles::Name])

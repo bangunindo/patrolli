@@ -14,12 +14,18 @@ name: Web E2E
 # ci.yaml from main, or builds src/core once for all shards if unverified.
 on:
   workflow_call:
+    inputs:
+      core-image:
+        description: Immutable amd64 image reference from this run's core-amd64 job.
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   prepare-core:
+    if: inputs.core-image == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
@@ -36,6 +42,9 @@ jobs:
         uses: ./.github/actions/verify-registry-ref
         with:
           component: core
+      - id: core
+        if: steps.image.outputs.ref == ''
+        uses: ./.github/actions/build-core-release
       - if: steps.image.outputs.ref == ''
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Verify registry cache
@@ -50,6 +59,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: src/core
+          build-contexts: ${{ steps.core.outputs.build-context }}
           platforms: linux/amd64
           tags: patrolli-core:local
           cache-from: ${{ steps.cache.outputs.cache-from }}
@@ -65,6 +75,9 @@ jobs:
 
   web-e2e:
     needs: prepare-core
+    # Only the direct handoff may skip preparation. A failed local build
+    # must fail this workflow rather than silently dropping all shards.
+    if: ${{ !cancelled() && (inputs.core-image != '' || needs.prepare-core.result == 'success') }}
     strategy:
       fail-fast: true
       matrix:
@@ -72,8 +85,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
-      PATROLLI_CORE_IMAGE: ${{ needs.prepare-core.outputs.published || 'patrolli-core:local' }}
-      PATROLLI_CORE_PULL_POLICY: ${{ needs.prepare-core.outputs.published && 'always' || 'never' }}
+      PATROLLI_CORE_IMAGE: ${{ inputs.core-image || needs.prepare-core.outputs.published || 'patrolli-core:local' }}
+      PATROLLI_CORE_PULL_POLICY: ${{ (inputs.core-image || needs.prepare-core.outputs.published) && 'always' || 'never' }}
     defaults:
       run:
         working-directory: src/web
@@ -92,13 +105,13 @@ jobs:
       - name: Map kc.localtest.me to localhost
         # The stack binds IPv4 only; don't depend on public DNS for the name.
         run: echo "127.0.0.1 kc.localtest.me" | sudo tee -a /etc/hosts
-      - if: needs.prepare-core.outputs.published == ''
+      - if: env.PATROLLI_CORE_PULL_POLICY == 'never'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: patrolli-core-amd64
           path: ${{ runner.temp }}
       - name: Load local core
-        if: needs.prepare-core.outputs.published == ''
+        if: env.PATROLLI_CORE_PULL_POLICY == 'never'
         run: docker load --input "$RUNNER_TEMP/patrolli-core.tar"
       - run: pnpm install --frozen-lockfile
       - name: Generate ephemeral certs, secrets and configs

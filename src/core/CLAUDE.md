@@ -48,6 +48,13 @@ Native build deps (see `Dockerfile`): `protobuf-compiler` (`crates/proto/build.r
 `rdkafka_conf.c` includes `<curl/curl.h>` under an `#ifdef` that is always true, though curl is
 off), `libclang-dev`, `libunwind-dev` (jemalloc profiling).
 
+CI builds `patrolli` natively on Ubuntu 26.04 on each architecture (`.github/actions/build-core-release`).
+The `core-release` Cargo cache is separate from `core-test`; only pushes to upstream `main` save
+release dependencies. Cargo can reuse unaffected crates from an older lockfile. BuildKit receives
+just the executable via `--build-context binary=<directory>`, bypassing cargo-chef. A standalone
+`docker build .` still compiles from source. Both paths run `patrolli --version` in the runtime
+image to catch missing shared libraries before publishing.
+
 ### Tests
 
 ```bash

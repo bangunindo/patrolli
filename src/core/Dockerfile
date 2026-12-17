@@ -24,7 +24,11 @@ ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=lld"
 RUN cargo chef cook --release --locked --bin patrolli --recipe-path recipe.json
 COPY . .
 RUN cargo build --release --locked --bin patrolli
-RUN chmod +x ./target/release/patrolli
+
+# CI supplies --build-context binary=<directory> to skip the source build.
+# A standalone docker build gets the same executable layout from cargo-chef.
+FROM scratch AS binary
+COPY --from=build_stage --chmod=755 /source_code/target/release/patrolli /patrolli
 
 FROM ubuntu:26.04
 LABEL org.opencontainers.image.source="https://github.com/bangunindo/patrolli" \
@@ -36,7 +40,8 @@ RUN apt-get update && \
     snmp-mibs-downloader \
     ca-certificates \
     libunwind8
-COPY --from=build_stage /source_code/target/release/patrolli /patrolli
+COPY --from=binary /patrolli /patrolli
+RUN ["/patrolli", "--version"]
 COPY LICENSE /LICENSE
 ENTRYPOINT ["/patrolli"]
 CMD ["--config", "config.yaml"]
