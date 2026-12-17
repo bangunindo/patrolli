@@ -384,6 +384,32 @@ fn file_sink(name: &str, path: &Path, adm_status: i16) -> Value {
 }
 
 #[tokio::test]
+async fn idle_backend_drains_processors_on_sigterm() -> Result<()> {
+    let (db, _pool) = setup::setup_db().await;
+    let mut node = Node::start(&db.url).await?;
+    let daemon = &mut node.patrolli;
+    eventually(async || {
+        ensure!(
+            daemon.stderr_contains("to=Leader"),
+            "waiting for leadership"
+        );
+        ensure!(
+            daemon.stderr_contains("configuration cache loaded"),
+            "waiting for the initial configuration"
+        );
+        Ok(())
+    })
+    .await;
+
+    daemon.stop().await;
+    assert!(daemon.stderr_contains("shutdown signal received"));
+    assert!(daemon.stderr_contains("patrolli: shutdown complete"));
+    assert!(!daemon.stderr_contains("processor drain timed out"));
+    assert!(!daemon.stderr_contains("processor workers did not stop"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn worker_first_upgrade_leaves_token_lifetimes_to_the_api() -> Result<()> {
     use patrolli::config::BackendFileConfig;
     use patrolli_cluster::dynamic_config::DynamicConfig;
