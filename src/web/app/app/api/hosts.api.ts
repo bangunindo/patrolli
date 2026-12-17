@@ -2,7 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { AxiosRequestConfig } from 'axios'
+import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
 import type {
+	IBulkHostBffResponse,
+	IBulkHostDeleteRequest,
+	IBulkHostUpdateRequest,
 	IHostForm,
 	IHostListParams,
 	IHostListResponse,
@@ -15,11 +20,13 @@ const hostsApi = {
 
 	async getHosts(
 		query?: IHostListParams,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<IHostListResponse | undefined> {
 		return httpService.get(
 			this.path,
 			{
+				...config,
 				params: query ?? {}
 			},
 			clusterURLs
@@ -47,6 +54,26 @@ const hostsApi = {
 		} catch (error: any) {
 			throw new Error(error.message || 'Failed to delete host')
 		}
+	},
+
+	async bulkUpdateHosts(
+		payload: IBulkHostUpdateRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkHostBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-update`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
+	},
+
+	async bulkDeleteHosts(
+		payload: IBulkHostDeleteRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkHostBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-delete`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
 	}
 }
 
