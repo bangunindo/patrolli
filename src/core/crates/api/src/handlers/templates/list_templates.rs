@@ -14,7 +14,7 @@ use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::Templates;
 use patrolli::db::schema::{HostTemplates, Items, TemplateLinks};
 use sea_query::extension::postgres::PgExpr;
-use sea_query::{Expr, ExprTrait, JoinType, PostgresQueryBuilder, Query as DbQuery};
+use sea_query::{Expr, ExprTrait, Func, JoinType, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -48,6 +48,8 @@ pub struct ListTemplateResponse {
     path = "/templates",
     params(ListTemplateParams),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "List of templates", body = ResponseData<ListTemplateResponse>),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -72,7 +74,7 @@ pub async fn list_templates(
             "links_to_templates",
         )
         .expr_as(
-            Expr::cust("COUNT(items.item_id)"),
+            Func::count_distinct(Expr::col((Items::Table, Items::ItemId))),
             "item_count",
         )
         .from(Templates::Table)
@@ -93,7 +95,8 @@ pub async fn list_templates(
             JoinType::LeftJoin,
             HostTemplates::Table,
             Expr::col((Templates::Table, Templates::TemplateId))
-                .equals((HostTemplates::Table, HostTemplates::TemplateId)),
+                .equals((HostTemplates::Table, HostTemplates::TemplateId))
+                .and(Expr::col((HostTemplates::Table, HostTemplates::HostId)).is_null()),
         )
         .join(
             JoinType::LeftJoin,

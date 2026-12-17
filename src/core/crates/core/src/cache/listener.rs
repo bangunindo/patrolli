@@ -51,6 +51,7 @@ impl ItemData {
             .get_or_init(|| {
                 let stats = Stats::default();
                 stats.set_expect_every(expect_every(&self.item));
+                stats.configure_ips(&self.item);
                 Arc::new(stats)
             })
             .clone()
@@ -221,8 +222,17 @@ impl Listener {
             Some(data) if data.monitored_by == monitored_by => {
                 if let Some(stats) = data.unowned.get() {
                     stats.set_expect_every(expect_every(&item));
+                    stats.configure_ips(&item);
+                    data.unowned
+                } else if data.item.config != item.config
+                    || data.item.listener_id != item.listener_id
+                {
+                    // A clone still annotating with the old config must not initialize
+                    // the new item's empty cell with obsolete tracking settings.
+                    Arc::default()
+                } else {
+                    data.unowned
                 }
-                data.unowned
             }
             Some(data) => {
                 data.log_removed();
@@ -361,6 +371,37 @@ mod tests {
         stats.record_ingest(now.timestamp_millis(), 1);
         let later = (now + Duration::from_secs(120)).fixed_offset();
         assert_eq!(stats.snapshot_at(later).state, ItemState::Stale);
+    }
+
+    #[test]
+    fn ip_stats_unowned_reload_does_not_revive_old_configuration() {
+        let mut cache = Listener::new();
+        let owner = Some(Uuid::now_v7());
+        let mut item = listener_item(Uuid::now_v7(), None);
+        cache.insert_item(item.clone(), owner);
+        let stale = cache.get_item(&item.id).unwrap().clone();
+        let item::Config::Listener(c) = &mut item.config else {
+            unreachable!()
+        };
+        c.ip_stats = Some(Default::default());
+        cache.insert_item(item.clone(), owner);
+        let now = crate::common::now().timestamp_millis();
+        assert!(stale.unowned_stats().ip_snapshot(now).is_none());
+        let stats = cache.get_item(&item.id).unwrap().unowned_stats();
+        let mut batch = crate::cache::item::ip_stats::Batch::default();
+        batch.add(Some("192.0.2.1".parse().unwrap()));
+        stats.record_ips(&item, None, now, &batch);
+        cache.begin_reload();
+        cache.insert_item(item.clone(), owner);
+        cache.end_reload();
+        let stats = cache.unowned_stats_get(&item.id).unwrap();
+        assert_eq!(stats.ip_snapshot(now).unwrap().entries.len(), 1);
+        let item::Config::Listener(c) = &mut item.config else {
+            unreachable!()
+        };
+        c.ip_stats = None;
+        cache.insert_item(item, owner);
+        assert!(stats.ip_snapshot(now).is_none());
     }
 
     /// An edit of the item keeps what was counted and applies its new

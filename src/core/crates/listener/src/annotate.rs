@@ -17,6 +17,7 @@ use otel_arrow_dfe_pdata::otap::transform::upsert_attributes::{
 };
 use otel_arrow_dfe_pdata::proto::opentelemetry::arrow::v1::ArrowPayloadType;
 use otel_arrow_dfe_pdata::schema::consts;
+use patrolli::cache::item::ip_stats;
 use patrolli::config::item::ListenerItemUnforwarded;
 use patrolli::payload::attr::{
     AttrLocation, StrCol, attribute_filter_mask, collect_parent_ids, get_mask_by_id, get_record,
@@ -26,6 +27,7 @@ use patrolli::{cache, config, payload};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec};
 use smol_str::SmolStr;
+use std::cell::OnceCell;
 use std::fmt::Write;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -137,20 +139,117 @@ pub fn inspect_seeded_item(
 /// The latter come with no `host`, which the host cache does not hold, and
 /// report this node's totals alone: a consumer that rebuilds an item's
 /// statistics from the streams keys them by item and node.
-fn record_ingest(
-    stats: &cache::item::Stats,
-    item: &config::item::Item,
-    host: Option<&str>,
-    now_ms: i64,
+struct Tally {
+    stats: Arc<cache::item::Stats>,
+    item: Arc<config::item::Item>,
+    host: SmolStr,
     rows: u64,
-) {
-    let ingest = stats.record_ingest(now_ms, rows);
-    if let Some(t) = ingest.transition {
-        t.log(item, host, None);
+    dropped: u64,
+    ips: Option<Box<ip_stats::Batch>>,
+}
+
+impl Tally {
+    fn new(stats: Arc<cache::item::Stats>, item: Arc<config::item::Item>, host: SmolStr) -> Self {
+        let enabled =
+            matches!(&item.config, config::item::Config::Listener(c) if c.ip_stats.is_some());
+        Self {
+            stats,
+            item,
+            host,
+            rows: 0,
+            dropped: 0,
+            ips: enabled.then(Box::default),
+        }
     }
-    if ingest.new_bucket {
-        stats.log_ingest(item, host);
+
+    fn add(
+        &mut self,
+        row: usize,
+        payload: &payload::Payload,
+        sources: &OnceCell<Vec<Option<IpAddr>>>,
+    ) {
+        self.rows += 1;
+        if let Some(ips) = &mut self.ips {
+            let addresses = sources.get_or_init(|| source_addresses(payload).unwrap_or_default());
+            ips.add(addresses.get(row).copied().flatten());
+        }
     }
+
+    fn record(&self, now_ms: i64) {
+        let host = (!self.host.is_empty()).then_some(self.host.as_str());
+        // Known drops must be reflected by the first summary, even if the source goes quiet.
+        if self.dropped > 0 {
+            self.stats.add_dropped(self.dropped);
+        }
+        let ingest = self.stats.record_ingest(now_ms, self.rows);
+        if let Some(t) = ingest.transition {
+            t.log(&self.item, host, None);
+        }
+        if ingest.new_bucket {
+            self.stats.log_ingest(&self.item, host);
+        }
+        if let Some(ips) = &self.ips {
+            self.stats.record_ips(&self.item, host, now_ms, ips);
+        }
+    }
+}
+
+/// Resolve record attribute parents to root rows (not metric data points).
+/// A missing or malformed column is a diagnostics miss, never an ingest error.
+fn source_addresses(pl: &payload::Payload) -> Option<Vec<Option<IpAddr>>> {
+    let attrs = get_record_attr(pl)?;
+    let mask = attr_has_val(
+        attrs,
+        consts::ATTRIBUTE_KEY,
+        payload::RecordAttrKey::SourceAddress.as_str(),
+    )
+    .ok()??;
+    let parents = attrs
+        .column_by_name(consts::PARENT_ID)?
+        .as_primitive_opt::<UInt16Type>()?;
+    let values = StrCol::try_new(attrs.column_by_name(consts::ATTRIBUTE_STR)?).ok()?;
+    let ids = get_record(pl)?
+        .column_by_name(consts::ID)?
+        .as_primitive_opt::<UInt16Type>()?;
+    // Native listeners normally assign dense ids. Write straight to the
+    // output in that case; forwarded/filtered batches can have sparse ids.
+    let dense = ids.null_count() == 0
+        && ids
+            .values()
+            .iter()
+            .enumerate()
+            .all(|(i, id)| usize::from(*id) == i);
+    let mut addresses = vec![None; ids.len()];
+    let mut by_parent = FxHashMap::default();
+    let mut last = None;
+    for (i, matched) in mask.iter().enumerate() {
+        if matched == Some(true) && parents.is_valid(i) {
+            let parent = parents.value(i);
+            let ip = values.str_at(i).and_then(|s| {
+                if let Some((previous, ip)) = last
+                    && s == previous
+                {
+                    return ip;
+                }
+                let ip = s.parse::<IpAddr>().ok();
+                last = Some((s, ip));
+                ip
+            });
+            if dense {
+                if let Some(slot) = addresses.get_mut(usize::from(parent)) {
+                    *slot = ip;
+                }
+            } else {
+                by_parent.insert(parent, ip);
+            }
+        }
+    }
+    if !dense {
+        for (slot, id) in addresses.iter_mut().zip(ids.iter()) {
+            *slot = id.and_then(|id| by_parent.get(&id).copied().flatten());
+        }
+    }
+    Some(addresses)
 }
 
 #[derive(Clone)]
@@ -427,18 +526,8 @@ pub fn item_listener_annotate(
     // exactly one node, an item's counters can be spread over several, and the
     // stats API merges them on read (`StatsSnapshot::merge`).
     // The item and its host's name ride along for the events its stats cause.
-    type Tally = (
-        Arc<cache::item::Stats>,
-        Arc<config::item::Item>,
-        SmolStr,
-        u64,
-    );
     let mut ingest: FxHashMap<Uuid, Tally> = FxHashMap::default();
-    // Rows of another node's items kept here and not completed (`passthrough`,
-    // `drop`): the stats this node counts each in, the item, its rows, and
-    // whether they were dropped.
-    type Kept = (Arc<cache::item::Stats>, Arc<config::item::Item>, u64, bool);
-    let mut kept: FxHashMap<Uuid, Kept> = FxHashMap::default();
+    let sources = OnceCell::new();
     let mut dropped = 0u64;
     for (i, annotate) in item_annotates.into_iter().enumerate() {
         match annotate {
@@ -452,14 +541,13 @@ pub fn item_listener_annotate(
                 row_parent_id[i] = Some(pid);
                 if let Some(stats) = &res.stats {
                     let tally = ingest.entry(res.resource.item_id).or_insert_with(|| {
-                        (
+                        Tally::new(
                             stats.clone(),
                             res.item.clone(),
                             res.resource.host_name.clone(),
-                            0,
                         )
                     });
-                    tally.3 += 1;
+                    tally.add(i, pl, &sources);
                 }
                 // Fill this resource's attributes the first time we see its
                 // parent_id; later records for the same item reuse the same
@@ -483,10 +571,12 @@ pub fn item_listener_annotate(
                     // completed above
                     Some(_) if local_only => {
                         let drop = unforwarded(&data.item) == ListenerItemUnforwarded::Drop;
-                        kept.entry(data.item.id)
-                            .or_insert_with(|| (data.unowned_stats(), data.item.clone(), 0, drop))
-                            .2 += 1;
+                        let tally = ingest.entry(data.item.id).or_insert_with(|| {
+                            Tally::new(data.unowned_stats(), data.item.clone(), SmolStr::default())
+                        });
+                        tally.add(i, pl, &sources);
                         if drop {
+                            tally.dropped += 1;
                             dropped += 1;
                             Destination::Drop
                         } else {
@@ -528,25 +618,8 @@ pub fn item_listener_annotate(
     // `record_success` and the batcher's `add_dropped`.
     if !ingest.is_empty() {
         let now_ms = patrolli::common::now().timestamp_millis();
-        for (stats, item, host, rows) in ingest.values() {
-            // Empty when the host cache missed at the match, as it does for
-            // another node's host.
-            let host = (!host.is_empty()).then_some(host.as_str());
-            record_ingest(stats, item, host, now_ms, *rows);
-        }
-    }
-    // The same for the rows kept without being completed. A dropped row is
-    // received and dropped, like one the processors refused.
-    if !kept.is_empty() {
-        let now_ms = patrolli::common::now().timestamp_millis();
-        for (stats, item, rows, drop) in kept.values() {
-            // Before the ingest, whose `item received` reports the totals:
-            // these drops are known here, and a source that then goes quiet
-            // would leave no later event to carry them.
-            if *drop {
-                stats.add_dropped(*rows);
-            }
-            record_ingest(stats, item, None, now_ms, *rows);
+        for tally in ingest.values() {
+            tally.record(now_ms);
         }
     }
 
@@ -1153,6 +1226,7 @@ mod tests {
             config::item::Config::Listener(config::item::Listener {
                 match_strategy,
                 expect_every: None,
+                ip_stats: None,
                 unforwarded: Default::default(),
             }),
         )
@@ -1842,6 +1916,7 @@ mod tests {
         second.config = config::item::Config::Listener(config::item::Listener {
             match_strategy: ListenerItemMatchStrategy::None,
             expect_every: None,
+            ip_stats: None,
             unforwarded: ListenerItemUnforwarded::Drop,
         });
         env.cache
@@ -1963,6 +2038,188 @@ mod tests {
     }
 
     // --- per-item stats ---
+
+    fn enable_ip_stats(env: &TestEnv, capacity: usize) -> std::sync::Arc<cache::item::Stats> {
+        let data = env
+            .cache
+            .listener
+            .read()
+            .get_item(&env.item_id)
+            .unwrap()
+            .clone();
+        let mut item = (*data.item).clone();
+        let config::item::Config::Listener(c) = &mut item.config else {
+            unreachable!()
+        };
+        c.ip_stats = Some(config::item::ListenerIpStats {
+            max_entries: capacity,
+            ..Default::default()
+        });
+        env.cache
+            .listener
+            .write()
+            .insert_item(item.clone(), data.monitored_by);
+        env.cache.item.write().insert(item);
+        env.cache.item.read().stats(&env.item_id).unwrap()
+    }
+
+    #[test]
+    fn ip_stats_follow_record_ids_not_attribute_offsets() {
+        let mut pl = logs_payload(vec![
+            ip_record("192.0.2.1"),
+            ip_record("192.0.2.2"),
+            ip_record("192.0.2.3"),
+        ]);
+        let root = get_record(&pl).unwrap();
+        let sparse =
+            arrow::compute::take_record_batch(root, &arrow::array::UInt32Array::from(vec![2, 0]))
+                .unwrap();
+        pl.data.set(ArrowPayloadType::Logs, sparse).unwrap();
+        assert_eq!(
+            super::source_addresses(&pl).unwrap(),
+            [
+                Some("192.0.2.3".parse().unwrap()),
+                Some("192.0.2.1".parse().unwrap())
+            ]
+        );
+    }
+
+    #[test]
+    fn ip_stats_count_only_matched_rows_with_one_address_per_record() {
+        let env = build_env(ListenerItemMatchStrategy::None, None, None, false);
+        let stats = enable_ip_stats(&env, 100);
+        let mut other = (*env
+            .cache
+            .listener
+            .read()
+            .get_item(&env.item_id)
+            .unwrap()
+            .item)
+            .clone();
+        other.id = Uuid::now_v7();
+        other.config = config::item::Config::Listener(config::item::Listener {
+            match_strategy: ListenerItemMatchStrategy::SourceIps(vec!["10.0.0.2".parse().unwrap()]),
+            ..Default::default()
+        });
+        env.cache.listener.write().insert_item(other.clone(), None);
+        env.cache.item.write().insert(other.clone());
+        let pl = logs_payload(vec![
+            ip_record("10.0.0.1"),
+            ip_record("10.0.0.2"),
+            ip_record("::ffff:10.0.0.1"),
+            record(vec![]),
+            ip_record("unknown"),
+            record(vec![
+                kv("source.address", sval("::3")),
+                kv("source.address", sval("::1")),
+            ]),
+        ]);
+        item_listener_annotate(&pl, Some(&env.listener_conf), &env.cache, None, false).unwrap();
+        let now = patrolli::common::now().timestamp_millis();
+        let snapshot = stats.ip_snapshot(now).unwrap();
+        assert_eq!(snapshot.total_records_without_ip, 2);
+        assert_eq!(snapshot.entries.len(), 2);
+        assert_eq!(
+            snapshot.entries[&"10.0.0.1".parse::<IpAddr>().unwrap()].total_records,
+            2
+        );
+        assert_eq!(
+            snapshot.entries[&"::1".parse::<IpAddr>().unwrap()].total_records,
+            1
+        );
+        assert_eq!(stats.snapshot().total_records, 5);
+        let disabled = env.cache.item.read().stats(&other.id).unwrap();
+        assert_eq!(disabled.snapshot().total_records, 1);
+        assert!(disabled.ip_snapshot(now).is_none());
+    }
+
+    #[test]
+    fn ip_stats_follow_forwarded_and_locally_kept_rows() {
+        let owner = Uuid::now_v7();
+        let local = Uuid::now_v7();
+        let env = build_env(ListenerItemMatchStrategy::None, Some(owner), None, false);
+        let stats = enable_ip_stats(&env, 10);
+        let pl = logs_payload(vec![ip_record("10.0.0.1"), ip_record("10.0.0.1")]);
+        let forwarded = item_listener_annotate(
+            &pl,
+            Some(&env.listener_conf),
+            &env.cache,
+            Some(local),
+            false,
+        )
+        .unwrap();
+        let now = || patrolli::common::now().timestamp_millis();
+        assert!(stats.ip_snapshot(now()).unwrap().entries.is_empty());
+        assert!(unowned_snapshot(&env).is_none());
+        item_listener_annotate(
+            &forwarded.for_forward[0].payload,
+            None,
+            &env.cache,
+            Some(owner),
+            true,
+        )
+        .unwrap();
+        let ip = "10.0.0.1".parse::<IpAddr>().unwrap();
+        assert_eq!(
+            stats.ip_snapshot(now()).unwrap().entries[&ip].total_records,
+            2
+        );
+        for policy in [
+            ListenerItemUnforwarded::Drop,
+            ListenerItemUnforwarded::Passthrough,
+            ListenerItemUnforwarded::Process,
+        ] {
+            set_unforwarded(&env, policy);
+            item_listener_annotate(&pl, Some(&env.listener_conf), &env.cache, Some(local), true)
+                .unwrap();
+        }
+        let kept = env
+            .cache
+            .listener
+            .read()
+            .unowned_stats_get(&env.item_id)
+            .unwrap();
+        assert_eq!(
+            kept.ip_snapshot(now()).unwrap().entries[&ip].total_records,
+            6
+        );
+        assert_eq!(kept.snapshot().total_dropped, 2);
+    }
+
+    #[test]
+    #[ignore = "annotation throughput comparison; run with --ignored --nocapture"]
+    fn bench_ip_stats_annotation() {
+        for (enabled, unique, capacity) in [
+            (false, 1, 0),
+            (true, 1, 1000),
+            (false, 1024, 0),
+            (true, 1024, 1024),
+            (true, 1024, 64),
+        ] {
+            let env = build_env(ListenerItemMatchStrategy::None, None, None, false);
+            if enabled {
+                enable_ip_stats(&env, capacity);
+            }
+            let pl = logs_payload(
+                (0..1024)
+                    .map(|i| {
+                        ip_record(&std::net::Ipv4Addr::from(0x0a000000u32 + i % unique).to_string())
+                    })
+                    .collect(),
+            );
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                std::hint::black_box(
+                    item_listener_annotate(&pl, Some(&env.listener_conf), &env.cache, None, false)
+                        .unwrap(),
+                );
+            }
+            eprintln!(
+                "enabled={enabled} unique={unique} capacity={capacity}: {:.0} rows/s",
+                102400.0 / start.elapsed().as_secs_f64()
+            );
+        }
+    }
 
     /// What this node counted for the item as one it does not own, if anything.
     fn unowned_snapshot(env: &TestEnv) -> Option<cache::item::StatsSnapshot> {

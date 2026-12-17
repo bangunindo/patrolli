@@ -25,6 +25,8 @@ use uuid::Uuid;
     path = "/processor_builder/graph",
     responses(
         (status = 200, description = "Full graph of all resources", body = ResponseData<Graph>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "processor_builder",

@@ -111,13 +111,13 @@ The suite runs from the reusable workflow `.github/workflows/web-e2e.yaml`, call
 | When                                              | `patrolli-core` image under test                              | Effect of a failure                                     |
 | ------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------- |
 | Pull requests that touch `src/web/` or `.github/` | Core of the PR's `src/core` tree (normally the one on `main`) | `ci-ok` fails, the PR cannot merge                      |
-| Pushes to `main`                                  | Core of `main`'s `src/core` tree, published by the same run   | The `main` run fails, and that commit can't be released |
+| Pushes to `main`                                  | New amd64 image or verified image of the same core tree       | The `main` run fails, and that commit can't be released |
 
 It does **not** run for core-only pull requests. Core and web have different owners and core is allowed to break web on `main`; a red `main` blocks nothing except a release of that commit.
 
 ### A. Which core image is used
 
-Pushes to `main` run the `images-*` jobs in `ci.yaml`, which build `src/core` and `src/web` for `linux/amd64` and `linux/arm64` and push them to GHCR only, tagged by the Git tree hash of their directory:
+Upstream pushes to `main` build core, web and docs for `linux/amd64` and `linux/arm64` and push them to GHCR only, tagged by the Git tree hash of their directory:
 
 ```bash
 ghcr.io/bangunindo/patrolli-core:tree-$(git rev-parse HEAD:src/core)
@@ -127,9 +127,9 @@ ghcr.io/bangunindo/patrolli-web:tree-$(git rev-parse HEAD:src/web)
 The tree hash only changes when something under that directory changes, so:
 
 - A push to `main` that does not change an image finds its tag already published and skips building it.
-- On `main`, the e2e waits for the image jobs and pulls the core image they just published.
-- A web-only pull request has the same `src/core` tree as `main`, so `web-e2e.yaml` finds the tag and pulls it. No Rust build.
-- If the tag is missing (the pull request also changes core, the `main` build has not finished yet, or nothing was published yet), `web-e2e.yaml` builds `src/core` from source in the job and runs against that. This is slow but always correct, and needs no secrets, so it also works for pull requests from forks.
+- When publishing core, `core-amd64` sends the same immutable digest to the Playwright shards and the multi-architecture merge. Tests can start before ARM64 finishes. `ci-ok` waits for tests, lint, web E2E and all required image jobs, including the merge and attestation.
+- Otherwise `prepare-core` looks up the tree tag, verifies the digest's attestation from `ci.yaml` on `main` and checks that the revision recorded in the image has the expected `src/core` tree. All three shards pull that exact digest.
+- If the tag is missing or fails verification, `prepare-core` builds once for `linux/amd64`. Like `core-amd64`, it restores the `core-release` Cargo cache, builds natively and packages the executable using the Dockerfile's `binary` context. Runtime layers come only from a verified `buildcache-amd64` digest or a fresh build. The shards load the same run's `patrolli-core-amd64` artifact, without registry write access.
 
 The GHCR packages must stay **public** so forks can pull without logging in. `tree-*` tags accumulate; clean them up with a retention rule on the package. Release tags reuse the per-arch images of a `tree-*` tag, which GHCR lists as untagged versions, so the rule may delete `tree-*` versions but **must not** delete untagged ones.
 
@@ -137,14 +137,14 @@ The GHCR packages must stay **public** so forks can pull without logging in. `tr
 
 `build.yaml` (`v<semver>` tags) runs no tests, no e2e and no builds. It only publishes if the tagged commit is on `main` and its `ci.yaml` run from the push to `main` succeeded. That run covered the tests and this e2e, and published the `tree-*` images, which the release then tags with the version (on GHCR and Docker Hub) unchanged. Tag a commit that `main` pointed at (CI only runs for the head of each push) after its run is green; if the run is still going, re-run the release workflow once it succeeds.
 
-### C. What the job does
+### C. What each shard does
 
-1. Sets up Node 24 and maps `kc.localtest.me` to `127.0.0.1` in `/etc/hosts`.
-2. Resolves the core image as described above and exports `PATROLLI_CORE_IMAGE` and `PATROLLI_CORE_PULL_POLICY` for Compose.
+1. Sets up the Node version from `package.json` and maps `kc.localtest.me` to `127.0.0.1` in `/etc/hosts`.
+2. Uses `PATROLLI_CORE_PULL_POLICY=always` for a published digest or `never` for the local image loaded from the artifact.
 3. Runs `pnpm install --frozen-lockfile` and `./dev/setup.sh --force`.
-4. Starts the stack with `docker compose up -d --wait`, then polls the two core `/health` endpoints and the Keycloak realm. Only Postgres has a healthcheck, so `--wait` alone returns too early.
-5. Installs Chromium with `pnpm exec playwright install chromium --with-deps` and runs `pnpm test:e2e` with `CONFIG_FILE=dev/.generated/config-web.yaml`. `CI=true` makes Playwright use one worker and two retries.
-6. On failure, prints the backend logs and uploads `test-results` (traces and screenshots) as the `playwright-report` artifact, kept for 7 days.
+4. Starts the stack, installs Chromium and builds Nuxt in parallel. Only Postgres has a healthcheck, so after `docker compose up -d --wait` the job polls both core `/health` endpoints and the Keycloak realm.
+5. Runs `pnpm test:e2e --workers=2 --shard=<N>/3` with `CONFIG_FILE=dev/.generated/config-web.yaml` and two retries. `E2E_PREBUILT=1` tells Playwright to preview the build from step 4.
+6. On failure, prints the backend logs and uploads `test-results` (traces and screenshots) as the `playwright-report-shard-<N>` artifact, kept for 7 days.
 
 Reference timings on a 22-core machine with nothing cached: `pnpm install --frozen-lockfile` 45s, Chromium download 25s, stack start 45s, e2e run 3 minutes (including a 20s Nuxt build).
 

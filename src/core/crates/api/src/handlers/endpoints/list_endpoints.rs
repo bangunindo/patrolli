@@ -100,6 +100,8 @@ pub struct ListEndpointResponse {
     params(ListEndpointRequest),
     responses(
         (status = 200, description = "List of endpoints", body = ResponseData<ListEndpointResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "endpoints",

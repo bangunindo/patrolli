@@ -49,6 +49,8 @@ pub struct GetSinkResponse {
     ),
     responses(
         (status = 200, description = "Sink found", body = ResponseData<GetSinkResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Sink not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),

@@ -73,7 +73,7 @@ const confirm = (options: IConfirmOptions): Promise<ConfirmResult> => {
 		prevResolver('cancel')
 	}
 
-	state.options = options
+	state.options = { ...options }
 	state.loading = false
 	state.activeAction = null
 	state.open = true
@@ -93,10 +93,17 @@ export const resetConfirmState = () => {
 	resolver?.('cancel')
 }
 
+const setConfirmLoadingText = (text: string) => {
+	if (state.options) {
+		state.options.confirmLoadingText = text
+	}
+}
+
 export function useConfirm() {
 	return {
 		confirm,
 		closeConfirm: handleCancel,
+		setConfirmLoadingText,
 		confirmState: readonly(state),
 		handleConfirm: () => runAction('confirm'),
 		handleSecondary: () => runAction('secondary'),

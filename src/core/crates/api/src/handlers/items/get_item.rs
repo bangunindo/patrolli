@@ -138,6 +138,8 @@ impl TryFrom<&tokio_postgres::Row> for ItemSchema {
 		("item_id" = Uuid, Path, description = "Item UUID")
 	),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Item found", body = ResponseData<ItemSchema>),
         (status = 404, description = "Item not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -152,10 +154,7 @@ pub async fn get_item(
     State(state): State<Arc<AppState>>,
     Path(item_id): Path<Uuid>,
 ) -> Result<ResponseData<ItemSchema>, ResponseError> {
-    let client = state.db_pool.get().await.ctx("get database connection")?;
-
-    let mut params = ItemParams::new();
-    params.with_columns(vec![
+    let columns = vec![
         ItemColumn::ItemId,
         ItemColumn::HostTemplateId,
         ItemColumn::TemplateItemId,
@@ -191,7 +190,25 @@ pub async fn get_item(
         ItemColumn::RootItemId,
         ItemColumn::RootTemplateId,
         ItemColumn::RootTemplateName,
-    ]);
+    ];
+    let row = fetch_item(&state, item_id, columns).await?;
+    let mut resp: ItemSchema = (&row).try_into().ctx("parse item from database row")?;
+
+    resp.stats = collect_item_stats(state, vec![item_id])
+        .await
+        .remove(&item_id);
+
+    Ok(ResponseData::from_status(StatusCode::OK).with_data(resp))
+}
+
+pub(super) async fn fetch_item(
+    state: &AppState,
+    item_id: Uuid,
+    columns: Vec<ItemColumn>,
+) -> Result<tokio_postgres::Row, ResponseError> {
+    let client = state.db_pool.get().await.ctx("get database connection")?;
+    let mut params = ItemParams::new();
+    params.with_columns(columns);
 
     let subquery: Expr = DbQuery::select()
         .column(Items::ItemId)
@@ -211,19 +228,10 @@ pub async fn get_item(
         .await
         .ctx("execute item query")?;
 
-    let Some(row) = &row_opt else {
+    let Some(row) = row_opt else {
         return Err(ResponseError::from_status(StatusCode::NOT_FOUND)
             .with_title("Item not found")
             .with_detail(format!("No item found for item_id: {}", item_id)));
     };
-    let mut resp: ItemSchema = row.try_into().ctx("parse item from database row")?;
-
-    // Collect item stats from peers
-    let collected_item_stats = collect_item_stats(state, vec![item_id])
-        .await
-        .remove(&item_id);
-
-    resp.stats = collected_item_stats;
-
-    Ok(ResponseData::from_status(StatusCode::OK).with_data(resp))
+    Ok(row)
 }

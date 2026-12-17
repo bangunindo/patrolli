@@ -18,7 +18,7 @@ import {
 	type MemoryChannel
 } from '@@/shared/generated/patrolliAPI.schemas.type'
 import type z from 'zod'
-import type { IBaseResponse, IFilterParam } from '@@/shared/types/api.type'
+import type { IBaseResponse, IFilterParam, TAdmStatus } from '@@/shared/types/api.type'
 
 export type SinkChanelMap = {
 	memory: MemoryChannel & { type: 'memory' }
@@ -124,4 +124,41 @@ export interface ISinkChannel {
 
 export interface ISinkResponse extends IBaseResponse {
 	data?: ISink
+}
+
+export interface IBulkSinkStatusItem {
+	sink_id: string
+	adm_status: TAdmStatus
+	cluster_url?: string
+}
+
+export interface IBulkSinkDeleteItem {
+	sink_id: string
+	cluster_url?: string
+}
+
+export interface IBulkSinkStatusRequest {
+	items: IBulkSinkStatusItem[]
+}
+
+export interface IBulkSinkDeleteRequest {
+	items: IBulkSinkDeleteItem[]
+}
+
+export interface IBulkSinkBffSuccess {
+	sink_id: string
+	cluster_url?: string
+}
+
+export interface IBulkSinkBffFailure {
+	sink_id: string
+	cluster_url?: string
+	error: string
+}
+
+export interface IBulkSinkBffResponse extends IBaseResponse {
+	data?: {
+		succeeded: IBulkSinkBffSuccess[]
+		failed: IBulkSinkBffFailure[]
+	}
 }

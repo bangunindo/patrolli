@@ -2,30 +2,36 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use axum::{
     extract::{
-        State, WebSocketUpgrade,
+        Extension, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     response::Response,
 };
+use patrolli::authz::{Action, Resource};
 use patrolli_cluster::inter::{InterComm, ItemStatsStream};
 use patrolli_proto::v1::ItemStatsRequest;
 use serde::{Deserialize, Serialize};
-use tokio::time::{MissedTickBehavior, interval, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout, timeout_at};
 use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
 use super::{ItemsStatsResponse, StatsMerge};
-use crate::state::AppState;
+use crate::{authorization::load_request_authorization, jwt::VerifiedSession, state::AppState};
 
 const REFRESH: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ITEMS: usize = 100;
 const MAX_MESSAGE_SIZE: usize = 16 * 1024;
+const AUTH_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,13 +87,14 @@ struct Round {
 /// follows its replacement acknowledgement.
 pub async fn ws_subscribe_stats(
     State(state): State<Arc<AppState>>,
+    Extension(session): Extension<VerifiedSession>,
     ws: WebSocketUpgrade,
 ) -> Response {
     let comm = state.inter_comm.clone();
     ws.max_message_size(MAX_MESSAGE_SIZE)
         .max_frame_size(MAX_MESSAGE_SIZE)
         .on_upgrade(move |socket| {
-            handle_socket(comm, socket).instrument(info_span!("item_stats_session"))
+            handle_socket(state, comm, session, socket).instrument(info_span!("item_stats_session"))
         })
 }
 
@@ -99,7 +106,55 @@ async fn send(socket: &mut WebSocket, message: StatsMessage<'_>) -> Result<(), (
     }
 }
 
-async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
+async fn check_authorization(
+    state: &AppState,
+    session: &VerifiedSession,
+    deadline: Instant,
+) -> bool {
+    let result = timeout_at(
+        deadline,
+        load_request_authorization(
+            &state.db_pool,
+            session.user_id,
+            session.oidc_subject.as_deref(),
+        ),
+    )
+    .await;
+    // A ready query result can win a poll even after its timeout elapsed.
+    Instant::now() < deadline
+        && matches!(result, Ok(Ok((_, actor))) if actor.allows(Action::ConfigView, Resource::Global))
+}
+
+async fn handle_socket(
+    state: Arc<AppState>,
+    comm: Arc<InterComm>,
+    session: VerifiedSession,
+    mut socket: WebSocket,
+) {
+    let Some(expiry) = UNIX_EPOCH.checked_add(Duration::from_secs(session.expires_at)) else {
+        return;
+    };
+    let Ok(remaining) = expiry.duration_since(SystemTime::now()) else {
+        return;
+    };
+    let Some(token_deadline) = Instant::now().checked_add(remaining) else {
+        return;
+    };
+    // Expiry cancels in-flight stats work and sends, even while the socket is idle.
+    tokio::select! {
+        biased;
+        _ = sleep_until(token_deadline) => {}
+        _ = stats_loop(&state, &session, comm, token_deadline, &mut socket) => {}
+    }
+}
+
+async fn stats_loop(
+    state: &AppState,
+    session: &VerifiedSession,
+    comm: Arc<InterComm>,
+    token_deadline: Instant,
+    socket: &mut WebSocket,
+) {
     let mut subscription = 0;
     let mut round_number = 0;
     let mut item_ids = Vec::new();
@@ -116,7 +171,7 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
                         Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return Ok(()),
                         Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                         Some(Ok(_)) => {
-                            send(&mut socket, StatsMessage::Error {
+                            send(socket, StatsMessage::Error {
                                 code: "invalid_request", message: "Expected a text subscription request",
                             }).await?;
                             continue;
@@ -125,14 +180,14 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
                     let request = match serde_json::from_str::<SubscriptionRequest>(&text) {
                         Ok(request) => request,
                         Err(_) => {
-                            send(&mut socket, StatsMessage::Error {
+                            send(socket, StatsMessage::Error {
                                 code: "invalid_request", message: "Expected item_ids containing UUIDs",
                             }).await?;
                             continue;
                         }
                     };
                     if request.item_ids.len() > MAX_ITEMS {
-                        send(&mut socket, StatsMessage::Error {
+                        send(socket, StatsMessage::Error {
                             code: "too_many_items", message: "At most 100 item_ids may be submitted",
                         }).await?;
                         continue;
@@ -141,7 +196,7 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
                     subscription += 1;
                     round_number = 0;
                     item_ids = request.item_ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
-                    send(&mut socket, StatsMessage::Subscribed { subscription, item_ids: &item_ids }).await?;
+                    send(socket, StatsMessage::Subscribed { subscription, item_ids: &item_ids }).await?;
                     refresh.reset_immediately();
                 }
                 (current, answer) = async {
@@ -160,7 +215,7 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
                                     continue;
                                 };
                                 if current.pending.remove(&item_id) {
-                                    send(&mut socket, StatsMessage::Available {
+                                    send(socket, StatsMessage::Available {
                                         subscription, round: round_number, item_id,
                                         stats: &ItemsStatsResponse::from(snapshot),
                                     }).await?;
@@ -171,14 +226,14 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
                         Err(_) => {
                             for (item_id, snapshot) in current.merge.finish() {
                                 if current.pending.remove(&item_id) {
-                                    send(&mut socket, StatsMessage::Available {
+                                    send(socket, StatsMessage::Available {
                                         subscription, round: round_number, item_id,
                                         stats: &ItemsStatsResponse::from(snapshot),
                                     }).await?;
                                 }
                             }
                             for &item_id in &current.pending {
-                                send(&mut socket, StatsMessage::Unavailable {
+                                send(socket, StatsMessage::Unavailable {
                                     subscription, round: round_number, item_id,
                                 }).await?;
                             }
@@ -187,6 +242,10 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
                     }
                 }
                 _ = refresh.tick(), if round.is_none() && !item_ids.is_empty() => {
+                    let started = Instant::now();
+                    if !check_authorization(state, session, token_deadline.min(started + AUTH_CHECK_TIMEOUT)).await {
+                        return Ok(());
+                    }
                     round_number += 1;
                     let request = ItemStatsRequest {
                         item_ids: item_ids.iter().map(|id| id.as_bytes().to_vec().into()).collect(),
@@ -199,7 +258,7 @@ async fn handle_socket(comm: Arc<InterComm>, mut socket: WebSocket) {
                         }
                         Err(_) => {
                             for &item_id in &item_ids {
-                                send(&mut socket, StatsMessage::Unavailable {
+                                send(socket, StatsMessage::Unavailable {
                                     subscription, round: round_number, item_id,
                                 }).await?;
                             }

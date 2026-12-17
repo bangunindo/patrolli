@@ -2,7 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { AxiosRequestConfig } from 'axios'
+import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
 import type {
+	IBulkEndpointBffResponse,
+	IBulkEndpointDeleteRequest,
+	IBulkEndpointStatusRequest,
 	IEndpointForm,
 	IEndpointListParams,
 	IEndpointListResponse,
@@ -15,11 +20,13 @@ const endpointsApi = {
 
 	async getEndpoints(
 		query?: IEndpointListParams,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<IEndpointListResponse | undefined> {
 		return httpService.get(
 			this.path,
 			{
+				...config,
 				params: query ?? {}
 			},
 			clusterURLs
@@ -50,6 +57,26 @@ const endpointsApi = {
 		} catch (error: any) {
 			throw new Error(error.message || 'Failed to delete endpoint')
 		}
+	},
+
+	async bulkUpdateEndpointStatus(
+		payload: IBulkEndpointStatusRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkEndpointBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-status`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
+	},
+
+	async bulkDeleteEndpoints(
+		payload: IBulkEndpointDeleteRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkEndpointBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-delete`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
 	}
 }
 

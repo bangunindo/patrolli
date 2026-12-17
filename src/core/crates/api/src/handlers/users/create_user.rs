@@ -3,22 +3,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
-use crate::handlers::users::{USER_COLUMNS, User, hash_password, row_to_user};
+use crate::handlers::users::{
+    AccountWriteLock, USER_COLUMNS, UserResponse, account_write_authorization, default_role_id,
+    hash_password, lock_account_write, require_create, row_to_user, user_authorization,
+    user_responses,
+};
+use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Json, extract::State, http::StatusCode};
-use chrono::{DateTime, Utc};
-use patrolli::db::models::serialize_utc_as_local;
+use axum::{Extension, Json, extract::State, http::StatusCode};
+use chrono::Utc;
 use patrolli::db::schema::{AdmStatus, Users, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tracing::info;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateUserRequest {
     #[schema(example = "operator")]
     pub username: String,
@@ -26,6 +30,8 @@ pub struct CreateUserRequest {
     pub password: Option<String>,
     pub display_name: Option<String>,
     pub email: Option<String>,
+    /// Omission selects the builtin Member role.
+    pub role_id: Option<Uuid>,
     #[serde(default)]
     pub allow_sso: bool,
     #[serde(default = "default_adm_status")]
@@ -34,33 +40,8 @@ pub struct CreateUserRequest {
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct CreateUserResponse {
-    pub user_id: Uuid,
-    pub username: String,
-    pub display_name: Option<String>,
-    pub email: Option<String>,
-    #[schema(value_type = i16)]
-    pub adm_status: AdmStatus,
-    pub allow_sso: bool,
-    pub sso_linked: bool,
-    #[serde(serialize_with = "serialize_utc_as_local")]
-    pub last_updated: DateTime<Utc>,
-}
-
-impl From<User> for CreateUserResponse {
-    fn from(user: User) -> Self {
-        Self {
-            user_id: user.user_id,
-            username: user.username,
-            display_name: user.display_name,
-            email: user.email,
-            adm_status: user.adm_status,
-            allow_sso: user.allow_sso,
-            sso_linked: user.sso_linked,
-            last_updated: user.last_updated,
-        }
-    }
-}
+#[serde(transparent)]
+pub struct CreateUserResponse(pub UserResponse);
 
 /// Create a user
 #[utoipa::path(
@@ -74,6 +55,8 @@ impl From<User> for CreateUserResponse {
     responses(
         (status = 201, description = "User created", body = ResponseData<CreateUserResponse>),
         (status = 400, description = "Validation error", body = ResponseError),
+        (status = 403, description = "Forbidden", body = ResponseError),
+        (status = 404, description = "Role not found", body = ResponseError),
         (status = 409, description = "Username already exists", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -84,6 +67,7 @@ impl From<User> for CreateUserResponse {
 )]
 pub async fn create_user(
     State(state): State<Arc<AppState>>,
+    Extension(session): Extension<VerifiedSession>,
     Json(payload): Json<CreateUserRequest>,
 ) -> Result<ResponseData<CreateUserResponse>, ResponseError> {
     // validate request
@@ -108,7 +92,27 @@ pub async fn create_user(
     }
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
+    let connection: &tokio_postgres::Client = &client;
+    let role_id = match payload.role_id {
+        Some(role_id) => role_id,
+        None => default_role_id(connection).await?,
+    };
+    let snapshot = user_authorization(connection, session.user_id, &[role_id]).await?;
+    require_create(&snapshot, role_id)?;
+    let password_hash = match &payload.password {
+        Some(password) => Some(hash_password(connection, password).await?),
+        None => None,
+    };
     let tx = client.transaction().await.ctx("start transaction")?;
+    lock_account_write(
+        &tx,
+        session.user_id,
+        session.user_id,
+        AccountWriteLock::Ordinary,
+    )
+    .await?;
+    let snapshot = account_write_authorization(&tx, &session, &[role_id]).await?;
+    require_create(&snapshot, role_id)?;
 
     // check username is not taken
     let (sql, values) = DbQuery::select()
@@ -132,6 +136,7 @@ pub async fn create_user(
         .into_table(Users::Table)
         .columns([
             Users::UserId,
+            Users::RoleId,
             Users::Username,
             Users::PasswordHash,
             Users::DisplayName,
@@ -142,11 +147,9 @@ pub async fn create_user(
         ])
         .values([
             Uuid::now_v7().into(),
+            role_id.into(),
             payload.username.into(),
-            match payload.password {
-                Some(password) => hash_password(password),
-                None => Option::<String>::None.into(),
-            },
+            password_hash.into(),
             payload.display_name.into(),
             payload.email.into(),
             (payload.adm_status as i16).into(),
@@ -162,13 +165,10 @@ pub async fn create_user(
         .await
         .ctx("create user")?;
     let created = row_to_user(&row).ctx("parse user")?;
+    let response = user_responses(&*tx, &snapshot, vec![created])
+        .await?
+        .remove(0);
     tx.commit().await.ctx("commit transaction")?;
-    info!(
-        target_user_id = %created.user_id,
-        target_user = %created.username,
-        allow_sso = created.allow_sso,
-        "user created"
-    );
 
-    Ok(ResponseData::from_status(StatusCode::CREATED).with_data(created.into()))
+    Ok(ResponseData::from_status(StatusCode::CREATED).with_data(CreateUserResponse(response)))
 }

@@ -14,7 +14,14 @@ import type {
 	UpdatePipelineNodeRequest,
 	UpdatePipelineRequest
 } from '@@/shared/generated/patrolliAPI.schemas.type'
-import type { IGetPipelineParams, IPipelineQueryParams } from '@@/shared/types/pipeline.type'
+import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
+import type {
+	IBulkPipelineBffResponse,
+	IBulkPipelineDeleteRequest,
+	IBulkPipelineUpdateRequest,
+	IGetPipelineParams,
+	IPipelineQueryParams
+} from '@@/shared/types/pipeline.type'
 import { httpService } from '@/app/services/http.service'
 
 const pipelinesApi = {
@@ -22,12 +29,14 @@ const pipelinesApi = {
 
 	async getPipelines(
 		query?: IPipelineQueryParams,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<ResponseDataListPipelineResponse | undefined> {
 		return httpService.get(
 			this.path,
 			{
-				params: query ?? {}
+				params: query ?? {},
+				...config
 			},
 			clusterURLs
 		)
@@ -117,6 +126,26 @@ const pipelinesApi = {
 			undefined,
 			clusterURLs
 		)
+	},
+
+	async bulkUpdatePipelines(
+		payload: IBulkPipelineUpdateRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkPipelineBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-update`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
+	},
+
+	async bulkDeletePipelines(
+		payload: IBulkPipelineDeleteRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkPipelineBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-delete`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
 	}
 }
 

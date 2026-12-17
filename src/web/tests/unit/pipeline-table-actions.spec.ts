@@ -11,6 +11,16 @@ import { usePipelineStore } from '@/stores/pipelines.store'
 import type { IPipelineItem } from '@@/shared/types/pipeline.type'
 import pipelinesApi from '@/app/api/pipelines.api'
 
+const mockConfirm = vi.fn()
+const mockSetConfirmLoadingText = vi.fn()
+
+vi.mock('@/composables/useConfirm', () => ({
+	useConfirm: () => ({
+		confirm: mockConfirm,
+		setConfirmLoadingText: mockSetConfirmLoadingText
+	})
+}))
+
 vi.mock('vue-router', () => ({
 	useRoute: () => ({ query: {} }),
 	useRouter: () => ({
@@ -19,7 +29,7 @@ vi.mock('vue-router', () => ({
 	})
 }))
 
-describe('Pipeline Table & Host Selector Enhancements', () => {
+describe('Pipeline Table & Bulk Selection', () => {
 	const mountedWrappers: VueWrapper[] = []
 
 	afterEach(() => {
@@ -27,13 +37,17 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 			mountedWrappers.pop()?.unmount()
 		}
 		vi.restoreAllMocks()
+		mockConfirm.mockReset()
+		mockSetConfirmLoadingText.mockReset()
 	})
+
 	const dummyPipelines: IPipelineItem[] = [
 		{
 			id: 'pipe-1',
 			name: 'Network Telemetry Pipeline',
 			code: 'pipe-net-tel-01',
 			status: 'running',
+			adm_status: 1,
 			access: 'public',
 			assignedHostsCount: 4,
 			assignedSinksCount: 2,
@@ -47,6 +61,7 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 			name: 'Infrastructure Log Pipeline',
 			code: 'pipe-inf-log-07',
 			status: 'stopped',
+			adm_status: 0,
 			access: 'private',
 			assignedHostsCount: 8,
 			assignedSinksCount: 3,
@@ -59,7 +74,8 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 			id: 'pipe-3',
 			name: 'App Metrics Pipeline',
 			code: 'pipe-app-met-03',
-			status: 'draft',
+			status: 'stopped',
+			adm_status: 0,
 			access: 'public',
 			assignedHostsCount: 2,
 			assignedSinksCount: 1,
@@ -73,6 +89,7 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 	const commonStubs = {
 		AppTable: {
 			props: ['columns', 'data', 'selected'],
+			emits: ['update:selected'],
 			template: `
 				<div v-if="data?.length" class="mock-app-table">
 					<slot name="col.name" :data="data[0]" />
@@ -90,7 +107,9 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 				'<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />'
 		},
 		UiButton: {
-			template: '<button type="button" @click="$emit(\'click\')"><slot/></button>'
+			props: ['disabled'],
+			template:
+				'<button type="button" :disabled="disabled" @click="$emit(\'click\')"><slot/></button>'
 		},
 		UiDropdownMenu: { template: '<div><slot/></div>' },
 		UiDropdownMenuTrigger: { template: '<div><slot/></div>' },
@@ -104,44 +123,179 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 		UiDialogContent: { template: '<div><slot/></div>' },
 		UiDialogHeader: { template: '<div><slot/></div>' },
 		UiDialogTitle: { template: '<div><slot/></div>' },
+		UiDialogDescription: { template: '<div><slot/></div>' },
 		UiDialogFooter: { template: '<div><slot/></div>' }
 	}
 
-	it('startSelected starts pipelines that are not yet running', async () => {
+	it('bulkUpdatePipelineStatus calls BFF bulk-update and updates local pipeline statuses', async () => {
 		const pinia = createPinia()
 		setActivePinia(pinia)
 		const store = usePipelineStore()
 		store.pipelines = JSON.parse(JSON.stringify(dummyPipelines))
 
-		vi.spyOn(pipelinesApi, 'getPipelineById').mockResolvedValue({
+		const bulkUpdateSpy = vi.spyOn(pipelinesApi, 'bulkUpdatePipelines').mockResolvedValue({
 			success: true,
 			data: {
-				name: 'Test',
-				visibility: 1,
-				host_ids: [],
-				sink_ids: [],
-				last_updated: '2026-10-22'
+				succeeded: [
+					{ pipeline_id: 'pipe-2', cluster_url: 'http://test-cluster' },
+					{ pipeline_id: 'pipe-3', cluster_url: 'http://test-cluster' }
+				],
+				failed: []
 			}
 		} as any)
-		const updateSpy = vi.spyOn(pipelinesApi, 'updatePipeline').mockResolvedValue({
-			success: true
-		} as any)
 
-		await store.startSelected(['pipe-2', 'pipe-3'])
+		const result = await store.bulkUpdatePipelineStatus(
+			[dummyPipelines[1]!, dummyPipelines[2]!],
+			1
+		)
 
-		expect(updateSpy).toHaveBeenCalledWith(
-			'pipe-2',
-			expect.objectContaining({ adm_status: 1 }),
-			['http://test-cluster']
+		expect(bulkUpdateSpy).toHaveBeenCalledWith(
+			{
+				items: [
+					{ pipeline_id: 'pipe-2', adm_status: 1, cluster_url: 'http://test-cluster' },
+					{ pipeline_id: 'pipe-3', adm_status: 1, cluster_url: 'http://test-cluster' }
+				]
+			},
+			expect.objectContaining({
+				suppressSuccessToast: true,
+				suppressErrorToast: true,
+				rethrowErrors: true
+			})
 		)
-		expect(updateSpy).toHaveBeenCalledWith(
-			'pipe-3',
-			expect.objectContaining({ adm_status: 1 }),
-			['http://test-cluster']
-		)
+		expect(result.succeeded).toHaveLength(2)
+		expect(result.failed).toHaveLength(0)
+		expect(store.pipelines[1]?.status).toBe('running')
+		expect(store.pipelines[2]?.status).toBe('running')
 	})
 
-	it('should display Start Selected button when table rows are selected', async () => {
+	it('bulkDeletePipelines calls BFF bulk-delete and removes succeeded pipelines', async () => {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const store = usePipelineStore()
+		store.pipelines = JSON.parse(JSON.stringify(dummyPipelines))
+
+		vi.spyOn(pipelinesApi, 'bulkDeletePipelines').mockResolvedValue({
+			success: true,
+			data: {
+				succeeded: [{ pipeline_id: 'pipe-1', cluster_url: 'http://test-cluster' }],
+				failed: [
+					{
+						pipeline_id: 'pipe-2',
+						cluster_url: 'http://test-cluster',
+						error: 'Delete rejected'
+					}
+				]
+			}
+		} as any)
+
+		const result = await store.bulkDeletePipelines([dummyPipelines[0]!, dummyPipelines[1]!])
+
+		expect(result.succeeded).toHaveLength(1)
+		expect(result.failed).toHaveLength(1)
+		expect(store.pipelines.map((p) => p.id)).toEqual(['pipe-2', 'pipe-3'])
+	})
+
+	it('displays BulkActionBar when table rows are selected and supports Select all / Unselect all', async () => {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const store = usePipelineStore()
+		vi.spyOn(store, 'fetchPipelines').mockResolvedValue(undefined)
+		store.pipelines = JSON.parse(JSON.stringify(dummyPipelines))
+		store.pagination.totalRecords = 10
+
+		const wrapper = mount(PipelineTable, {
+			global: {
+				plugins: [pinia],
+				stubs: commonStubs
+			}
+		})
+		mountedWrappers.push(wrapper)
+		await flushPromises()
+
+		expect(wrapper.find('[data-testid="pipeline-bulk-action-bar"]').exists()).toBe(false)
+
+		const appTable = wrapper.findComponent(commonStubs.AppTable)
+		appTable.vm.$emit('update:selected', [dummyPipelines[0], dummyPipelines[1]])
+		await flushPromises()
+
+		const bar = wrapper.find('[data-testid="pipeline-bulk-action-bar"]')
+		expect(bar.exists()).toBe(true)
+		expect(bar.text()).toContain('2 pipelines selected · this page')
+		expect(bar.text()).toContain('Select all (10)')
+		expect(bar.text()).toContain('Unselect all')
+		expect(bar.text()).toContain('Update status')
+		expect(bar.text()).toContain('Delete')
+
+		const selectAllBtn = bar
+			.findAll('button')
+			.find((btn) => btn.text().includes('Select all (10)'))
+		await selectAllBtn?.trigger('click')
+		await flushPromises()
+		expect(bar.text()).toContain('10 pipelines selected · all pages')
+
+		const unselectAllBtn = bar
+			.findAll('button')
+			.find((btn) => btn.text().includes('Unselect all'))
+		await unselectAllBtn?.trigger('click')
+		await flushPromises()
+		expect(wrapper.find('[data-testid="pipeline-bulk-action-bar"]').exists()).toBe(false)
+	})
+
+	it('opens ModalBulkStatus with Running and Stopped options and narrows selection on partial failure', async () => {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const store = usePipelineStore()
+		vi.spyOn(store, 'fetchPipelines').mockResolvedValue(undefined)
+		store.pipelines = JSON.parse(JSON.stringify(dummyPipelines))
+		store.pagination.totalRecords = 3
+
+		vi.spyOn(store, 'bulkUpdatePipelineStatus').mockResolvedValue({
+			succeeded: [dummyPipelines[0]!],
+			failed: [{ item: dummyPipelines[1]!, error: 'Upstream error' }]
+		})
+
+		const wrapper = mount(PipelineTable, {
+			global: {
+				plugins: [pinia],
+				stubs: commonStubs
+			}
+		})
+		mountedWrappers.push(wrapper)
+		await flushPromises()
+
+		const appTable = wrapper.findComponent(commonStubs.AppTable)
+		appTable.vm.$emit('update:selected', [dummyPipelines[0], dummyPipelines[1]])
+		await flushPromises()
+
+		const bar = wrapper.find('[data-testid="pipeline-bulk-action-bar"]')
+		const updateStatusBtn = bar
+			.findAll('button')
+			.find((btn) => btn.text().includes('Update status'))
+		await updateStatusBtn?.trigger('click')
+		await flushPromises()
+
+		expect(wrapper.text()).toContain('Update Pipeline Status')
+		expect(wrapper.text()).toContain('Running')
+		expect(wrapper.text()).toContain('Stopped')
+
+		const stoppedRadio = wrapper.find('input[type="radio"][value="0"]')
+		await stoppedRadio.setValue(true)
+
+		const confirmStatusBtn = wrapper
+			.findAll('.mock-modal button')
+			.find((btn) => btn.text().includes('Update Status'))
+		await confirmStatusBtn?.trigger('click')
+		await flushPromises()
+
+		expect(store.bulkUpdatePipelineStatus).toHaveBeenCalledWith(
+			[dummyPipelines[0], dummyPipelines[1]],
+			0,
+			expect.any(Function)
+		)
+		expect(bar.text()).toContain('1 pipeline selected · this page')
+	})
+
+	it('opens single-row status confirmation modal when promptStatusSingle is triggered', async () => {
 		const pinia = createPinia()
 		setActivePinia(pinia)
 		const store = usePipelineStore()
@@ -155,35 +309,6 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 			}
 		})
 		mountedWrappers.push(wrapper)
-
-		await flushPromises()
-
-		const vm = wrapper.vm as any
-		expect(wrapper.text()).not.toContain('Start Selected')
-
-		vm.selectedPipelines = [dummyPipelines[0], dummyPipelines[1]]
-		await flushPromises()
-
-		expect(wrapper.text()).toContain('Start Selected')
-		expect(wrapper.text()).toContain('Stop Selected')
-		expect(wrapper.text()).toContain('Delete Selected')
-	})
-
-	it('should open status confirmation modal when Stop or Start action is triggered', async () => {
-		const pinia = createPinia()
-		setActivePinia(pinia)
-		const store = usePipelineStore()
-		vi.spyOn(store, 'fetchPipelines').mockResolvedValue(undefined)
-		store.pipelines = JSON.parse(JSON.stringify(dummyPipelines))
-
-		const wrapper = mount(PipelineTable, {
-			global: {
-				plugins: [pinia],
-				stubs: commonStubs
-			}
-		})
-		mountedWrappers.push(wrapper)
-
 		await flushPromises()
 
 		const vm = wrapper.vm as any
@@ -193,11 +318,5 @@ describe('Pipeline Table & Host Selector Enhancements', () => {
 		expect(vm.showModalStatus).toBe(true)
 		expect(vm.statusModalTitle).toBe('Stop Pipeline')
 		expect(vm.statusModalMessage).toContain('Network Telemetry Pipeline')
-
-		vm.selectedPipelines = [dummyPipelines[1], dummyPipelines[2]]
-		vm.promptStatusBulk('start')
-		expect(vm.showModalStatus).toBe(true)
-		expect(vm.statusModalTitle).toBe('Start Selected Pipelines')
-		expect(vm.statusModalMessage).toContain('2 selected pipelines')
 	})
 })

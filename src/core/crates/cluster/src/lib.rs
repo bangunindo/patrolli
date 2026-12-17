@@ -544,6 +544,9 @@ impl Cluster {
         join_step("listener_reporter", self.lifecycle.listener_reporter).await;
         join_step("listener_supervisor", self.lifecycle.listener_supervisor).await;
         drop(self.listeners);
+        // The forwarding bridge can send unforwarded rows back to local
+        // processors. Let it drain and release its sender before they stop.
+        drop(self.forwarder_channel);
         // the inter-node grpc server feeds the processor channel, so it must
         // stop before the processors close
         self.lifecycle.grpc_server.1.cancel();
@@ -562,7 +565,6 @@ impl Cluster {
         }
         drop(self.processor_channel);
         self.processors.close(deadline).await;
-        drop(self.forwarder_channel);
         join_step("inter_comm_reporter", self.lifecycle.inter_comm_reporter).await;
         self.inter_comm.close_all().await;
         drop(self.sink_channel);

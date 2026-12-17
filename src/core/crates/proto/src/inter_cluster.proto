@@ -302,11 +302,31 @@ message ItemsByStateResponse {
 // Service
 // ---------------------------------------------------------------------------
 
+message ItemIpStatsRequest {
+  bytes item_id = 1;
+}
+
+message ItemIpStatsEntry {
+  bytes ip = 1; // 4 or 16 octets, network order
+  int64 first_seen_unix_ms = 2;
+  int64 last_seen_unix_ms = 3;
+  uint64 total_records = 4;
+}
+
+// One header (even for an empty tracker), followed by bounded entry chunks.
+// An empty stream means this node holds no tracker for the item.
+message ItemIpStatsResponse {
+  repeated ItemIpStatsEntry entries = 1;
+  uint64 total_evictions = 2;
+  uint64 total_records_without_ip = 3;
+}
+
 service InterClusterService {
   rpc Hello(NodeIdentity) returns (NodeIdentity);
   rpc ForwardPayloads(stream PayloadBatch) returns (stream ForwardAck);
   rpc ProcessorCapture(CaptureRequest) returns (stream CaptureMessage);
   rpc GetItemStats(ItemStatsRequest) returns (stream ItemStatsResponse);
+  rpc GetItemIpStats(ItemIpStatsRequest) returns (stream ItemIpStatsResponse);
   rpc ExecuteNow(ExecuteNowRequest) returns (ExecuteNowResponse);
   rpc ListItemsByState(ItemsByStateRequest) returns (ItemsByStateResponse);
 }

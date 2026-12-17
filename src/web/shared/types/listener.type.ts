@@ -8,7 +8,7 @@ import {
 	ListListenersResponse
 } from '@@/shared/generated/listeners.type'
 import { z } from 'zod'
-import type { IBaseResponse, IFilterParam } from '@@/shared/types/api.type'
+import type { IBaseResponse, IFilterParam, TAdmStatus } from '@@/shared/types/api.type'
 
 export const ZodListener = ListListenersResponse.shape.data.unwrap().shape.listeners.element
 const ZodListenerConfig = ZodListener.shape.config
@@ -75,4 +75,47 @@ export interface IListenerResponse extends IBaseResponse {
 export interface IListenerSelect extends IListener {
 	label: string
 	value: string
+}
+
+export interface IBulkListenerStatusItem {
+	listener_id: string
+	name: string
+	config: unknown
+	labels: unknown
+	adm_status: TAdmStatus
+	batch?: unknown
+	worker_count?: number
+	disable_cluster_forwarding?: boolean
+	cluster_url?: string
+}
+
+export interface IBulkListenerDeleteItem {
+	listener_id: string
+	cluster_url?: string
+}
+
+export interface IBulkListenerStatusRequest {
+	items: IBulkListenerStatusItem[]
+}
+
+export interface IBulkListenerDeleteRequest {
+	items: IBulkListenerDeleteItem[]
+}
+
+export interface IBulkListenerBffSuccess {
+	listener_id: string
+	cluster_url?: string
+}
+
+export interface IBulkListenerBffFailure {
+	listener_id: string
+	cluster_url?: string
+	error: string
+}
+
+export interface IBulkListenerBffResponse extends IBaseResponse {
+	data?: {
+		succeeded: IBulkListenerBffSuccess[]
+		failed: IBulkListenerBffFailure[]
+	}
 }

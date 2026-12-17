@@ -11,21 +11,82 @@ name: Web E2E
 # so this e2e, to have passed for the tagged commit.
 #
 # Runs against the core image of this checkout's src/core tree, published by
-# ci.yaml from main, or builds src/core from source when it is missing.
+# ci.yaml from main, or builds src/core once for all shards if unverified.
 on:
   workflow_call:
+    inputs:
+      core-image:
+        description: Immutable amd64 image reference from this run's core-amd64 job.
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
-env:
-  CORE_IMAGE: ghcr.io/bangunindo/patrolli-core
-
 jobs:
-  web-e2e:
-    runs-on: ubuntu-24.04
-    # Normally a few minutes; the headroom is for building core from source.
+  prepare-core:
+    if: inputs.core-image == ''
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      published: ${{ steps.image.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve published core image
+        id: image
+        uses: ./.github/actions/verify-registry-ref
+        with:
+          component: core
+      - id: core
+        if: steps.image.outputs.ref == ''
+        uses: ./.github/actions/build-core-release
+      - if: steps.image.outputs.ref == ''
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Verify registry cache
+        if: steps.image.outputs.ref == ''
+        id: cache
+        uses: ./.github/actions/verify-registry-ref
+        with:
+          component: core
+          cache-tag: buildcache-amd64
+      - name: Build local core
+        if: steps.image.outputs.ref == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: src/core
+          build-contexts: ${{ steps.core.outputs.build-context }}
+          platforms: linux/amd64
+          tags: patrolli-core:local
+          cache-from: ${{ steps.cache.outputs.cache-from }}
+          outputs: type=docker,dest=${{ runner.temp }}/patrolli-core.tar
+      - if: steps.image.outputs.ref == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patrolli-core-amd64
+          path: ${{ runner.temp }}/patrolli-core.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  web-e2e:
+    needs: prepare-core
+    # Only the direct handoff may skip preparation. A failed local build
+    # must fail this workflow rather than silently dropping all shards.
+    if: ${{ !cancelled() && (inputs.core-image != '' || needs.prepare-core.result == 'success') }}
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      PATROLLI_CORE_IMAGE: ${{ inputs.core-image || needs.prepare-core.outputs.published || 'patrolli-core:local' }}
+      PATROLLI_CORE_PULL_POLICY: ${{ (inputs.core-image || needs.prepare-core.outputs.published) && 'always' || 'never' }}
     defaults:
       run:
         working-directory: src/web
@@ -33,10 +94,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: src/web/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: src/web/package.json
           cache: pnpm
@@ -44,56 +105,57 @@ jobs:
       - name: Map kc.localtest.me to localhost
         # The stack binds IPv4 only; don't depend on public DNS for the name.
         run: echo "127.0.0.1 kc.localtest.me" | sudo tee -a /etc/hosts
-      - name: Resolve patrolli-core image
-        run: |
-          # The tree hash only changes when src/core does, so a PR that
-          # doesn't touch core finds the image ci.yaml pushed from main.
-          image="$CORE_IMAGE:tree-$(git rev-parse HEAD:src/core)"
-          policy=always
-          if ! docker manifest inspect "$image" >/dev/null 2>&1; then
-            echo "::notice::$image is not published; building src/core from source"
-            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-            image=patrolli-core:local
-            policy=never
-            docker build -t "$image" ../core
-          fi
-          echo "Using $image"
-          {
-            echo "PATROLLI_CORE_IMAGE=$image"
-            echo "PATROLLI_CORE_PULL_POLICY=$policy"
-          } >> "$GITHUB_ENV"
+      - if: env.PATROLLI_CORE_PULL_POLICY == 'never'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: patrolli-core-amd64
+          path: ${{ runner.temp }}
+      - name: Load local core
+        if: env.PATROLLI_CORE_PULL_POLICY == 'never'
+        run: docker load --input "$RUNNER_TEMP/patrolli-core.tar"
       - run: pnpm install --frozen-lockfile
       - name: Generate ephemeral certs, secrets and configs
         # Also exports E2E_USERNAME and E2E_PASSWORD for Playwright.
         run: ./dev/setup.sh --force
-      - name: Start backend stack
+      - name: Start backend stack, install Chromium and build the frontend
         # Only Postgres has a healthcheck, so --wait returns before core and
         # Keycloak answer.
+        env:
+          CONFIG_FILE: dev/.generated/config-web.yaml
         run: |
-          docker compose -f dev/docker-compose.yml up -d --wait
-          for _ in $(seq 90); do
-            if curl -sf http://localhost:8080/health >/dev/null \
-              && curl -sf http://localhost:30001/health >/dev/null \
-              && curl -sf --cacert dev/certs/ssl/ca.crt https://kc.localtest.me:8443/realms/patrolli >/dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "::error::backend stack did not become ready"
-          exit 1
-      - run: pnpm exec playwright install chromium --with-deps
+          start_backend() {
+            docker compose -f dev/docker-compose.yml up -d --wait
+            for _ in $(seq 90); do
+              if curl -sf http://localhost:8080/health >/dev/null \
+                && curl -sf http://localhost:30001/health >/dev/null \
+                && curl -sf --cacert dev/certs/ssl/ca.crt https://kc.localtest.me:8443/realms/patrolli >/dev/null; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "::error::backend stack did not become ready"
+            return 1
+          }
+          start_backend &
+          backend=$!
+          pnpm exec playwright install chromium --with-deps &
+          browser=$!
+          pnpm build
+          wait "$browser"
+          wait "$backend"
       - name: Run e2e
         timeout-minutes: 20
         env:
           CONFIG_FILE: dev/.generated/config-web.yaml
-        run: pnpm test:e2e
+          E2E_PREBUILT: "1"
+        run: pnpm test:e2e --workers=2 --shard=${{ matrix.shard }}/3
       - name: Backend logs
         if: failure()
         run: docker compose -f dev/docker-compose.yml logs --no-color
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-shard-${{ matrix.shard }}
           path: |
             src/web/playwright-report
             src/web/test-results

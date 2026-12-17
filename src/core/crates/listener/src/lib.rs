@@ -990,6 +990,7 @@ mod tests {
                 config::item::Config::Listener(config::item::Listener {
                     match_strategy: config::item::ListenerItemMatchStrategy::None,
                     expect_every: None,
+                    ip_stats: None,
                     unforwarded,
                 }),
             )

@@ -24,6 +24,8 @@ type DeleteSinkResponse = ();
     ),
     responses(
         (status = 204, description = "Sink deleted", body = ResponseData<DeleteSinkResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Sink not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
