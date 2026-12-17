@@ -48,6 +48,8 @@ pub struct ListTemplateResponse {
     path = "/templates",
     params(ListTemplateParams),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "List of templates", body = ResponseData<ListTemplateResponse>),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),

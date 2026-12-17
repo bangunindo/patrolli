@@ -90,6 +90,8 @@ pub struct CreateListenerResponse {
     responses(
         (status = 201, description = "Listener created", body = ResponseData<CreateListenerResponse>),
         (status = 400, description = "Validation error", body = ResponseError),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "listeners",

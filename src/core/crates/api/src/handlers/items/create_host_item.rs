@@ -134,6 +134,8 @@ pub struct CreateHostItemResponse {
         content_type = "application/json",
     ),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 201, description = "Item created", body = ResponseData<CreateHostItemResponse>),
         (status = 404, description = "Host template not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)

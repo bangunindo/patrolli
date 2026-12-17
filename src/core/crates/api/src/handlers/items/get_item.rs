@@ -138,6 +138,8 @@ impl TryFrom<&tokio_postgres::Row> for ItemSchema {
 		("item_id" = Uuid, Path, description = "Item UUID")
 	),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Item found", body = ResponseData<ItemSchema>),
         (status = 404, description = "Item not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)

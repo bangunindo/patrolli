@@ -91,6 +91,8 @@ pub struct UpdateListenerResponse {
     request_body = UpdateListenerRequest,
     responses(
         (status = 200, description = "Listener updated", body = ResponseData<UpdateListenerResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Listener not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),

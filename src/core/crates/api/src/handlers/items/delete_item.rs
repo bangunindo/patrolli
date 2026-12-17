@@ -25,6 +25,8 @@ type DeleteItemResponse = ();
 		("item_id" = Uuid, Path, description = "Item UUID")
 	),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 204, description = "Item deleted", body = ResponseData<DeleteItemResponse>),
         (status = 404, description = "Item not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)

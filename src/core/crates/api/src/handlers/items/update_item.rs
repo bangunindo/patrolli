@@ -120,6 +120,8 @@ impl UpdateItemRequest {
 	),
 	request_body = UpdateItemRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Item updated", body = ResponseData<UpdateItemRequest>),
         (status = 404, description = "Item not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)

@@ -72,6 +72,8 @@ pub struct CreateEndpointResponse {
     responses(
         (status = 201, description = "Endpoint created", body = ResponseData<CreateEndpointResponse>),
         (status = 400, description = "Validation error", body = ResponseError),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Host not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),

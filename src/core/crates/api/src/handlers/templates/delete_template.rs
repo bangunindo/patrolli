@@ -22,6 +22,8 @@ type DeleteTemplateResponse = ();
         ("id" = Uuid, Path, description = "Template UUID")
     ),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 204, description = "Template deleted", body = ResponseData<DeleteTemplateResponse>),
         (status = 404, description = "Template not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
