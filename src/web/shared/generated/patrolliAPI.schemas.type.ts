@@ -4223,11 +4223,26 @@ export const ResponseClusterNode = zod.object({
 	metadata: NodeMetadata,
 	name: zod.string(),
 	node_id: zod.uuid(),
-	op_status: NodeStatus
+	op_status: NodeStatus,
+	peer_node_ok_count: zod.int(),
+	peer_node_warning_count: zod.int(),
+	peer_node_fail_count: zod.int()
+})
+
+export const ResponseClusterNodeLinks = zod.object({
+	dst_address: zod.string(),
+	dst_node_id: zod.uuid(),
+	peer_version: zod.string().nullish(),
+	reason: zod.string().nullish(),
+	src_node_id: zod.uuid(),
+	state_since: zod.iso.datetime({ offset: true }),
+	status: zod.string()
 })
 
 export type ResponseClusterNode = zod.input<typeof ResponseClusterNode>
 export type ResponseClusterNodeOutput = zod.output<typeof ResponseClusterNode>
+export type ResponseClusterNodeLinks = zod.input<typeof ResponseClusterNodeLinks>
+export type ResponseClusterNodeLinksOutput = zod.output<typeof ResponseClusterNodeLinks>
 
 export const ListNodesResponse = zod.object({
 	nodes: zod.array(ResponseClusterNode)
