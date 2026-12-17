@@ -16,7 +16,7 @@ import type {
 	ExecuteNowResponse,
 	ResponseDataExecuteNowResponse
 } from '@@/shared/generated/patrolliAPI.schemas.type'
-import type { IBaseResponse, IFilterParam } from '@@/shared/types/api.type'
+import type { IBaseResponse, IFilterParam, TAdmStatus } from '@@/shared/types/api.type'
 
 export const ZodItem = GetItemResponse.shape.data.unwrap()
 export const ZodItems = ListItemsResponse.shape.data.unwrap().shape.items.element
@@ -219,3 +219,40 @@ export interface IActivityBucket {
 }
 
 export type ActivityBucket = IActivityBucket
+
+export interface IBulkItemStatusItem {
+	item_id: string
+	adm_status: TAdmStatus
+	cluster_url?: string
+}
+
+export interface IBulkItemDeleteItem {
+	item_id: string
+	cluster_url?: string
+}
+
+export interface IBulkItemStatusRequest {
+	items: IBulkItemStatusItem[]
+}
+
+export interface IBulkItemDeleteRequest {
+	items: IBulkItemDeleteItem[]
+}
+
+export interface IBulkItemBffSuccess {
+	item_id: string
+	cluster_url?: string
+}
+
+export interface IBulkItemBffFailure {
+	item_id: string
+	cluster_url?: string
+	error: string
+}
+
+export interface IBulkItemBffResponse extends IBaseResponse {
+	data?: {
+		succeeded: IBulkItemBffSuccess[]
+		failed: IBulkItemBffFailure[]
+	}
+}

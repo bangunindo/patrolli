@@ -13,7 +13,7 @@
 //! Every scenario runs twice, against Apache Kafka (`apache::*`) and Redpanda (`redpanda::*`),
 //! the Kafka-protocol broker deployments most often swap in. Filter by either prefix:
 //! ```text
-//! cargo test --test kafka_sink_test redpanda::
+//! cargo test --test kafka_sink_e2e redpanda::
 //! ```
 //!
 //! Like the other tests here, these need a running Docker daemon. Each test starts its own

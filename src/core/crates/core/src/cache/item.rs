@@ -25,6 +25,8 @@ use tracing::{debug, info, trace};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+pub mod ip_stats;
+
 /// Target of the item state-transition stream emitted by [`Transition::log`].
 ///
 /// Deliberately outside `patrolli::cache::item`: it is a stream of its own, meant to
@@ -42,10 +44,13 @@ pub const STATE_LOG_TARGET: &str = "patrolli::item_state";
 /// event per monitor check, per item, carrying what the stats read after it.
 ///
 /// A stream of its own for the same reason as [`STATE_LOG_TARGET`], and opt-in
-/// per target: its volume is every item times its check rate. Both targets are
+/// per target: its volume is every item times its check rate. All item targets are
 /// exempt from the log throttle (`build_throttle` in `main.rs`), since every
 /// event is a distinct fact rather than a repeat.
 pub const CHECK_LOG_TARGET: &str = "patrolli::item_check";
+
+/// One event per tracked sender on the first records of an active five-minute bucket.
+pub const IP_CHECK_LOG_TARGET: &str = "patrolli::item_ip_check";
 
 pub(super) static ITEM_CACHE: LazyLock<Arc<RwLock<Item>>> =
     LazyLock::new(|| Arc::new(RwLock::new(Item::new())));
@@ -63,6 +68,8 @@ pub(super) static ITEM_CACHE: LazyLock<Arc<RwLock<Item>>> =
 /// `lock xadd` costs nothing at this cadence, so the same API is correct in all
 /// three cases.
 pub struct Stats {
+    // Independent of health snapshots; only enabled listener items allocate a tracker.
+    ip_stats: ArcSwapOption<parking_lot::Mutex<ip_stats::Tracker>>,
     total_checks: AtomicU64,
     total_failures: AtomicU64,
     total_records: AtomicU64,
@@ -118,6 +125,7 @@ impl Default for Stats {
     /// reserved for a state byte we failed to interpret.
     fn default() -> Self {
         Self {
+            ip_stats: ArcSwapOption::empty(),
             total_checks: AtomicU64::new(0),
             total_failures: AtomicU64::new(0),
             total_records: AtomicU64::new(0),
@@ -1283,6 +1291,7 @@ impl Entry {
         let monitor = item::ItemMonitor::new(item.id, &item.schedule);
         let stats = Arc::new(Stats::default());
         stats.set_expect_every(expect_every(&item));
+        stats.configure_ips(&item);
         Self {
             item: Arc::new(item),
             monitor,
@@ -1719,6 +1728,7 @@ impl Item {
         let was_schedulable = entry.item.schedulable();
         let rescheduled = entry.item.schedule != item.schedule;
         entry.stats.set_expect_every(expect_every(&item));
+        entry.stats.configure_ips(&item);
         entry.item = Arc::new(item);
         entry.generation = generation;
 
@@ -2411,6 +2421,7 @@ pub(super) mod tests {
         item.config = Config::Listener(item::Listener {
             match_strategy: item::ListenerItemMatchStrategy::None,
             expect_every: None,
+            ip_stats: None,
             unforwarded: Default::default(),
         });
         let id = item.id;
@@ -3161,6 +3172,7 @@ pub(super) mod tests {
         item.config = Config::Listener(item::Listener {
             match_strategy: item::ListenerItemMatchStrategy::None,
             expect_every,
+            ip_stats: None,
             unforwarded: Default::default(),
         });
         item
@@ -3215,6 +3227,79 @@ pub(super) mod tests {
             ItemState::Ok
         );
         assert_eq!(stats.record_ingest(900_000_000, 3).transition, None);
+    }
+
+    #[test]
+    fn ip_stats_log_per_sender_and_bucket_and_reset_after_expiry() {
+        let mut item = listener_item(None);
+        let Config::Listener(c) = &mut item.config else {
+            unreachable!()
+        };
+        c.ip_stats = Some(item::ListenerIpStats {
+            ttl: 600,
+            max_entries: 2,
+        });
+        let stats = Stats::default();
+        stats.configure_ips(&item);
+        let mut batch = ip_stats::Batch::default();
+        batch.add(Some("192.0.2.1".parse().unwrap()));
+        batch.add(Some("::ffff:192.0.2.1".parse().unwrap()));
+        let events = events_on(IP_CHECK_LOG_TARGET, || {
+            stats.record_ips(&item, Some("edge"), 1000, &batch);
+            stats.record_ips(&item, Some("edge"), 2000, &batch);
+            batch.add(Some("::1".parse().unwrap()));
+            stats.record_ips(&item, Some("edge"), 3000, &batch);
+            stats.record_ips(&item, None, BUCKET, &batch);
+            stats.record_ips(&item, None, 3 * BUCKET, &batch);
+        });
+        assert_eq!(events.len(), 6, "{events:?}");
+        assert_eq!(events[0]["fields"]["message"], "item ip received");
+        assert_eq!(events[0]["fields"]["ip"], "192.0.2.1");
+        assert_eq!(events[0]["fields"]["host"], "edge");
+        assert_eq!(events[1]["fields"]["ip"], "::1");
+        assert_eq!(events[2]["fields"]["total_records"], 8);
+        assert_eq!(events[2]["fields"]["first_seen_unix_ms"], 1000);
+        assert_eq!(events[2]["fields"]["last_seen_unix_ms"], BUCKET);
+        assert!(events[2]["fields"].get("host").is_none());
+        assert_eq!(events[4]["fields"]["total_records"], 2);
+        assert_eq!(events[4]["fields"]["first_seen_unix_ms"], 3 * BUCKET);
+    }
+
+    #[test]
+    fn ip_stats_reload_preserves_survivors_and_releases_disabled_tracker() {
+        let mut cache = Item::new();
+        let mut item = listener_item(None);
+        let set = |item: &mut ItemConfig, max_entries: Option<usize>| {
+            let Config::Listener(c) = &mut item.config else {
+                unreachable!()
+            };
+            c.ip_stats = max_entries.map(|max_entries| item::ListenerIpStats {
+                max_entries,
+                ttl: 10,
+            });
+        };
+        set(&mut item, Some(3));
+        cache.insert(item.clone());
+        let stats = cache.stats(&item.id).unwrap();
+        let mut batch = ip_stats::Batch::default();
+        let now = common::now().timestamp_millis();
+        for ip in ["::1", "::2", "::3"] {
+            batch.add(Some(ip.parse().unwrap()));
+        }
+        stats.record_ips(&item, None, now, &batch);
+        set(&mut item, Some(1));
+        cache.insert(item.clone());
+        let snap = stats.ip_snapshot(now).unwrap();
+        assert_eq!(snap.entries.len(), 1);
+        assert_eq!(snap.total_evictions, 2);
+        assert!(snap.entries.contains_key(&"::3".parse().unwrap()));
+        item.listener_id = Some(Uuid::now_v7());
+        cache.insert(item.clone());
+        assert!(stats.ip_snapshot(now).unwrap().entries.is_empty());
+        set(&mut item, None);
+        cache.insert(item.clone());
+        stats.record_ips(&item, None, now, &batch);
+        assert!(stats.ip_snapshot(now).is_none());
     }
 
     /// The setting follows a config edit, on the stats the item already has.
