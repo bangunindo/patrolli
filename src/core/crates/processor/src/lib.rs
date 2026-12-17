@@ -60,7 +60,7 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_GRACE: Duration = Duration::from_secs(1);
 
 /// `PATROLLI_TEST_PANIC=processor` makes the worker that gets the first batch
-/// panic, once, for `tests/shutdown_test.rs` to see what a panic does to the
+/// panic, once, for `tests/shutdown_e2e.rs` to see what a panic does to the
 /// process. Debug builds only: a release binary does not read it.
 #[cfg(debug_assertions)]
 static TEST_PANIC: std::sync::LazyLock<std::sync::atomic::AtomicBool> =

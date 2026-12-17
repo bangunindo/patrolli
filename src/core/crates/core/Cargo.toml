@@ -32,6 +32,7 @@ flume.workspace = true
 futures.workspace = true
 hashbrown = "0.17.2"
 http.workspace = true
+lru = "0.19.2"
 lz4_flex.workspace = true
 memchr.workspace = true
 mib-rs = "0.10.0"

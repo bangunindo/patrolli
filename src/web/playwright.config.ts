@@ -74,7 +74,7 @@ export default defineConfig({
 	],
 
 	webServer: {
-		command: 'pnpm build && pnpm preview',
+		command: process.env.E2E_PREBUILT === '1' ? 'pnpm preview' : 'pnpm build && pnpm preview',
 		url: baseURL,
 		ignoreHTTPSErrors: true,
 		reuseExistingServer: !process.env.CI,

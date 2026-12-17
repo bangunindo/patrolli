@@ -2,7 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { AxiosRequestConfig } from 'axios'
+import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
 import type {
+	IBulkSinkBffResponse,
+	IBulkSinkDeleteRequest,
+	IBulkSinkStatusRequest,
 	ISinkForm,
 	ISinkListParams,
 	ISinkListResponse,
@@ -15,11 +20,13 @@ const sinksApi = {
 
 	async getSinks(
 		query?: ISinkListParams,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<ISinkListResponse | undefined> {
 		return httpService.get(
 			this.path,
 			{
+				...config,
 				params: query ?? {}
 			},
 			clusterURLs
@@ -51,6 +58,26 @@ const sinksApi = {
 		} catch (error: any) {
 			throw new Error(error.message || 'Failed to delete sink')
 		}
+	},
+
+	async bulkUpdateSinkStatus(
+		payload: IBulkSinkStatusRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkSinkBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-status`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
+	},
+
+	async bulkDeleteSinks(
+		payload: IBulkSinkDeleteRequest,
+		config?: AxiosRequestConfig
+	): Promise<IBulkSinkBffResponse | undefined> {
+		return httpService.post(`${this.path}/bulk-delete`, payload, {
+			timeout: BULK_REQUEST_TIMEOUT_MS,
+			...config
+		})
 	}
 }
 

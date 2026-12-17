@@ -7,6 +7,7 @@ pub mod create_template_item;
 pub mod delete_item;
 pub mod execute_now;
 pub mod get_item;
+pub mod get_item_ip_stats;
 pub mod list_items;
 pub mod list_items_by_state;
 pub mod subscribe_stats;
@@ -21,6 +22,7 @@ pub use create_template_item::create_template_item;
 pub use delete_item::delete_item;
 pub use execute_now::execute_now;
 pub use get_item::get_item;
+pub use get_item_ip_stats::get_item_ip_stats;
 pub use list_items::ItemOrderBy;
 pub use list_items::{ItemExclusivity, list_items};
 pub use list_items_by_state::list_items_by_state;
@@ -61,6 +63,7 @@ use patrolli_proto::v1::ItemStatsRequest;
         list_items::list_items,
         list_items_by_state::list_items_by_state,
         get_item::get_item,
+        get_item_ip_stats::get_item_ip_stats,
         update_host_item::update_host_item,
         update_template_item::update_template_item,
         update_applied_template_item::update_applied_template_item,
@@ -70,6 +73,7 @@ use patrolli_proto::v1::ItemStatsRequest;
     ),
     components(schemas(
         ItemOrderBy,
+        get_item_ip_stats::IpStatsSort,
         Config,
         ItemKind,
         ItemExclusivity,

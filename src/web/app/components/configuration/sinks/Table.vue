@@ -11,7 +11,10 @@ import { useRoute } from 'vue-router'
 import { useSinksStore } from '@/stores/sinks.store'
 
 import appHelper from '@/app/helpers/app.helper'
+import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
+import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
+import AppModalBulkStatus from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalDetail from '@/components/configuration/sinks/ModalDetail.vue'
@@ -22,9 +25,10 @@ import SinkFilterSidebar, {
 
 import { useConfirm } from '@/composables/useConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
+import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { FormMode } from '@@/shared/types/app.type'
-import { SinkConfigType, type ISink } from '@@/shared/types/sink.type'
+import { SinkConfigType, type ISink, type ISinks } from '@@/shared/types/sink.type'
 import { watchDebounced } from '@vueuse/core'
 
 const route = useRoute()
@@ -61,6 +65,45 @@ function syncUrl() {
 const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
 const showModalDetail = ref<boolean>(false)
+
+const getSinkKey = (sink: ISinks) => makeClusterCompositeKey(sink.sink_id, sink.cluster_url)
+
+const {
+	selectedItems: selectedSinks,
+	effectiveSelectedCount,
+	showSelectAllButton,
+	selectionScopeLabel,
+	clearSelection,
+	selectAll: onSelectAllPages,
+	onUpdateSelected,
+	syncWithCurrentItems,
+	removeKey: removeSelectedSinkKey,
+	showBulkStatusModal,
+	bulkActionLoading,
+	bulkStatusProgressText,
+	refetchAndClampPage: refetchSinksAndClampPage,
+	onConfirmBulkStatus,
+	onBulkDelete
+} = useTableBulkActions<ISinks>({
+	items: () => sinksStore.sinks,
+	totalRecords: () => sinksStore.pagination.totalRecords,
+	getKey: getSinkKey,
+	fetchAllMatching: () => sinksStore.fetchAllMatchingSinks(getClusterUrls()),
+	singularLabel: 'sink',
+	pluralLabel: 'sinks',
+	updateStatus: (targets, status, onProgress) =>
+		sinksStore.bulkUpdateSinkStatus(targets, status, onProgress),
+	deleteItems: (targets, onProgress) => sinksStore.bulkDeleteSinks(targets, onProgress),
+	paginationClamp: {
+		fetchPage: () => sinksStore.fetchSinks(getClusterUrls()),
+		hasError: () => Boolean(sinksStore.error),
+		pagination: sinksStore.pagination,
+		setOffset: (offset) => {
+			sinksStore.filter.offset = offset
+		},
+		syncUrl
+	}
+})
 
 const headerTable = [
 	{
@@ -130,8 +173,14 @@ function toggleModalDelete(sink: ISink | null = null) {
 		confirmVariant: 'destructive',
 		onConfirm: async () => {
 			const clusterUrl = sink.cluster_url
-			await sinksStore.deleteSink(sink.sink_id ?? '', clusterUrl ? [clusterUrl] : undefined)
-			sinksStore.fetchSinks(getClusterUrls())
+			const targetKey = makeClusterCompositeKey(sink.sink_id ?? '', clusterUrl)
+			const res = await sinksStore.deleteSink(
+				sink.sink_id ?? '',
+				clusterUrl ? [clusterUrl] : undefined
+			)
+			if (res?.success === false) return
+			removeSelectedSinkKey(targetKey)
+			await refetchSinksAndClampPage()
 		}
 	})
 }
@@ -167,6 +216,7 @@ let lastFetchedName = sinksStore.filter.name ?? ''
 
 function onFilter() {
 	lastFetchedName = (sinksStore.filter.name ?? '').trim()
+	clearSelection()
 	sinksStore.pagination.currentPage = 1
 	sinksStore.filter.offset = 0
 	syncUrl()
@@ -217,6 +267,7 @@ function applyRouteState(parsed: ReturnType<typeof sinkUrlSync.readFromRoute>) {
 }
 
 sinkUrlSync.watchExternalRouteChange((parsed) => {
+	clearSelection()
 	applyRouteState(parsed)
 	filterSidebarRef.value?.syncFromApplied()
 	sinksStore.fetchSinks(getClusterUrls())
@@ -233,15 +284,20 @@ watchDebounced(
 		const normalized = (newName ?? '').trim()
 		if (normalized === lastFetchedName) return
 		lastFetchedName = normalized
-		sinksStore.pagination.currentPage = 1
-		sinksStore.filter.offset = 0
-		syncUrl()
-		sinksStore.fetchSinks(getClusterUrls())
+		onFilter()
 	},
 	{
 		debounce: 500
 	}
 )
+
+sinksStore.$onAction((context) => {
+	if (context.name === 'fetchSinks') {
+		context.after(() => {
+			syncWithCurrentItems()
+		})
+	}
+})
 </script>
 
 <template>
@@ -290,6 +346,22 @@ watchDebounced(
 			</UiButton>
 		</div>
 
+		<AppBulkActionBar
+			v-if="effectiveSelectedCount > 0"
+			:selected-count="effectiveSelectedCount"
+			:total-count="sinksStore.pagination.totalRecords"
+			:show-select-all="showSelectAllButton"
+			:scope-label="selectionScopeLabel"
+			:loading="bulkActionLoading"
+			singular-label="sink"
+			plural-label="sinks"
+			test-id="sink-bulk-action-bar"
+			@select-all="onSelectAllPages"
+			@unselect-all="clearSelection"
+			@update-status="showBulkStatusModal = true"
+			@delete="onBulkDelete"
+		/>
+
 		<div class="w-full flex flex-row gap-4 items-start lg:items-stretch flex-1 lg:min-h-0">
 			<SinkFilterSidebar
 				ref="filterSidebarRef"
@@ -309,8 +381,12 @@ watchDebounced(
 					:loading="sinksStore.loading.table"
 					:has-error="Boolean(sinksStore.error)"
 					:pagination="sinksStore.pagination"
+					:selected="selectedSinks"
+					:selection-key="getSinkKey"
+					use-selection
 					:sort-key="sinksStore.filter.order_by ?? null"
 					:sort-order="sinksStore.filter.order_dir ?? null"
+					@update:selected="onUpdateSelected"
 					@update:page="onChangePage"
 					@update:sort="onSort"
 				>
@@ -440,6 +516,19 @@ watchDebounced(
 		:show-modal="showModalDetail"
 		:sink="sinksStore.currentSink ?? null"
 		@dismiss="toggleModalDetail(null)"
+	/>
+
+	<AppModalBulkStatus
+		:show-modal="showBulkStatusModal"
+		:selected-count="effectiveSelectedCount"
+		:loading="bulkActionLoading"
+		:progress-text="bulkStatusProgressText"
+		title="Update Sink Status"
+		singular-label="sink"
+		plural-label="sinks"
+		radio-name="bulk_sink_status"
+		@dismiss="showBulkStatusModal = false"
+		@confirm="onConfirmBulkStatus"
 	/>
 </template>
 

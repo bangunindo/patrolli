@@ -8,6 +8,14 @@ import { defineStore } from 'pinia'
 
 import sinksApi from '@/app/api/sinks.api'
 
+import {
+	createClusterEntityMatcher,
+	fetchAllMatchingEntities,
+	runBulkEntityBatches,
+	type IBulkEntityActionProgress,
+	type IBulkEntityActionResult
+} from '@/app/helpers/bulk.helper'
+import type { TAdmStatus } from '@@/shared/types/api.type'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IItemSelect } from '@@/shared/types/item.type'
 import type { IProcessorSelect } from '@@/shared/types/processor.type'
@@ -109,6 +117,112 @@ export const useSinksStore = defineStore(
 					loading.table = false
 				}
 			}
+		}
+
+		const fetchAllMatchingSinks = async (
+			clusterURLs?: string[],
+			batchSize = 200
+		): Promise<ISinks[]> =>
+			fetchAllMatchingEntities<ISinks>({
+				batchSize,
+				defaultError: 'Failed to fetch all matching sinks',
+				getId: (s) => s.sink_id,
+				getClusterUrl: (s) => s.cluster_url,
+				fetchPage: async (offset, limit) => {
+					const response = await sinksApi.getSinks(
+						{ ...filter, limit, offset },
+						clusterURLs,
+						{ suppressErrorToast: true, rethrowErrors: true }
+					)
+					return {
+						success: response?.success,
+						items: response?.data?.sinks ?? [],
+						total: response?.data?.total ?? 0,
+						error: response?.error?.detail || response?.error?.title
+					}
+				}
+			})
+
+		const bulkUpdateSinkStatus = async (
+			targetSinks: ISinks[],
+			admStatus: TAdmStatus,
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<ISinks>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetSinks,
+				idKey: 'sink_id',
+				getId: (s) => s.sink_id,
+				getClusterUrl: (s) => s.cluster_url,
+				defaultError: 'Failed to update sink status',
+				executeBatch: (batch) =>
+					sinksApi.bulkUpdateSinkStatus(
+						{
+							items: batch.map((sink) => ({
+								sink_id: sink.sink_id,
+								adm_status: admStatus,
+								...(sink.cluster_url ? { cluster_url: sink.cluster_url } : {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(s) => s.sink_id,
+					(s) => s.cluster_url
+				)
+				sinks.value = sinks.value.map((s) =>
+					matches(s) ? { ...s, adm_status: admStatus } : s
+				)
+			}
+
+			return { succeeded, failed }
+		}
+
+		const bulkDeleteSinks = async (
+			targetSinks: ISinks[],
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<ISinks>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetSinks,
+				idKey: 'sink_id',
+				getId: (s) => s.sink_id,
+				getClusterUrl: (s) => s.cluster_url,
+				defaultError: 'Failed to delete sink',
+				executeBatch: (batch) =>
+					sinksApi.bulkDeleteSinks(
+						{
+							items: batch.map((sink) => ({
+								sink_id: sink.sink_id,
+								...(sink.cluster_url ? { cluster_url: sink.cluster_url } : {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(s) => s.sink_id,
+					(s) => s.cluster_url
+				)
+				sinks.value = sinks.value.filter((s) => !matches(s))
+			}
+
+			return { succeeded, failed }
 		}
 
 		const fetchSinkById = async (id: string, clusterURLs?: string[]) => {
@@ -217,10 +331,13 @@ export const useSinksStore = defineStore(
 			selection,
 			resetFilter,
 			fetchSinks,
+			fetchAllMatchingSinks,
 			fetchSinkById,
 			createSink,
 			updateSink,
 			deleteSink,
+			bulkUpdateSinkStatus,
+			bulkDeleteSinks,
 
 			sinkModalShow,
 			sinkFormMode,

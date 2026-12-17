@@ -7,6 +7,7 @@ mod capture;
 mod comm;
 mod execute_now;
 mod forwarder;
+mod item_ip_stats;
 mod item_stats;
 mod link;
 #[cfg(test)]

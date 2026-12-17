@@ -8,6 +8,13 @@ import { defineStore } from 'pinia'
 
 import itemsApi from '@/app/api/items.api'
 import templatesApi from '@/app/api/templates.api'
+import {
+	createClusterEntityMatcher,
+	fetchAllMatchingEntities,
+	runBulkEntityBatches,
+	type IBulkEntityActionProgress,
+	type IBulkEntityActionResult
+} from '@/app/helpers/bulk.helper'
 import { fetchAllPages } from '@/app/helpers/pagination.helper'
 import { safeClone } from '@/app/services/forms/path-helper'
 
@@ -88,6 +95,71 @@ export const useTemplatesStore = defineStore(
 					loading.table = false
 				}
 			}
+		}
+
+		const fetchAllMatchingTemplates = async (
+			clusterURLs?: string[],
+			batchSize = 200
+		): Promise<ITemplate[]> =>
+			fetchAllMatchingEntities<ITemplate>({
+				batchSize,
+				defaultError: 'Failed to fetch all matching templates',
+				getId: (t) => t.template_id,
+				getClusterUrl: (t) => t.cluster_url,
+				fetchPage: async (offset, limit) => {
+					const response = await templatesApi.getTemplates(
+						{ ...filter, limit, offset },
+						clusterURLs,
+						{ suppressErrorToast: true, rethrowErrors: true }
+					)
+					return {
+						success: response?.success,
+						items: response?.data?.templates ?? [],
+						total: response?.data?.total ?? 0,
+						error: response?.error?.detail || response?.error?.title
+					}
+				}
+			})
+
+		const bulkDeleteTemplates = async (
+			targetTemplates: ITemplate[],
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<ITemplate>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetTemplates,
+				idKey: 'template_id',
+				getId: (t) => t.template_id,
+				getClusterUrl: (t) => t.cluster_url,
+				defaultError: 'Failed to delete template',
+				executeBatch: (batch) =>
+					templatesApi.bulkDeleteTemplates(
+						{
+							items: batch.map((template) => ({
+								template_id: template.template_id,
+								...(template.cluster_url
+									? { cluster_url: template.cluster_url }
+									: {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(t) => t.template_id,
+					(t) => t.cluster_url
+				)
+				templates.value = templates.value.filter((t) => !matches(t))
+			}
+
+			return { succeeded, failed }
 		}
 
 		const createTemplate = async (payload: ITemplateForm, clusterURLs?: string[]) => {
@@ -422,6 +494,7 @@ export const useTemplatesStore = defineStore(
 			error,
 			resetFilter,
 			fetchTemplates,
+			fetchAllMatchingTemplates,
 			createTemplate,
 			updateTemplateLink,
 			linkTemplatesFor,
@@ -430,6 +503,7 @@ export const useTemplatesStore = defineStore(
 			fetchTemplatesDetail,
 			updateTemplate,
 			deleteTemplate,
+			bulkDeleteTemplates,
 			templateModalShow,
 			templateFormMode,
 			toggleTemplateModalForm

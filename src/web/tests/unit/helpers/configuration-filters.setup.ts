@@ -41,7 +41,6 @@ export const globalStubs = {
 	ModalSinkForm: { template: '<div class="modal-sink-form-stub" />' },
 	ModalTemplateForm: { template: '<div class="modal-template-form-stub" />' },
 	ModalForm: { template: '<div class="modal-form-stub" />' },
-	ToggleTemplate: { template: '<div class="toggle-template-stub" />' },
 	'endpoint-table': { template: '<div class="endpoint-table-stub" />' },
 	'listener-table': { template: '<div class="listener-table-stub" />' },
 	'items-table': { template: '<div class="items-table-stub" />' },

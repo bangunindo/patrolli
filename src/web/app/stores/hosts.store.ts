@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { reactive, ref } from 'vue'
+import type { AxiosRequestConfig } from 'axios'
 
 import { defineStore } from 'pinia'
 
@@ -10,8 +11,17 @@ import hostsApi from '@/app/api/hosts.api'
 
 import nodesApi from '@/app/api/nodes.api'
 import templatesApi from '@/app/api/templates.api'
+import { extractApiErrorMessage } from '@/app/helpers/api-error.helper'
+import {
+	createClusterEntityMatcher,
+	fetchAllMatchingEntities,
+	runBulkEntityBatches,
+	type IBulkEntityActionProgress,
+	type IBulkEntityActionResult
+} from '@/app/helpers/bulk.helper'
 import { hydrateMissingById } from '@/app/helpers/selection-hydration.helper'
 import { FormMode } from '@@/shared/types/app.type'
+import type { TAdmStatus } from '@@/shared/types/api.type'
 import type { IClusterNodeSelect } from '@@/shared/types/cluster.type'
 import type {
 	IHost,
@@ -24,6 +34,19 @@ import type {
 	ITemplateSelect,
 	ITemplateUnapplyForm
 } from '@@/shared/types/template.type'
+
+const buildTemplateRequestConfig = (options?: {
+	suppressToasts?: boolean
+	timeout?: number
+}): AxiosRequestConfig | undefined => {
+	const config: AxiosRequestConfig = {
+		...(options?.suppressToasts
+			? { suppressSuccessToast: true, suppressErrorToast: true }
+			: {}),
+		...(options?.timeout !== undefined ? { timeout: options.timeout } : {})
+	}
+	return Object.keys(config).length > 0 ? config : undefined
+}
 
 export const useHostsStore = defineStore(
 	'hosts',
@@ -52,6 +75,7 @@ export const useHostsStore = defineStore(
 			form: false,
 			nodes: false,
 			formNodes: false,
+			templates: false,
 			filterTemplates: false
 		})
 		const error = ref<string | null>(null)
@@ -69,15 +93,21 @@ export const useHostsStore = defineStore(
 		})
 
 		let tableRequestId = 0
+		let templatesRequestId = 0
+		let formTemplatesRequestId = 0
 		let nodesRequestId = 0
 		let formNodesRequestId = 0
 		let filterTemplatesRequestId = 0
+		let linkTemplatesInFlight = 0
 
 		const resetFilter = () => {
 			tableRequestId++
+			templatesRequestId++
+			formTemplatesRequestId++
 			nodesRequestId++
 			formNodesRequestId++
 			filterTemplatesRequestId++
+			linkTemplatesInFlight = 0
 			filter.name = undefined
 			filter.monitored_by = undefined
 			filter.adm_status = undefined
@@ -89,13 +119,16 @@ export const useHostsStore = defineStore(
 			filter.offset = 0
 			pagination.rows = 10
 			pagination.currentPage = 1
+			selection.templates = []
 			selection.nodes = []
 			selection.formNodes = []
 			selection.filterTemplates = []
 			formNodesError.value = null
+			loading.form = false
 			loading.table = false
 			loading.nodes = false
 			loading.formNodes = false
+			loading.templates = false
 			loading.filterTemplates = false
 		}
 
@@ -122,11 +155,52 @@ export const useHostsStore = defineStore(
 			}
 		}
 
-		const fetchTemplates = async (clusterURLs?: string[]) => {
-			loading.form = true
+		const fetchAllMatchingHosts = async (
+			clusterURLs?: string[],
+			batchSize = 200
+		): Promise<IHost[]> =>
+			fetchAllMatchingEntities<IHost>({
+				batchSize,
+				defaultError: 'Failed to fetch all matching hosts',
+				getId: (h) => h.host_id,
+				getClusterUrl: (h) => h.cluster_url,
+				fetchPage: async (offset, limit) => {
+					const query: IHostListParams = {
+						...filter,
+						limit,
+						offset
+					}
+					const requestConfig = {
+						suppressErrorToast: true,
+						rethrowErrors: true
+					}
+					const response = clusterURLs
+						? await hostsApi.getHosts(query, clusterURLs, requestConfig)
+						: await hostsApi.getHosts(query, undefined, requestConfig)
+					return {
+						success: response?.success,
+						items: response?.data?.hosts ?? [],
+						total: response?.data?.total ?? 0,
+						error: response?.error?.detail || response?.error?.title
+					}
+				}
+			})
+
+		const fetchTemplates = async (clusterURLs?: string[], search?: string) => {
+			const requestId = ++templatesRequestId
+			const isSearch = search !== undefined
+			const formRequestId = isSearch ? null : ++formTemplatesRequestId
+			loading.templates = true
+			if (!isSearch) {
+				loading.form = true
+				selection.templates = []
+			}
 			error.value = null
 			try {
-				const response = await templatesApi.getTemplates({ limit: 100 }, clusterURLs)
+				const trimmed = search?.trim()
+				const query = { limit: 100, ...(trimmed ? { name: trimmed } : {}) }
+				const response = await templatesApi.getTemplates(query, clusterURLs)
+				if (requestId !== templatesRequestId) return
 				if (response?.success) {
 					selection.templates = response.data.templates.map((template) => ({
 						...template,
@@ -135,9 +209,20 @@ export const useHostsStore = defineStore(
 					}))
 				}
 			} catch (err: any) {
-				error.value = err.message || 'Failed to fetch hosts'
+				if (requestId !== templatesRequestId) return
+				error.value = err.message || 'Failed to fetch templates'
 			} finally {
-				loading.form = false
+				const isLatestRequest = requestId === templatesRequestId
+				if (isLatestRequest) {
+					loading.templates = false
+				}
+				if (
+					linkTemplatesInFlight === 0 &&
+					(isLatestRequest ||
+						(formRequestId !== null && formRequestId === formTemplatesRequestId))
+				) {
+					loading.form = false
+				}
 			}
 		}
 
@@ -268,35 +353,48 @@ export const useHostsStore = defineStore(
 			}
 		}
 
+		const unlinkHostTemplatePairs = async (
+			unapplyList: ITemplateUnapplyForm['unapply_list'],
+			clusterURLs?: string[],
+			options?: { suppressToasts?: boolean; timeout?: number }
+		) => {
+			try {
+				const body: ITemplateUnapplyForm = {
+					unapply_list: unapplyList
+				}
+				const requestConfig = buildTemplateRequestConfig(options)
+				const response = requestConfig
+					? await templatesApi.unapplyTemplate(body, clusterURLs, requestConfig)
+					: await templatesApi.unapplyTemplate(body, clusterURLs)
+
+				if (response && response.success === false) {
+					throw new Error(extractApiErrorMessage(response, 'Failed to unapply template'))
+				}
+
+				return response
+			} catch (err: any) {
+				error.value = extractApiErrorMessage(err, 'Failed to unapply template')
+				throw err
+			}
+		}
+
 		const unlinkHostsFromTemplates = async (
 			hostIds: string[],
 			templateChoices: { template_id: string; keep_items: boolean }[],
 			clusterURLs?: string[]
 		) => {
-			try {
-				const unapplyList: any[] = []
-				hostIds.forEach((hostid) => {
-					templateChoices.forEach((choice) => {
-						const unapply = {
-							host_id: hostid,
-							keep_items: choice.keep_items,
-							template_id: choice.template_id
-						}
-
-						unapplyList.push(unapply)
+			const unapplyList: ITemplateUnapplyForm['unapply_list'] = []
+			hostIds.forEach((hostid) => {
+				templateChoices.forEach((choice) => {
+					unapplyList.push({
+						host_id: hostid,
+						keep_items: choice.keep_items,
+						template_id: choice.template_id
 					})
 				})
+			})
 
-				const body: ITemplateUnapplyForm = {
-					unapply_list: unapplyList
-				}
-
-				const responses = await templatesApi.unapplyTemplate(body, clusterURLs)
-				return responses
-			} catch (err: any) {
-				error.value = err.message || 'Failed to unapply template'
-				throw err
-			}
+			return unlinkHostTemplatePairs(unapplyList, clusterURLs)
 		}
 
 		const updateHost = async (
@@ -355,11 +453,97 @@ export const useHostsStore = defineStore(
 			}
 		}
 
+		const bulkUpdateHostStatus = async (
+			targetHosts: IHost[],
+			admStatus: TAdmStatus,
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IHost>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetHosts,
+				idKey: 'host_id',
+				getId: (h) => h.host_id,
+				getClusterUrl: (h) => h.cluster_url,
+				defaultError: 'Failed to update host status',
+				executeBatch: (batch) =>
+					hostsApi.bulkUpdateHosts(
+						{
+							items: batch.map((host) => ({
+								host_id: host.host_id,
+								name: host.name,
+								adm_status: admStatus,
+								labels: host.labels ?? {},
+								...(host.cluster_url ? { cluster_url: host.cluster_url } : {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(h) => h.host_id,
+					(h) => h.cluster_url
+				)
+				hosts.value = hosts.value.map((h) =>
+					matches(h) ? { ...h, adm_status: admStatus } : h
+				)
+			}
+
+			return { succeeded, failed }
+		}
+
+		const bulkDeleteHosts = async (
+			targetHosts: IHost[],
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IHost>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetHosts,
+				idKey: 'host_id',
+				getId: (h) => h.host_id,
+				getClusterUrl: (h) => h.cluster_url,
+				defaultError: 'Failed to delete host',
+				executeBatch: (batch) =>
+					hostsApi.bulkDeleteHosts(
+						{
+							items: batch.map((host) => ({
+								host_id: host.host_id,
+								...(host.cluster_url ? { cluster_url: host.cluster_url } : {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(h) => h.host_id,
+					(h) => h.cluster_url
+				)
+				hosts.value = hosts.value.filter((h) => !matches(h))
+			}
+
+			return { succeeded, failed }
+		}
+
 		const linkHostsToTemplates = async (
 			hostIds: string[],
 			payload: IHostFormTemplate,
-			clusterURLs?: string[]
+			clusterURLs?: string[],
+			options?: { skipRefresh?: boolean; suppressToasts?: boolean; timeout?: number }
 		) => {
+			linkTemplatesInFlight++
 			loading.form = true
 			error.value = null
 			try {
@@ -367,17 +551,29 @@ export const useHostsStore = defineStore(
 					host_ids: hostIds,
 					template_ids: payload.template_id ?? []
 				}
-				const responses = await templatesApi.applyTemplate(body, clusterURLs)
+				const requestConfig = buildTemplateRequestConfig(options)
+				const responses = requestConfig
+					? await templatesApi.applyTemplate(body, clusterURLs, requestConfig)
+					: await templatesApi.applyTemplate(body, clusterURLs)
+
+				if (responses && responses.success === false) {
+					throw new Error(extractApiErrorMessage(responses, 'Failed to link templates'))
+				}
 
 				if (responses) {
-					await fetchHosts()
+					if (!options?.skipRefresh) {
+						await fetchHosts()
+					}
 					return responses
 				}
 			} catch (err: any) {
-				error.value = err.message || 'Failed to create host'
+				error.value = extractApiErrorMessage(err, 'Failed to link templates')
 				throw err
 			} finally {
-				loading.form = false
+				linkTemplatesInFlight = Math.max(0, linkTemplatesInFlight - 1)
+				if (linkTemplatesInFlight === 0) {
+					loading.form = false
+				}
 			}
 		}
 
@@ -421,11 +617,15 @@ export const useHostsStore = defineStore(
 			formNodesError,
 			resetFilter,
 			fetchHosts,
+			fetchAllMatchingHosts,
 			createHost,
 			updateHost,
 			deleteHost,
+			bulkUpdateHostStatus,
+			bulkDeleteHosts,
 			linkHostsToTemplates,
 			unlinkHostsFromTemplates,
+			unlinkHostTemplatePairs,
 			hostModalShow,
 			hostFormMode,
 			toggleHostModalForm,

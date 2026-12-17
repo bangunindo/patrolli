@@ -9,6 +9,14 @@ import { defineStore } from 'pinia'
 import listenersApi from '@/app/api/listeners.api'
 
 import hostsApi from '@/app/api/hosts.api'
+import {
+	createClusterEntityMatcher,
+	fetchAllMatchingEntities,
+	runBulkEntityBatches,
+	type IBulkEntityActionProgress,
+	type IBulkEntityActionResult
+} from '@/app/helpers/bulk.helper'
+import type { TAdmStatus } from '@@/shared/types/api.type'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IHostSelect } from '@@/shared/types/host.type'
 import {
@@ -91,6 +99,129 @@ export const useListenerStore = defineStore(
 					loading.table = false
 				}
 			}
+		}
+
+		const fetchAllMatchingListeners = async (
+			clusterURLs?: string[],
+			batchSize = 200
+		): Promise<IListener[]> =>
+			fetchAllMatchingEntities<IListener>({
+				batchSize,
+				defaultError: 'Failed to fetch all matching listeners',
+				getId: (l) => l.listener_id,
+				getClusterUrl: (l) => l.cluster_url,
+				fetchPage: async (offset, limit) => {
+					const response = await listenersApi.getListeners(
+						{ ...filter, limit, offset },
+						clusterURLs,
+						{ suppressErrorToast: true, rethrowErrors: true }
+					)
+					return {
+						success: response?.success,
+						items: response?.data?.listeners ?? [],
+						total: response?.data?.total ?? 0,
+						error: response?.error?.detail || response?.error?.title
+					}
+				}
+			})
+
+		const bulkUpdateListenerStatus = async (
+			targetListeners: IListener[],
+			admStatus: TAdmStatus,
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IListener>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetListeners,
+				idKey: 'listener_id',
+				getId: (l) => l.listener_id,
+				getClusterUrl: (l) => l.cluster_url,
+				defaultError: 'Failed to update listener status',
+				executeBatch: (batch) =>
+					listenersApi.bulkUpdateListenerStatus(
+						{
+							items: batch.map((listener) => ({
+								listener_id: listener.listener_id,
+								name: listener.name,
+								config: listener.config,
+								labels: listener.labels ?? {},
+								adm_status: admStatus,
+								...(listener.batch !== undefined ? { batch: listener.batch } : {}),
+								...(listener.worker_count !== undefined
+									? { worker_count: listener.worker_count }
+									: {}),
+								...(listener.disable_cluster_forwarding !== undefined
+									? {
+											disable_cluster_forwarding:
+												listener.disable_cluster_forwarding
+										}
+									: {}),
+								...(listener.cluster_url
+									? { cluster_url: listener.cluster_url }
+									: {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(l) => l.listener_id,
+					(l) => l.cluster_url
+				)
+				listeners.value = listeners.value.map((l) =>
+					matches(l) ? { ...l, adm_status: admStatus } : l
+				)
+			}
+
+			return { succeeded, failed }
+		}
+
+		const bulkDeleteListeners = async (
+			targetListeners: IListener[],
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IListener>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems: targetListeners,
+				idKey: 'listener_id',
+				getId: (l) => l.listener_id,
+				getClusterUrl: (l) => l.cluster_url,
+				defaultError: 'Failed to delete listener',
+				executeBatch: (batch) =>
+					listenersApi.bulkDeleteListeners(
+						{
+							items: batch.map((listener) => ({
+								listener_id: listener.listener_id,
+								...(listener.cluster_url
+									? { cluster_url: listener.cluster_url }
+									: {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(l) => l.listener_id,
+					(l) => l.cluster_url
+				)
+				listeners.value = listeners.value.filter((l) => !matches(l))
+			}
+
+			return { succeeded, failed }
 		}
 
 		const fetchHosts = async (clusterURLs?: string[]) => {
@@ -208,10 +339,13 @@ export const useListenerStore = defineStore(
 			selection,
 			resetFilter,
 			fetchListeners,
+			fetchAllMatchingListeners,
 			fetchHosts,
 			createListener,
 			updateListener,
 			deleteListener,
+			bulkUpdateListenerStatus,
+			bulkDeleteListeners,
 			listenerModalShow,
 			listenerFormMode,
 			toggleListenerModalForm,

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
 use common::mib;
-use patrolli::cache::item::{CHECK_LOG_TARGET, STATE_LOG_TARGET};
+use patrolli::cache::item::{CHECK_LOG_TARGET, IP_CHECK_LOG_TARGET, STATE_LOG_TARGET};
 use patrolli::chan::new as new_channel;
 use patrolli::common::internal_metrics::INTERNAL_METRICS;
 use patrolli::common::log_export::{self, LOG_EXPORT};
@@ -587,6 +587,7 @@ fn build_throttle(active_emission: bool) -> TracingRateLimitLayer {
         .with_exempt_targets(vec![
             STATE_LOG_TARGET.to_string(),
             CHECK_LOG_TARGET.to_string(),
+            IP_CHECK_LOG_TARGET.to_string(),
         ])
         .with_max_signatures(MAX_LOG_SIGNATURES)
         .with_summary_interval(Duration::from_secs(60))
@@ -1216,12 +1217,14 @@ mod logging_tests {
     #[tokio::test]
     async fn the_item_streams_are_never_throttled() {
         let _guard = SUBSCRIBER.lock().unwrap();
-        for target in [STATE_LOG_TARGET, CHECK_LOG_TARGET] {
+        for target in [STATE_LOG_TARGET, CHECK_LOG_TARGET, IP_CHECK_LOG_TARGET] {
             let (sub, capture) = capturing_subscriber();
             let lines = subscriber::with_default(sub, || {
                 for _ in 0..BURST {
                     if target == STATE_LOG_TARGET {
                         tracing::info!(target: STATE_LOG_TARGET, "item state changed");
+                    } else if target == IP_CHECK_LOG_TARGET {
+                        tracing::debug!(target: IP_CHECK_LOG_TARGET, "item ip received");
                     } else {
                         tracing::debug!(target: CHECK_LOG_TARGET, "item checked");
                     }
@@ -1230,5 +1233,24 @@ mod logging_tests {
             });
             assert_eq!(lines, BURST, "{target} was throttled");
         }
+    }
+
+    #[tokio::test]
+    async fn ip_checks_are_exported_even_with_throttling_enabled() {
+        let _guard = SUBSCRIBER.lock().unwrap();
+        let export = log_export::LogExport::new();
+        let targets = Targets::default().with_target(IP_CHECK_LOG_TARGET, LevelFilter::DEBUG);
+        let (_registration, events) = export.register(targets, BURST, true);
+        let sub = tracing_subscriber::registry().with(
+            log_export::layer(export.clone())
+                .with_throttle(build_throttle(false))
+                .with_filter(log_export::filter(export.clone())),
+        );
+        subscriber::with_default(sub, || {
+            for _ in 0..BURST {
+                tracing::debug!(target: IP_CHECK_LOG_TARGET, "item ip received");
+            }
+        });
+        assert_eq!(events.len(), BURST);
     }
 }

@@ -59,3 +59,44 @@ export interface IHostSelect extends IHost {
 	label: string
 	value: string
 }
+
+export interface IBulkHostUpdateItem {
+	host_id: string
+	name: string
+	adm_status: TAdmStatus
+	labels: Record<string, any>
+	cluster_url?: string
+}
+
+export interface IBulkHostDeleteItem {
+	host_id: string
+	cluster_url?: string
+}
+
+export interface IBulkHostUpdateRequest {
+	items: IBulkHostUpdateItem[]
+}
+
+export interface IBulkHostDeleteRequest {
+	items: IBulkHostDeleteItem[]
+}
+
+export interface IBulkHostBffSuccess {
+	host_id: string
+	cluster_url?: string
+}
+
+export interface IBulkHostBffFailure {
+	host_id: string
+	cluster_url?: string
+	error: string
+}
+
+export interface IBulkHostBffResult {
+	succeeded: IBulkHostBffSuccess[]
+	failed: IBulkHostBffFailure[]
+}
+
+export interface IBulkHostBffResponse extends IBaseResponse {
+	data: IBulkHostBffResult
+}
