@@ -3,7 +3,7 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.17
+ * OpenAPI spec version: 0.1.0-beta.19
  */
 import * as zod from 'zod'
 
@@ -16,6 +16,7 @@ import {
 	ResponseDataCreateHostItemResponse,
 	ResponseDataCreateTemplateItemResponse,
 	ResponseDataExecuteNowResponse,
+	ResponseDataItemIpStatsResponse,
 	ResponseDataItemSchema,
 	ResponseDataListItemByStateResponse,
 	ResponseDataListItemResponse,
@@ -274,6 +275,35 @@ export const UpdateHostItemParams = zod.object({
 export const UpdateHostItemBody = UpdateHostItemRequest
 
 export const UpdateHostItemResponse = ResponseDataUpdateHostItemRequest
+
+/**
+ * @summary Recently observed source addresses for one listener item, merged across nodes.
+ */
+export const GetItemIpStatsParams = zod.object({
+	item_id: zod.uuid().describe('Item UUID')
+})
+
+export const getItemIpStatsQueryLimitMax = 1000
+
+export const getItemIpStatsQueryOffsetMin = 0
+
+export const GetItemIpStatsQueryParams = zod.object({
+	limit: zod
+		.int()
+		.min(1)
+		.max(getItemIpStatsQueryLimitMax)
+		.optional()
+		.describe('Page size (default 100).'),
+	offset: zod.int().min(getItemIpStatsQueryOffsetMin).optional(),
+	sort: zod
+		.enum(['ip', 'first_seen', 'last_seen', 'total_records'])
+		.optional()
+		.describe('Defaults to last_seen.'),
+	order: zod.enum(['asc', 'desc']).optional().describe('Defaults to desc.'),
+	ip: zod.string().optional().describe('Exact source address.')
+})
+
+export const GetItemIpStatsResponse = ResponseDataItemIpStatsResponse
 
 /**
  * Only accepts items that belong to a template, they have no listener or

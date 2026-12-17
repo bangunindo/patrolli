@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type {
-	ResponseClusterNodeLinksOutput,
+	NodeLinkOutput,
 	ResponseClusterNodeOutput
 } from '@@/shared/generated/patrolliAPI.schemas.type'
 import type { IBaseResponse } from '@@/shared/types/api.type'
@@ -67,7 +67,7 @@ export interface IClusterListResponse extends IBaseResponse {
 }
 
 export interface IClusterNode extends ResponseClusterNodeOutput {}
-export interface IClusterNodeLinks extends ResponseClusterNodeLinksOutput {}
+export interface IClusterNodeLinks extends NodeLinkOutput {}
 
 export interface IClusterNodeSelect extends ResponseClusterNodeOutput {
 	label?: string
