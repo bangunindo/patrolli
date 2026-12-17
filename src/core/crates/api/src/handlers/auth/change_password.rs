@@ -6,9 +6,10 @@ use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::auth::TokenResponse;
 use crate::handlers::users::{
-    AccountWriteLock, hash_password, lock_account_write, user_authorization,
+    AccountWriteLock, account_write_authorization, hash_password, lock_account_write,
+    user_authorization,
 };
-use crate::jwt::{AuthUser, issue_pair};
+use crate::jwt::{VerifiedSession, issue_pair};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{Extension, Json, extract::State, http::StatusCode};
@@ -55,10 +56,10 @@ pub struct ChangePasswordRequest {
 )]
 pub async fn change_password(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(session): Extension<VerifiedSession>,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<ResponseData<TokenResponse>, ResponseError> {
-    let user_id = auth_user.user_id;
+    let user_id = session.user_id;
 
     if payload.new_password.trim().is_empty() {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
@@ -121,7 +122,7 @@ pub async fn change_password(
 
     let tx = conn.transaction().await.ctx("start transaction")?;
     lock_account_write(&tx, user_id, user_id, AccountWriteLock::Ordinary).await?;
-    let snapshot = user_authorization(&*tx, user_id, &[]).await?;
+    let snapshot = account_write_authorization(&tx, &session, &[]).await?;
     authorize(&snapshot)?;
     let (sql, values) = DbQuery::update()
         .table(Users::Table)

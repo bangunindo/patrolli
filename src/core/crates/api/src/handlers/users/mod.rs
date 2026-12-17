@@ -20,8 +20,9 @@ pub use list_users::{UserOrderBy, list_users};
 pub use unlink_sso::unlink_sso;
 pub use update_user::update_user;
 
-use crate::authorization::require;
+use crate::authorization::{require, require_sso_identity};
 use crate::error::ApiResultExt;
+use crate::jwt::VerifiedSession;
 use crate::response::ResponseError;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
@@ -199,6 +200,20 @@ pub(crate) async fn user_authorization(
             .with_title("Forbidden")
             .with_detail("The current account is not enabled.")),
     }
+}
+
+pub(crate) async fn account_write_authorization(
+    tx: &tokio_postgres::Transaction<'_>,
+    session: &VerifiedSession,
+    role_ids: &[uuid::Uuid],
+) -> Result<Box<AuthorizationSnapshot>, ResponseError> {
+    let snapshot = user_authorization(tx, session.user_id, role_ids).await?;
+    require_sso_identity(
+        session.oidc_subject.as_deref(),
+        snapshot.allow_sso,
+        snapshot.oidc_subject.as_deref(),
+    )?;
+    Ok(snapshot)
 }
 
 async fn user_responses(

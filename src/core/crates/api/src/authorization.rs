@@ -33,21 +33,34 @@ pub(crate) async fn load_request_authorization(
         }
         AccountAuthorization::Enabled(snapshot) => snapshot,
     };
-    if let Some(subject) = oidc_subject {
-        if !snapshot.allow_sso {
-            return Err(ResponseError::from_status(StatusCode::FORBIDDEN)
-                .with_title("Forbidden")
-                .with_detail("SSO is disabled for this account."));
-        }
-        if snapshot.oidc_subject.as_deref() != Some(subject) {
-            return Err(account_not_found());
-        }
-    }
+    require_sso_identity(
+        oidc_subject,
+        snapshot.allow_sso,
+        snapshot.oidc_subject.as_deref(),
+    )?;
     let user = AuthUser {
         user_id,
         username: snapshot.username.clone(),
     };
     Ok((user, snapshot.actor().clone()))
+}
+
+pub(crate) fn require_sso_identity(
+    session_subject: Option<&str>,
+    allow_sso: bool,
+    linked_subject: Option<&str>,
+) -> Result<(), ResponseError> {
+    if let Some(subject) = session_subject {
+        if !allow_sso {
+            return Err(ResponseError::from_status(StatusCode::FORBIDDEN)
+                .with_title("Forbidden")
+                .with_detail("SSO is disabled for this account."));
+        }
+        if linked_subject != Some(subject) {
+            return Err(account_not_found());
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn require(
@@ -68,4 +81,31 @@ fn account_not_found() -> ResponseError {
     ResponseError::from_status(StatusCode::UNAUTHORIZED)
         .with_title("Unauthorized")
         .with_detail("No Patrolli account exists for this login.")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::authorization::require_sso_identity;
+    use axum::http::StatusCode;
+
+    #[test]
+    fn sso_identity_must_still_be_enabled_and_linked() {
+        let subject = Some("original");
+        assert!(require_sso_identity(subject, true, subject).is_ok());
+        assert!(require_sso_identity(None, false, None).is_ok());
+        assert_eq!(
+            require_sso_identity(subject, false, subject)
+                .unwrap_err()
+                .status_code,
+            StatusCode::FORBIDDEN
+        );
+        for linked_subject in [None, Some("replacement")] {
+            assert_eq!(
+                require_sso_identity(subject, true, linked_subject)
+                    .unwrap_err()
+                    .status_code,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+    }
 }

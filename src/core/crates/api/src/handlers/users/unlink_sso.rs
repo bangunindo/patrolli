@@ -6,9 +6,10 @@ use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::users::update_user::UpdateUserResponse;
 use crate::handlers::users::{
-    AccountWriteLock, USER_COLUMNS, lock_account_write, not_found, read_user, row_to_user,
-    user_authorization, user_responses,
+    AccountWriteLock, USER_COLUMNS, account_write_authorization, lock_account_write, not_found,
+    read_user, row_to_user, user_responses,
 };
+use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{
@@ -17,7 +18,7 @@ use axum::{
     http::StatusCode,
 };
 use chrono::Utc;
-use patrolli::authz::{Action, Actor, Resource};
+use patrolli::authz::{Action, Resource};
 use patrolli::db::schema::Users;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -47,7 +48,7 @@ use uuid::Uuid;
 )]
 pub async fn unlink_sso(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
+    Extension(session): Extension<VerifiedSession>,
     Path(user_id): Path<Uuid>,
 ) -> Result<ResponseData<UpdateUserResponse>, ResponseError> {
     let (sql, values) = DbQuery::update()
@@ -60,9 +61,9 @@ pub async fn unlink_sso(
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start transaction")?;
-    lock_account_write(&tx, actor.user_id(), user_id, AccountWriteLock::Ordinary).await?;
+    lock_account_write(&tx, session.user_id, user_id, AccountWriteLock::Ordinary).await?;
     let target = read_user(&*tx, user_id).await?;
-    let snapshot = user_authorization(&*tx, actor.user_id(), &[target.role_id]).await?;
+    let snapshot = account_write_authorization(&tx, &session, &[target.role_id]).await?;
     require(
         snapshot.actor(),
         Action::UsersManageSso,

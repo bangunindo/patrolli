@@ -5,9 +5,11 @@
 use crate::error::ApiResultExt;
 use crate::handlers::users::update_user::UpdateUserResponse;
 use crate::handlers::users::{
-    AccountWriteLock, USER_COLUMNS, destination_role, forbidden, lock_account_write,
-    protect_last_enabled_superadmin, read_user, row_to_user, user_authorization, user_responses,
+    AccountWriteLock, USER_COLUMNS, account_write_authorization, destination_role, forbidden,
+    lock_account_write, protect_last_enabled_superadmin, read_user, row_to_user,
+    user_authorization, user_responses,
 };
+use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{
@@ -16,7 +18,7 @@ use axum::{
     http::StatusCode,
 };
 use chrono::Utc;
-use patrolli::authz::{Actor, BuiltinRole};
+use patrolli::authz::BuiltinRole;
 use patrolli::db::schema::Users;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query};
 use sea_query_postgres::PostgresBinder;
@@ -50,17 +52,17 @@ pub struct AssignUserRoleRequest {
 )]
 pub async fn assign_user_role(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
+    Extension(session): Extension<VerifiedSession>,
     Path(user_id): Path<Uuid>,
     Json(payload): Json<AssignUserRoleRequest>,
 ) -> Result<ResponseData<UpdateUserResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start transaction")?;
     // The target may become Superadmin while this request waits for the lock.
-    lock_account_write(&tx, actor.user_id(), user_id, AccountWriteLock::Removal).await?;
+    lock_account_write(&tx, session.user_id, user_id, AccountWriteLock::Removal).await?;
     let target = read_user(&*tx, user_id).await?;
     let snapshot =
-        user_authorization(&*tx, actor.user_id(), &[target.role_id, payload.role_id]).await?;
+        account_write_authorization(&tx, &session, &[target.role_id, payload.role_id]).await?;
     let destination = destination_role(&snapshot, payload.role_id)?;
     if !snapshot
         .actor()
@@ -89,7 +91,7 @@ pub async fn assign_user_role(
         row_to_user(&row).ctx("parse user")?
     };
     // Use the new role's grants for a self-assignment response.
-    let snapshot = user_authorization(&*tx, actor.user_id(), &[updated.role_id]).await?;
+    let snapshot = user_authorization(&*tx, session.user_id, &[updated.role_id]).await?;
     let response = user_responses(&*tx, &snapshot, vec![updated])
         .await?
         .remove(0);

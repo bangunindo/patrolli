@@ -5,9 +5,10 @@
 use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::users::{
-    AccountWriteLock, lock_account_write, not_found, protect_last_enabled_superadmin, read_user,
-    user_authorization,
+    AccountWriteLock, account_write_authorization, lock_account_write, not_found,
+    protect_last_enabled_superadmin, read_user,
 };
+use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{
@@ -15,7 +16,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use patrolli::authz::{Action, Actor, Resource};
+use patrolli::authz::{Action, Resource};
 use patrolli::db::schema::Users;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -45,7 +46,7 @@ type DeleteUserResponse = ();
 )]
 pub async fn delete_user(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
+    Extension(session): Extension<VerifiedSession>,
     Path(user_id): Path<Uuid>,
 ) -> Result<ResponseData<DeleteUserResponse>, ResponseError> {
     // delete user, its refresh tokens go with it
@@ -56,9 +57,9 @@ pub async fn delete_user(
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start transaction")?;
-    lock_account_write(&tx, actor.user_id(), user_id, AccountWriteLock::Removal).await?;
+    lock_account_write(&tx, session.user_id, user_id, AccountWriteLock::Removal).await?;
     let target = read_user(&*tx, user_id).await?;
-    let snapshot = user_authorization(&*tx, actor.user_id(), &[target.role_id]).await?;
+    let snapshot = account_write_authorization(&tx, &session, &[target.role_id]).await?;
     require(
         snapshot.actor(),
         Action::UsersDelete,

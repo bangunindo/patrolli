@@ -5,16 +5,17 @@
 use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::users::{
-    AccountWriteLock, USER_COLUMNS, User, UserResponse, deserialize_present, forbidden,
-    hash_password, lock_account_write, not_found, protect_last_enabled_superadmin, read_user,
-    row_to_user, user_authorization, user_responses,
+    AccountWriteLock, USER_COLUMNS, User, UserResponse, account_write_authorization,
+    deserialize_present, forbidden, hash_password, lock_account_write, not_found,
+    protect_last_enabled_superadmin, read_user, row_to_user, user_authorization, user_responses,
 };
+use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::{Extension, Json, http::StatusCode};
 use chrono::Utc;
-use patrolli::authz::{Action, Actor, Resource};
+use patrolli::authz::{Action, Resource};
 use patrolli::db::authz::AuthorizationSnapshot;
 use patrolli::db::schema::{AdmStatus, RefreshTokens, Users};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -79,7 +80,7 @@ pub struct UpdateUserResponse(pub UserResponse);
 )]
 pub async fn update_user(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
+    Extension(session): Extension<VerifiedSession>,
     Path(user_id): Path<Uuid>,
     Json(payload): Json<UpdateUserRequest>,
 ) -> Result<ResponseData<UpdateUserResponse>, ResponseError> {
@@ -129,7 +130,7 @@ pub async fn update_user(
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let connection: &tokio_postgres::Client = &client;
     let target = read_user(connection, user_id).await?;
-    let snapshot = user_authorization(connection, actor.user_id(), &[target.role_id]).await?;
+    let snapshot = user_authorization(connection, session.user_id, &[target.role_id]).await?;
     payload.authorize(&snapshot, &target)?;
     let password_hash = match payload.password.as_ref().and_then(Option::as_ref) {
         Some(password) => Some(hash_password(connection, password).await?),
@@ -141,9 +142,9 @@ pub async fn update_user(
     } else {
         AccountWriteLock::Ordinary
     };
-    lock_account_write(&tx, actor.user_id(), user_id, mode).await?;
+    lock_account_write(&tx, session.user_id, user_id, mode).await?;
     let target = read_user(&*tx, user_id).await?;
-    let snapshot = user_authorization(&*tx, actor.user_id(), &[target.role_id]).await?;
+    let snapshot = account_write_authorization(&tx, &session, &[target.role_id]).await?;
     payload.authorize(&snapshot, &target)?;
 
     if matches!(payload.adm_status, Some(Some(AdmStatus::Disabled))) {

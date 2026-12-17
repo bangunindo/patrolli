@@ -4,14 +4,15 @@
 
 use crate::error::ApiResultExt;
 use crate::handlers::users::{
-    AccountWriteLock, USER_COLUMNS, UserResponse, default_role_id, hash_password,
-    lock_account_write, require_create, row_to_user, user_authorization, user_responses,
+    AccountWriteLock, USER_COLUMNS, UserResponse, account_write_authorization, default_role_id,
+    hash_password, lock_account_write, require_create, row_to_user, user_authorization,
+    user_responses,
 };
+use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use chrono::Utc;
-use patrolli::authz::Actor;
 use patrolli::db::schema::{AdmStatus, Users, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -66,7 +67,7 @@ pub struct CreateUserResponse(pub UserResponse);
 )]
 pub async fn create_user(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
+    Extension(session): Extension<VerifiedSession>,
     Json(payload): Json<CreateUserRequest>,
 ) -> Result<ResponseData<CreateUserResponse>, ResponseError> {
     // validate request
@@ -96,7 +97,7 @@ pub async fn create_user(
         Some(role_id) => role_id,
         None => default_role_id(connection).await?,
     };
-    let snapshot = user_authorization(connection, actor.user_id(), &[role_id]).await?;
+    let snapshot = user_authorization(connection, session.user_id, &[role_id]).await?;
     require_create(&snapshot, role_id)?;
     let password_hash = match &payload.password {
         Some(password) => Some(hash_password(connection, password).await?),
@@ -105,12 +106,12 @@ pub async fn create_user(
     let tx = client.transaction().await.ctx("start transaction")?;
     lock_account_write(
         &tx,
-        actor.user_id(),
-        actor.user_id(),
+        session.user_id,
+        session.user_id,
         AccountWriteLock::Ordinary,
     )
     .await?;
-    let snapshot = user_authorization(&*tx, actor.user_id(), &[role_id]).await?;
+    let snapshot = account_write_authorization(&tx, &session, &[role_id]).await?;
     require_create(&snapshot, role_id)?;
 
     // check username is not taken

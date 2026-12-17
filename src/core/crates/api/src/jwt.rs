@@ -121,7 +121,7 @@ pub enum VerifiedToken {
     },
 }
 
-/// Verified identity facts for stream rechecks; never stores the bearer token.
+/// Verified identity for authorization rechecks. Does not store the bearer token.
 #[derive(Debug, Clone)]
 pub(crate) struct VerifiedSession {
     pub user_id: Uuid,
