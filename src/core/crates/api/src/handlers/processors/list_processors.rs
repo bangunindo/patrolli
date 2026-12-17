@@ -3,16 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::OrderByDirection;
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::processor::{Config, ProcessorKind};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::{ProcessorColumn, ProcessorParams, generate_count_query, processors};
@@ -105,10 +102,8 @@ pub struct ListProcessorResponse {
 )]
 pub async fn list_processors(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     ApiQuery(params): ApiQuery<ListProcessorRequest>,
 ) -> Result<ResponseData<ListProcessorResponse>, ResponseError> {
-    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut query_params = ProcessorParams::new();

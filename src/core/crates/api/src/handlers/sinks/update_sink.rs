@@ -2,17 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{
-    Extension, Json,
+    Json,
     extract::{Path, State},
 };
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
 use patrolli::config::sink::{Config, Sink, SinkKind};
 use patrolli::config::{Batch, Channel, Retry};
@@ -111,11 +109,9 @@ pub struct UpdateSinkResponse {
 )]
 pub async fn update_sink(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Path(sink_id): Path<Uuid>,
     Json(mut payload): Json<UpdateSinkRequest>,
 ) -> Result<ResponseData<UpdateSinkResponse>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;

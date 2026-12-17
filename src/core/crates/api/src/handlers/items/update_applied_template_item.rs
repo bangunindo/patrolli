@@ -6,20 +6,17 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::items::{
     item_kind_unchanged, validate_endpoint, validate_item_kind_association,
 };
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::Extension;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::item::{Config, Item, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -113,11 +110,9 @@ impl UpdateAppliedTemplateItemRequest {
 )]
 pub async fn update_applied_template_item(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Path(item_id): Path<Uuid>,
     Json(mut payload): Json<UpdateAppliedTemplateItemRequest>,
 ) -> Result<ResponseData<UpdateAppliedTemplateItemRequest>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;

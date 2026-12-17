@@ -2,16 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::Extension;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::Items;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -41,10 +38,8 @@ type DeleteItemResponse = ();
 )]
 pub async fn delete_item(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Path(item_id): Path<Uuid>,
 ) -> Result<ResponseData<()>, ResponseError> {
-    require(&actor, Action::ConfigDelete, Resource::Global)?;
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 
     let tx = client.transaction().await.ctx("start transaction")?;

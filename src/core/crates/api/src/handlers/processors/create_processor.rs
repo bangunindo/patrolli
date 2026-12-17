@@ -2,13 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Extension, Json, extract::State, http::StatusCode};
+use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::processor::{Config, Processor, ProcessorKind};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{AdmStatus, Processors, default_adm_status};
@@ -80,10 +78,8 @@ pub struct CreateProcessorResponse {
 )]
 pub async fn create_processor(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Json(payload): Json<CreateProcessorRequest>,
 ) -> Result<ResponseData<CreateProcessorResponse>, ResponseError> {
-    require(&actor, Action::ConfigCreate, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;

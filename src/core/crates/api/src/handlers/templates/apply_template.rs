@@ -2,13 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::Extension;
 use axum::{Json, extract::State, http::StatusCode};
-use patrolli::authz::{Action, Actor, Resource};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -77,11 +74,8 @@ fn apply_db_result<T>(
 )]
 pub async fn apply_template(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Json(payload): Json<ApplyTemplatesRequest>,
 ) -> Result<ResponseData<()>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
-    require(&actor, Action::ConfigCreate, Resource::Global)?;
     if payload.host_ids.is_empty() {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
             .with_title("No host IDs provided")

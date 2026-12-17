@@ -3,16 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::types::ListTemplateParams;
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::Extension;
 use axum::{
     extract::{Query as ApiQuery, State},
     http::StatusCode,
 };
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::Templates;
 use patrolli::db::schema::{HostTemplates, Items, TemplateLinks};
@@ -63,10 +60,8 @@ pub struct ListTemplateResponse {
 )]
 pub async fn list_templates(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     ApiQuery(params): ApiQuery<ListTemplateParams>,
 ) -> Result<ResponseData<ListTemplateResponse>, ResponseError> {
-    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut query = DbQuery::select();

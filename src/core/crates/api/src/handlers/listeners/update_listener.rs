@@ -2,17 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{
-    Extension, Json,
+    Json,
     extract::{Path, State},
 };
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::Batch;
 use patrolli::config::listener::{Config, Listener, ListenerKind};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
@@ -105,11 +103,9 @@ pub struct UpdateListenerResponse {
 )]
 pub async fn update_listener(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Path(listener_id): Path<Uuid>,
     Json(mut payload): Json<UpdateListenerRequest>,
 ) -> Result<ResponseData<UpdateListenerResponse>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;

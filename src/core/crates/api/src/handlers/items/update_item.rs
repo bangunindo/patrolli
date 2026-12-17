@@ -6,17 +6,14 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::Extension;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::endpoint::EndpointKind;
 use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostEndpoints, HostTemplates, Items, default_adm_status};
@@ -137,11 +134,9 @@ impl UpdateItemRequest {
 #[deprecated = "use update_host_item, update_template_item or update_applied_template_item instead"]
 pub async fn update_item(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Path(item_id): Path<Uuid>,
     Json(mut payload): Json<UpdateItemRequest>,
 ) -> Result<ResponseData<UpdateItemRequest>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;

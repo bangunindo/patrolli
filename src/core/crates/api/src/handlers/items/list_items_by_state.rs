@@ -4,14 +4,11 @@
 
 use super::list_items::{ListItemResponseInner, fetch_rows, list_columns};
 use crate::OrderByDirection;
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::Extension;
 use axum::{extract::State, http::StatusCode};
 use axum_extra::extract::Query as ApiQuery;
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::cache::item::{ItemState, StateQuery};
 use patrolli::config::item::ItemKind;
 use patrolli::db::query::{ItemColumn, ItemParams};
@@ -149,10 +146,8 @@ fn state_query(params: &ListItemByStateParams) -> Result<StateQuery, ResponseErr
 )]
 pub async fn list_items_by_state(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     ApiQuery(params): ApiQuery<ListItemByStateParams>,
 ) -> Result<ResponseData<ListItemByStateResponse>, ResponseError> {
-    require(&actor, Action::ConfigView, Resource::Global)?;
     let query = state_query(&params)?;
     // An empty `item_ids` matches nothing in the database's `IN ()`, but would
     // read as "no restriction" on the nodes.

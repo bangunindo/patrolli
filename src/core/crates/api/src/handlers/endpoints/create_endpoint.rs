@@ -2,14 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
-use axum::{Extension, Json, extract::State};
+use axum::{Json, extract::State};
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::endpoint::{Config, Endpoint, EndpointKind};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
 use patrolli::db::models::serialize_utc_as_local;
@@ -86,11 +84,8 @@ pub struct CreateEndpointResponse {
 )]
 pub async fn create_endpoint(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Json(mut payload): Json<CreateEndpointRequest>,
 ) -> Result<ResponseData<CreateEndpointResponse>, ResponseError> {
-    require(&actor, Action::ConfigCreate, Resource::Global)?;
-
     // check secrets
     payload.config.check_new().bad_request("Validation error")?;
 

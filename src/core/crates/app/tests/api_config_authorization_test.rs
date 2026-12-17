@@ -359,12 +359,16 @@ async fn protected_requests_reject_inactive_accounts_and_invalid_authority() {
     let user = h.user("alice").await;
     let (status, body) = send(h.unauthenticated_request(Method::GET, ENDPOINTS)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
-    let (status, body) = send(
-        h.unauthenticated_request(Method::GET, "/health")
-            .bearer_auth("invalid"),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    for path in ["/health", "/swagger-ui/", "/api-docs/openapi.json"] {
+        let (status, body) = send(
+            h.unauthenticated_request(Method::GET, path)
+                .bearer_auth("invalid"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+    let (status, body) = send(h.request(Method::PATCH, ENDPOINTS, &user)).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{body}");
 
     h.pool
         .get()

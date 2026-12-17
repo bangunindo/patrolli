@@ -2,13 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::Extension;
 use axum::{Json, extract::State, http::StatusCode};
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{HostTemplates, Templates};
 use sea_query::{PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -48,10 +45,8 @@ pub struct CreateTemplateResponse {
 )]
 pub async fn create_template(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Json(payload): Json<CreateTemplateRequest>,
 ) -> Result<ResponseData<CreateTemplateResponse>, ResponseError> {
-    require(&actor, Action::ConfigCreate, Resource::Global)?;
     if payload.name.trim().is_empty() {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
             .with_title("Validation error")

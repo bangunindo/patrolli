@@ -2,17 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{
-    Extension, Json,
+    Json,
     extract::{Path, State},
 };
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::endpoint::{Config, Endpoint, EndpointKind};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
 use patrolli::db::models::serialize_utc_as_local;
@@ -87,11 +85,9 @@ pub struct UpdateEndpointResponse {
 )]
 pub async fn update_endpoint(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Path(endpoint_id): Path<Uuid>,
     Json(mut payload): Json<UpdateEndpointRequest>,
 ) -> Result<ResponseData<UpdateEndpointResponse>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
     payload.validate().bad_request("Validation error")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;

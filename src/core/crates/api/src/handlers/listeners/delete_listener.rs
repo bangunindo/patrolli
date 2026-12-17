@@ -42,7 +42,6 @@ pub async fn delete_listener(
     Extension(actor): Extension<Actor>,
     Path(listener_id): Path<Uuid>,
 ) -> Result<ResponseData<DeleteListenerResponse>, ResponseError> {
-    require(&actor, Action::ConfigDelete, Resource::Global)?;
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 
     let tx = client.transaction().await.ctx("start transaction")?;

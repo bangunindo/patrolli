@@ -13,11 +13,8 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::authorization::require;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::Extension;
-use patrolli::authz::{Action, Actor, Resource};
 
 #[derive(Serialize, ToSchema)]
 pub struct ExecuteNowResponse {
@@ -49,10 +46,8 @@ pub struct ExecuteNowResponse {
 )]
 pub async fn execute_now(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Path(item_id): Path<Uuid>,
 ) -> Result<ResponseData<ExecuteNowResponse>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
     match state
         .inter_comm
         .execute_now(item_id, Duration::from_secs(5))

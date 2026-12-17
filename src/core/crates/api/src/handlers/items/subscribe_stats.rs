@@ -13,9 +13,9 @@ use axum::{
         Extension, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    response::{IntoResponse, Response},
+    response::Response,
 };
-use patrolli::authz::{Action, Actor, Resource};
+use patrolli::authz::{Action, Resource};
 use patrolli_cluster::inter::{InterComm, ItemStatsStream};
 use patrolli_proto::v1::ItemStatsRequest;
 use serde::{Deserialize, Serialize};
@@ -24,11 +24,7 @@ use tracing::{Instrument, info_span};
 use uuid::Uuid;
 
 use super::{ItemsStatsResponse, StatsMerge};
-use crate::{
-    authorization::{load_request_authorization, require},
-    jwt::VerifiedSession,
-    state::AppState,
-};
+use crate::{authorization::load_request_authorization, jwt::VerifiedSession, state::AppState};
 
 const REFRESH: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -91,13 +87,9 @@ struct Round {
 /// follows its replacement acknowledgement.
 pub async fn ws_subscribe_stats(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Extension(session): Extension<VerifiedSession>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    if let Err(err) = require(&actor, Action::ConfigView, Resource::Global) {
-        return err.into_response();
-    }
     let comm = state.inter_comm.clone();
     ws.max_message_size(MAX_MESSAGE_SIZE)
         .max_frame_size(MAX_MESSAGE_SIZE)

@@ -2,17 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{
-    Extension, Json,
+    Json,
     extract::{Path, State},
     http::StatusCode,
 };
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{AdmStatus, Hosts, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -78,11 +76,9 @@ pub struct UpdateHostResponse {
 )]
 pub async fn update_host(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateHostRequest>,
 ) -> Result<ResponseData<UpdateHostResponse>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
     if payload.name.trim().is_empty() {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)
             .with_title("Validation error")

@@ -55,7 +55,6 @@ pub async fn unlink_template(
     Path(id): Path<Uuid>,
     Json(payload): Json<UnlinkTemplateRequest>,
 ) -> Result<ResponseData<EmptyResponse>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
     if !payload.keep_items {
         require(&actor, Action::ConfigDelete, Resource::Global)?;
     }

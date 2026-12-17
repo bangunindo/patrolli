@@ -97,7 +97,6 @@ pub async fn unapply_template(
     Extension(actor): Extension<Actor>,
     Json(payload): Json<UnapplyTemplatesRequest>,
 ) -> Result<ResponseData<()>, ResponseError> {
-    require(&actor, Action::ConfigEdit, Resource::Global)?;
     if payload.unapply_list.iter().any(|entry| !entry.keep_items) {
         require(&actor, Action::ConfigDelete, Resource::Global)?;
     }

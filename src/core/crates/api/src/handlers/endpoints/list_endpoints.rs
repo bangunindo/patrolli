@@ -3,15 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::OrderByDirection;
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{Extension, extract::State};
 use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, Resource};
 use patrolli::config::endpoint::{Config, EndpointKind};
 use patrolli::config::sensitive::Masked;
 use patrolli::db::models::serialize_utc_as_local;
@@ -113,10 +111,8 @@ pub struct ListEndpointResponse {
 )]
 pub async fn list_endpoints(
     State(state): State<Arc<AppState>>,
-    Extension(actor): Extension<Actor>,
     ApiQuery(params): ApiQuery<ListEndpointRequest>,
 ) -> Result<ResponseData<ListEndpointResponse>, ResponseError> {
-    require(&actor, Action::ConfigView, Resource::Global)?;
     let client = state.db_pool.get().await.ctx("get database connection")?;
 
     let mut query = DbQuery::select();
