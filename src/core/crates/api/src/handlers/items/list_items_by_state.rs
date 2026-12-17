@@ -133,6 +133,8 @@ fn state_query(params: &ListItemByStateParams) -> Result<StateQuery, ResponseErr
 	path = "/items/by-state",
 	params(ListItemByStateParams),
 	responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
 		(status = 200, description = "List of items", body = ResponseData<ListItemByStateResponse>),
 		(status = 400, description = "Query out of bounds", body = ResponseError),
 		(status = 500, description = "Internal server error", body = ResponseError)

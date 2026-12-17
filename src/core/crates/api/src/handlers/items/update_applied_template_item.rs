@@ -96,6 +96,8 @@ impl UpdateAppliedTemplateItemRequest {
 	),
 	request_body = UpdateAppliedTemplateItemRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Item updated", body = ResponseData<UpdateAppliedTemplateItemRequest>),
         (status = 400, description = "Item is not an applied template item", body = ResponseError),
         (status = 404, description = "Item not found", body = ResponseError),

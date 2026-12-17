@@ -247,19 +247,45 @@ export async function tryTransparentRefreshOn401(
 	event: H3Event,
 	clusterHeader?: string | null
 ): Promise<string | null> {
+	event.context ??= {}
+	if (event.context._refreshedAccessToken) {
+		return event.context._refreshedAccessToken as string
+	}
+	if (event.context._refreshAccessTokenFailed) {
+		return null
+	}
+	if (event.context._refreshAccessTokenPromise) {
+		return event.context._refreshAccessTokenPromise as Promise<string | null>
+	}
+
 	const { refresh_token, auth_provider, active_cluster_url } = getAuthCookies(event)
 	if (!refresh_token) return null
 
-	const result = await performTokenRefresh(event, {
-		refreshToken: refresh_token,
-		authProvider: auth_provider || 'local',
-		clusterHeader: clusterHeader ?? active_cluster_url
-	})
+	const refreshPromise = (async () => {
+		try {
+			const result = await performTokenRefresh(event, {
+				refreshToken: refresh_token,
+				authProvider: auth_provider || 'local',
+				clusterHeader: clusterHeader ?? active_cluster_url
+			})
 
-	if (result.ok && result.tokens?.access_token) {
-		return result.tokens.access_token
+			if (result.ok && result.tokens?.access_token) {
+				return result.tokens.access_token
+			}
+			event.context._refreshAccessTokenFailed = true
+			return null
+		} catch {
+			event.context._refreshAccessTokenFailed = true
+			return null
+		}
+	})()
+
+	event.context._refreshAccessTokenPromise = refreshPromise
+	try {
+		return await refreshPromise
+	} finally {
+		delete event.context._refreshAccessTokenPromise
 	}
-	return null
 }
 
 function extractBearerToken(headers?: Record<string, any>): string | undefined {
@@ -281,13 +307,13 @@ export async function resolveEffectiveRequestHeaders(
 	reqHeaders: Record<string, any>,
 	clusterHeader?: string | null
 ): Promise<Record<string, any>> {
+	if (event.context?._refreshedAccessToken) {
+		return withBearerAuthorization(reqHeaders, event.context._refreshedAccessToken)
+	}
+
 	const existingBearer = extractBearerToken(reqHeaders)
 	if (existingBearer && !isJwtExpired(existingBearer)) {
 		return reqHeaders
-	}
-
-	if (event.context?._refreshedAccessToken) {
-		return withBearerAuthorization(reqHeaders, event.context._refreshedAccessToken)
 	}
 
 	const { access_token, refresh_token } = getAuthCookies(event)
@@ -338,14 +364,22 @@ export async function executeClusterRequestsWithAuthRetry<
 		options.reqHeaders,
 		options.clusterHeader
 	)
+	const usedToken = extractBearerToken(effectiveHeaders)
 
 	let results = await Promise.all(
 		options.items.map((item) => options.execute(item, effectiveHeaders))
 	)
 
-	if (results.some((r) => r.status === 401) && !event.context?._refreshedAccessToken) {
-		const newToken = await tryTransparentRefreshOn401(event, options.clusterHeader)
-		if (newToken) {
+	if (results.some((r) => r.status === 401)) {
+		const alreadyRefreshed = event.context?._refreshedAccessToken as string | undefined
+		let newToken: string | null = null
+		if (alreadyRefreshed && alreadyRefreshed !== usedToken) {
+			newToken = alreadyRefreshed
+		} else if (!alreadyRefreshed) {
+			newToken = await tryTransparentRefreshOn401(event, options.clusterHeader)
+		}
+
+		if (newToken && newToken !== usedToken) {
 			effectiveHeaders = withBearerAuthorization(options.reqHeaders, newToken)
 			results = await Promise.all(
 				results.map((prev, index) => {

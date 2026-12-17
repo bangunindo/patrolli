@@ -9,6 +9,14 @@ import { defineStore } from 'pinia'
 import itemsApi from '@/app/api/items.api'
 import templatesApi from '@/app/api/templates.api'
 
+import {
+	createClusterEntityMatcher,
+	fetchAllMatchingEntities,
+	runBulkEntityBatches,
+	type IBulkEntityActionProgress,
+	type IBulkEntityActionResult
+} from '@/app/helpers/bulk.helper'
+import type { TAdmStatus } from '@@/shared/types/api.type'
 import { FormMode } from '@@/shared/types/app.type'
 import { ItemType, type IItem, type IItemListParams, type IItems } from '@@/shared/types/item.type'
 import type { ITemplate } from '@@/shared/types/template.type'
@@ -106,6 +114,112 @@ export const useTemplateItemsStore = defineStore(
 			}
 		}
 
+		const fetchAllMatchingItems = async (
+			clusterURLs?: string[],
+			batchSize = 200
+		): Promise<IItems[]> =>
+			fetchAllMatchingEntities<IItems>({
+				batchSize,
+				defaultError: 'Failed to fetch all matching template items',
+				getId: (i) => i.item_id,
+				getClusterUrl: (i) => i.cluster_url,
+				fetchPage: async (offset, limit) => {
+					const response = await itemsApi.getItems(
+						{ ...filter, limit, offset },
+						clusterURLs,
+						{ suppressErrorToast: true, rethrowErrors: true }
+					)
+					return {
+						success: response?.success,
+						items: response?.data?.items ?? [],
+						total: response?.data?.total ?? 0,
+						error: response?.error?.detail || response?.error?.title
+					}
+				}
+			})
+
+		const bulkUpdateItemStatus = async (
+			targetItems: IItems[],
+			admStatus: TAdmStatus,
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IItems>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems,
+				idKey: 'item_id',
+				getId: (i) => i.item_id,
+				getClusterUrl: (i) => i.cluster_url,
+				defaultError: 'Failed to update template item status',
+				executeBatch: (batch) =>
+					itemsApi.bulkUpdateItemStatus(
+						{
+							items: batch.map((item) => ({
+								item_id: item.item_id,
+								adm_status: admStatus,
+								...(item.cluster_url ? { cluster_url: item.cluster_url } : {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(i) => i.item_id,
+					(i) => i.cluster_url
+				)
+				items.value = items.value.map((i) =>
+					matches(i) ? { ...i, adm_status: admStatus } : i
+				)
+			}
+
+			return { succeeded, failed }
+		}
+
+		const bulkDeleteItems = async (
+			targetItems: IItems[],
+			onProgress?: (progress: IBulkEntityActionProgress) => void
+		): Promise<IBulkEntityActionResult<IItems>> => {
+			const { succeeded, failed } = await runBulkEntityBatches({
+				targetItems,
+				idKey: 'item_id',
+				getId: (i) => i.item_id,
+				getClusterUrl: (i) => i.cluster_url,
+				defaultError: 'Failed to delete template item',
+				executeBatch: (batch) =>
+					itemsApi.bulkDeleteItems(
+						{
+							items: batch.map((item) => ({
+								item_id: item.item_id,
+								...(item.cluster_url ? { cluster_url: item.cluster_url } : {})
+							}))
+						},
+						{
+							suppressSuccessToast: true,
+							suppressErrorToast: true,
+							rethrowErrors: true
+						}
+					),
+				onProgress
+			})
+
+			if (succeeded.length > 0) {
+				const matches = createClusterEntityMatcher(
+					succeeded,
+					(i) => i.item_id,
+					(i) => i.cluster_url
+				)
+				items.value = items.value.filter((i) => !matches(i))
+			}
+
+			return { succeeded, failed }
+		}
+
 		const fetchItemById = async (itemId: string, clusterURLs?: string[]) => {
 			loading.form = true
 			error.value = null
@@ -188,8 +302,11 @@ export const useTemplateItemsStore = defineStore(
 			setTemplateId,
 			fetchTemplate,
 			fetchItems,
+			fetchAllMatchingItems,
 			fetchItemById,
 			deleteItem,
+			bulkUpdateItemStatus,
+			bulkDeleteItems,
 			itemsModalShow,
 			itemsFormMode,
 			toggleItemsModalForm,

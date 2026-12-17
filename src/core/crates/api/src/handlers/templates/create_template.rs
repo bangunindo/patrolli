@@ -33,6 +33,8 @@ pub struct CreateTemplateResponse {
     path = "/templates",
     request_body = CreateTemplateRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 201, description = "Template created", body = ResponseData<CreateTemplateResponse>),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),

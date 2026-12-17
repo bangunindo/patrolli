@@ -1,0 +1,33 @@
+# Backend access control
+
+Read this before changing authentication, permissions, user management, or pipeline access. This page describes enforced behavior and calls out policy that is not yet wired into the API.
+
+## Roles and scopes
+
+- A user has one cluster-local role. Local bearer tokens and trusted SSO tokens resolve to an enabled account in the receiving cluster. Do not treat token claims as current grants or carry role assignments between clusters.
+- A grant pairs an action with a scope. Administration levels order targets for relative scopes; a level grants no permission or inheritance by itself. Member and Operator share Standard; Admin and Superadmin share Protected. An explicit `all` scope still applies regardless of the holder's level, subject to mandatory safeguards.
+- Use the typed policy in [`authz`](../../crates/core/src/authz/mod.rs). The [action registry](../../crates/core/src/authz/permissions.rs) defines valid actions and scopes. The [V8 migration](../../crates/core/migrations/V8__access_control.sql) defines the initial grants. Do not authorize by role display name.
+- Use `can_create_user` and `can_assign_role` for account creation and role assignment. A caller needs assignment authority as well as `roles:delegate`. Compare the destination's resolved grants against the caller's grants: the same scope tag can cover different targets at different levels. By default, Admin can assign an Admin-equivalent role to a lower-level account but cannot then manage that peer or delegate Superadmin's broader scopes.
+
+## Request and resource checks
+
+- [Authentication middleware](../../crates/api/src/jwt.rs) validates the token, resolves the current local account, and attaches an `Actor`. The [authorization loader](../../crates/core/src/db/authz.rs) loads current account state and grants in one statement, with optional target and destination roles. Invalid stored definitions fail closed. The actor attached to a request is a snapshot, not a lock on the account's authority.
+- Shared configuration operations use `Resource::Global` with `config:view`, `config:create`, `config:edit`, or `config:delete`. Member can read; Operator, Admin, and Superadmin can also write. Check every effective action for compound operations. Ordinary configuration operations check access at acceptance and may finish after later revocation.
+- Raw processor and sink writes ignore legacy routing fields and preserve existing connections. Pipeline APIs own pipeline wiring. A shared-config check is not a substitute for the pending owning-pipeline check on pipeline-owned resources.
+- [Item-stats WebSockets](../../crates/api/src/handlers/items/subscribe_stats.rs) require `config:view` before upgrade and reload current authority before each nonempty stats fetch. Idle sockets do not query the database. A fetch that already passed authorization may finish after revocation; the next denied or failed check closes the socket. Token expiry ends the session independently, even while idle.
+
+## User management and recovery
+
+- `users:view` allows basic account reads. `users:view_email` and `users:view_sso` independently control response fields. Member and Operator can read their own email and SSO status; Admin and Superadmin can read those fields on any account. `users:manage_sso` is separate and does not imply read access. Use the shared response projection in the [user handlers](../../crates/api/src/handlers/users/mod.rs).
+- Check each supplied account-update field. `users:edit_self` covers own display name and email; username edits require `users:edit`. Status and SSO changes require `users:set_status` and `users:manage_sso`. Self-service local password changes require `users:change_own_password` and the current password; a password in a generic update requires `users:reset_password`. Change roles through `PUT /api/v1/users/{user_id}/role`, not generic account updates.
+- Account writes reload authority after acquiring the existing locks. Preserve the lock order in `lock_account_write`: users table, account rows in UUID order, then authorization definitions. Use the removal lock for operations that may delete, disable, or demote the last enabled builtin Superadmin. Check authorization and apply the safeguard and write in the same transaction. Disabled Superadmins and custom roles do not count toward recovery. Keep password hashing outside these locks.
+- [V7](../../crates/core/migrations/V7__bootstrap_state.sql) records bootstrap state in `configs`. A completed bootstrap must not run again if a user disappears. [Startup](../../crates/core/src/db/mod.rs) creates the first account as builtin Superadmin when bootstrap is pending and credentials are supplied. V8 assigns existing users Superadmin without changing their enabled status. Ordinary user creation defaults to Member. Preserve builtin role identities and the database guards for Superadmin's definition, grants, and level ordering.
+
+## Policy not yet enforced by the API
+
+- Pipeline handlers still have legacy visibility and ownership behavior. The policy engine and invitation storage are in place for private pipelines with Owner, Editor, and Viewer access independent of cluster role. Do not assume the API already applies that policy. Invitations, ownership transfer, pipeline-owned resource checks, and capture and preview authorization still need API enforcement.
+- Role-definition management is separate from account role assignment. The action registry and policy checks exist, but role-definition management endpoints do not. Backend UI capability responses are also deferred. Derive any future capability responses from existing grants and safeguards; do not store menu permissions.
+
+## Verification
+
+Update the relevant permission checks, integration tests, and [OpenAPI contract](../../openapi.json) together. Focused tests live in [`authz/tests.rs`](../../crates/core/src/authz/tests.rs) and the app integration suites for [configuration](../../crates/app/tests/api_config_authorization_test.rs), [user authorization](../../crates/app/tests/api_user_authorization_test.rs), [Superadmin safety](../../crates/app/tests/api_user_safety_test.rs), and [item stats](../../crates/app/tests/api_item_stats_ws_test.rs).

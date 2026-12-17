@@ -40,6 +40,8 @@ pub struct GetTemplateResponse {
         ("id" = Uuid, Path, description = "Template UUID")
     ),
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Template found", body = ResponseData<GetTemplateResponse>),
         (status = 404, description = "Template not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)

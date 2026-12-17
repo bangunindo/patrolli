@@ -8,7 +8,7 @@ import {
 	ListEndpointsResponse
 } from '@@/shared/generated/endpoints.type'
 import z from 'zod'
-import type { IBaseResponse, IFilterParam } from '@@/shared/types/api.type'
+import type { IBaseResponse, IFilterParam, TAdmStatus } from '@@/shared/types/api.type'
 
 export const ZodEndpoint = ListEndpointsResponse.shape.data.unwrap().shape.endpoints.element
 const ZodEndpointConfig = ZodEndpoint.shape.config
@@ -57,4 +57,44 @@ export interface IEndpointResponse extends IBaseResponse {
 export interface IEndpointSelect extends IEndpoint {
 	label: string
 	value: string
+}
+
+export interface IBulkEndpointStatusItem {
+	endpoint_id: string
+	host_id: string
+	name: string
+	config: unknown
+	adm_status: TAdmStatus
+	cluster_url?: string
+}
+
+export interface IBulkEndpointDeleteItem {
+	endpoint_id: string
+	cluster_url?: string
+}
+
+export interface IBulkEndpointStatusRequest {
+	items: IBulkEndpointStatusItem[]
+}
+
+export interface IBulkEndpointDeleteRequest {
+	items: IBulkEndpointDeleteItem[]
+}
+
+export interface IBulkEndpointBffSuccess {
+	endpoint_id: string
+	cluster_url?: string
+}
+
+export interface IBulkEndpointBffFailure {
+	endpoint_id: string
+	cluster_url?: string
+	error: string
+}
+
+export interface IBulkEndpointBffResponse extends IBaseResponse {
+	data?: {
+		succeeded: IBulkEndpointBffSuccess[]
+		failed: IBulkEndpointBffFailure[]
+	}
 }

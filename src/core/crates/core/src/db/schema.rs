@@ -340,9 +340,36 @@ pub enum LookupTables {
 }
 
 #[derive(Iden)]
+pub enum AdministrationLevels {
+    Table,
+    LevelId,
+    Name,
+    SortOrder,
+}
+
+#[derive(Iden)]
+pub enum Roles {
+    Table,
+    RoleId,
+    BuiltinKey,
+    Name,
+    AdministrationLevelId,
+    LastUpdated,
+}
+
+#[derive(Iden)]
+pub enum RolePermissions {
+    Table,
+    RoleId,
+    Action,
+    Scope,
+}
+
+#[derive(Iden)]
 pub enum Users {
     Table,
     UserId,
+    RoleId,
     Username,
     PasswordHash,
     DisplayName,
@@ -372,6 +399,15 @@ pub enum Pipelines {
     OwnerUserId,
     AdmStatus,
     CreatedAt,
+    LastUpdated,
+}
+
+#[derive(Iden)]
+pub enum PipelineUserRoles {
+    Table,
+    PipelineId,
+    UserId,
+    Role,
     LastUpdated,
 }
 

@@ -38,6 +38,8 @@ pub struct NodeLink {
     params(("id" = Uuid, Path, description = "Source node UUID")),
     responses(
         (status = 200, description = "Outgoing links", body = ResponseData<Vec<NodeLink>>),
+        (status = 401, description = "Unauthorized", body = ResponseError),
+        (status = 403, description = "Forbidden", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "nodes",

@@ -57,6 +57,8 @@ fn apply_db_result<T>(
     path = "/templates/apply",
     request_body = ApplyTemplatesRequest,
     responses(
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Templates applied to all hosts", body = ResponseData<EmptyResponse>),
         (status = 400, description = "No host IDs or template IDs provided", body = ResponseError),
         (status = 404, description = "One or more hosts/templates not found", body = ResponseError),

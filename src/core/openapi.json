@@ -352,6 +352,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -399,6 +419,26 @@
           },
           "400": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
             "content": {
               "application/json": {
                 "schema": {
@@ -475,6 +515,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Endpoint not found",
             "content": {
@@ -527,6 +587,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_TupleUnit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -677,6 +757,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -724,6 +824,26 @@
           },
           "400": {
             "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
             "content": {
               "application/json": {
                 "schema": {
@@ -791,6 +911,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Host not found",
             "content": {
@@ -844,6 +984,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_TupleUnit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -1099,6 +1259,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -1294,6 +1474,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -1349,6 +1549,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_CreateHostItemResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -1421,6 +1641,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Host template not found",
             "content": {
@@ -1475,6 +1715,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_ItemSchema"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -1546,6 +1806,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Item not found",
             "content": {
@@ -1599,6 +1879,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_TupleUnit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -1682,6 +1982,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Item not found",
             "content": {
@@ -1745,6 +2065,16 @@
           },
           "401": {
             "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
             "content": {
               "application/json": {
                 "schema": {
@@ -1844,6 +2174,26 @@
           },
           "400": {
             "description": "Item is not a host item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
             "content": {
               "application/json": {
                 "schema": {
@@ -1967,6 +2317,16 @@
               }
             }
           },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Item not found",
             "content": {
@@ -2048,6 +2408,26 @@
           },
           "400": {
             "description": "Item is not a template item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
             "content": {
               "application/json": {
                 "schema": {
@@ -2190,6 +2570,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -2237,6 +2637,26 @@
           },
           "400": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
             "content": {
               "application/json": {
                 "schema": {
@@ -2303,6 +2723,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Listener not found",
             "content": {
@@ -2359,6 +2799,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Listener not found",
             "content": {
@@ -2402,6 +2862,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_ListNodesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -2451,6 +2931,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_Vec_NodeLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -3239,6 +3739,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3344,6 +3864,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3365,10 +3905,10 @@
         "tags": [
           "processors"
         ],
-        "summary": "Create a processor",
+        "summary": "Create a processor. Pipeline APIs manage its input connections.",
         "operationId": "create_processor",
         "requestBody": {
-          "description": "Create processor request body",
+          "description": "Processor configuration only. Legacy routing fields are accepted but ignored; pipeline APIs manage input connections.",
           "content": {
             "application/json": {
               "schema": {
@@ -3399,6 +3939,29 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request body"
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3422,7 +3985,7 @@
         "tags": [
           "processors"
         ],
-        "summary": "Update a processor",
+        "summary": "Update a processor's configuration without changing its input connections.",
         "operationId": "update_processor",
         "parameters": [
           {
@@ -3448,11 +4011,31 @@
         },
         "responses": {
           "200": {
-            "description": "Processor updated",
+            "description": "Processor updated; input connections preserved",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_UpdateProcessorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -3466,6 +4049,9 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Invalid request body"
           },
           "500": {
             "description": "Internal server error",
@@ -3509,6 +4095,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_TupleUnit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -3647,6 +4253,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3668,10 +4294,10 @@
         "tags": [
           "sinks"
         ],
-        "summary": "Create a sink",
+        "summary": "Create a sink. Pipeline APIs manage its input connections.",
         "operationId": "create_sink",
         "requestBody": {
-          "description": "Create sink request body",
+          "description": "Sink configuration only. Legacy routing fields are accepted but ignored; pipeline APIs manage input connections.",
           "content": {
             "application/json": {
               "schema": {
@@ -3701,6 +4327,29 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request body"
           },
           "500": {
             "description": "Internal server error",
@@ -3750,6 +4399,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Sink not found",
             "content": {
@@ -3781,7 +4450,7 @@
         "tags": [
           "sinks"
         ],
-        "summary": "Update a sink",
+        "summary": "Update a sink's configuration without changing its input connections.",
         "operationId": "update_sink",
         "parameters": [
           {
@@ -3807,11 +4476,31 @@
         },
         "responses": {
           "200": {
-            "description": "Sink updated",
+            "description": "Sink updated; input connections preserved",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_UpdateSinkResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -3825,6 +4514,9 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Invalid request body"
           },
           "500": {
             "description": "Internal server error",
@@ -3868,6 +4560,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_TupleUnit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -3964,6 +4676,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -4004,6 +4736,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_CreateTemplateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -4057,6 +4809,26 @@
           },
           "400": {
             "description": "No host IDs or template IDs provided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
             "content": {
               "application/json": {
                 "schema": {
@@ -4163,6 +4935,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Template not found/Template destination not found",
             "content": {
@@ -4226,6 +5018,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_TupleUnit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -4298,6 +5110,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Template not found / Template destination not found / Link not found",
             "content": {
@@ -4352,6 +5184,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_GetTemplateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -4422,6 +5274,26 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Template not found",
             "content": {
@@ -4474,6 +5346,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_TupleUnit"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled or permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -4582,6 +5474,26 @@
               }
             }
           },
+          "400": {
+            "description": "Unsupported query or invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -4637,6 +5549,26 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Role not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Username already exists",
             "content": {
@@ -4679,6 +5611,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_UserSummaryResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -4727,6 +5669,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_GetUserResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -4787,8 +5739,28 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot delete the last enabled Superadmin with a local password",
             "content": {
               "application/json": {
                 "schema": {
@@ -4819,7 +5791,7 @@
           "users"
         ],
         "summary": "Update a user",
-        "description": "Only the fields present in the body are changed. This is also where another\nuser's password is changed, without their current password. It is meant for\nadmins and will be protected by RBAC in the future.",
+        "description": "Only supplied fields change. Password resets require users:reset_password,\neven for the caller; self-service uses the change-password endpoint.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -4865,6 +5837,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "User not found",
             "content": {
@@ -4876,7 +5858,105 @@
             }
           },
           "409": {
-            "description": "Username already exists",
+            "description": "Username already exists or cannot disable the last enabled Superadmin with a local password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{user_id}/role": {
+      "put": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Assign a role using current target protection and destination delegation limits.",
+        "operationId": "assign_user_role",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "User UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignUserRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "User role assigned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_UpdateUserResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User or role not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot demote the last enabled Superadmin with a local password",
             "content": {
               "application/json": {
                 "schema": {
@@ -4930,6 +6010,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_UpdateUserResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -5052,6 +6142,19 @@
             }
           }
         }
+      },
+      "AssignUserRoleRequest": {
+        "type": "object",
+        "required": [
+          "role_id"
+        ],
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "AttributeCollect": {
         "type": "object",
@@ -5898,7 +7001,8 @@
             "type": "string",
             "example": "new-password"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "Channel": {
         "oneOf": [
@@ -6630,20 +7734,6 @@
           "config": {
             "$ref": "#/components/schemas/ProcessorConfig"
           },
-          "input_items": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "input_processors": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
           "name": {
             "type": "string"
           }
@@ -6719,14 +7809,6 @@
           },
           "config": {
             "$ref": "#/components/schemas/SinkConfig"
-          },
-          "inputs": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "List of processor IDs that are inputs to this sink."
           },
           "labels": {},
           "name": {
@@ -6970,57 +8052,23 @@
             ],
             "example": "password"
           },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Omission selects the builtin Member role."
+          },
           "username": {
             "type": "string",
             "example": "operator"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateUserResponse": {
-        "type": "object",
-        "required": [
-          "user_id",
-          "username",
-          "adm_status",
-          "allow_sso",
-          "sso_linked",
-          "last_updated"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "allow_sso": {
-            "type": "boolean"
-          },
-          "display_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "last_updated": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "sso_linked": {
-            "type": "boolean"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "username": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/components/schemas/UserResponse"
       },
       "DiskChannel": {
         "type": "object",
@@ -7683,50 +8731,7 @@
         }
       },
       "GetUserResponse": {
-        "type": "object",
-        "required": [
-          "user_id",
-          "username",
-          "adm_status",
-          "allow_sso",
-          "sso_linked",
-          "last_updated"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "allow_sso": {
-            "type": "boolean"
-          },
-          "display_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "last_updated": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "sso_linked": {
-            "type": "boolean"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "username": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/components/schemas/UserResponse"
       },
       "Graph": {
         "type": "object",
@@ -10268,50 +11273,7 @@
         }
       },
       "ListUserResponseInner": {
-        "type": "object",
-        "required": [
-          "user_id",
-          "username",
-          "adm_status",
-          "allow_sso",
-          "sso_linked",
-          "last_updated"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "allow_sso": {
-            "type": "boolean"
-          },
-          "display_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "last_updated": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "sso_linked": {
-            "type": "boolean"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "username": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/components/schemas/UserResponse"
       },
       "Listener": {
         "type": "object",
@@ -12725,50 +13687,7 @@
         ],
         "properties": {
           "data": {
-            "type": "object",
-            "required": [
-              "user_id",
-              "username",
-              "adm_status",
-              "allow_sso",
-              "sso_linked",
-              "last_updated"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "allow_sso": {
-                "type": "boolean"
-              },
-              "display_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "email": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "last_updated": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "sso_linked": {
-                "type": "boolean"
-              },
-              "user_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "username": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/UserResponse"
           },
           "status_code": {
             "type": "integer",
@@ -13053,50 +13972,7 @@
         ],
         "properties": {
           "data": {
-            "type": "object",
-            "required": [
-              "user_id",
-              "username",
-              "adm_status",
-              "allow_sso",
-              "sso_linked",
-              "last_updated"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "allow_sso": {
-                "type": "boolean"
-              },
-              "display_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "email": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "last_updated": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "sso_linked": {
-                "type": "boolean"
-              },
-              "user_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "username": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/UserResponse"
           },
           "status_code": {
             "type": "integer",
@@ -14834,50 +15710,7 @@
         ],
         "properties": {
           "data": {
-            "type": "object",
-            "required": [
-              "user_id",
-              "username",
-              "adm_status",
-              "allow_sso",
-              "sso_linked",
-              "last_updated"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "allow_sso": {
-                "type": "boolean"
-              },
-              "display_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "email": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "last_updated": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "sso_linked": {
-                "type": "boolean"
-              },
-              "user_id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "username": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/UserResponse"
           },
           "status_code": {
             "type": "integer",
@@ -14902,7 +15735,6 @@
             "type": "object",
             "required": [
               "total",
-              "allow_sso",
               "disabled"
             ],
             "properties": {
@@ -16559,20 +17391,6 @@
           "config": {
             "$ref": "#/components/schemas/ProcessorConfig"
           },
-          "input_items": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "input_processors": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
           "name": {
             "type": "string"
           }
@@ -16648,14 +17466,6 @@
           },
           "config": {
             "$ref": "#/components/schemas/SinkConfig"
-          },
-          "inputs": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "List of processor IDs that are inputs to this sink.\nIf empty, the sink will have no inputs and will not receive any data."
           },
           "labels": {},
           "name": {
@@ -16825,13 +17635,13 @@
       },
       "UpdateUserRequest": {
         "type": "object",
-        "description": "Fields left out are kept as they are.",
-        "required": [
-          "adm_status"
-        ],
+        "description": "Omitted and null fields keep their values. Supplied nulls still require field authorization.",
         "properties": {
           "adm_status": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32"
           },
           "allow_sso": {
@@ -16866,16 +17676,28 @@
             ],
             "example": "operator"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UpdateUserResponse": {
+        "$ref": "#/components/schemas/UserResponse"
+      },
+      "UserOrderBy": {
+        "type": "string",
+        "enum": [
+          "username",
+          "last_updated"
+        ]
+      },
+      "UserResponse": {
         "type": "object",
+        "description": "The outer email option distinguishes a hidden key from an authorized SQL NULL.",
         "required": [
           "user_id",
           "username",
+          "role_id",
+          "role_name",
           "adm_status",
-          "allow_sso",
-          "sso_linked",
           "last_updated"
         ],
         "properties": {
@@ -16902,6 +17724,13 @@
             "type": "string",
             "format": "date-time"
           },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role_name": {
+            "type": "string"
+          },
           "sso_linked": {
             "type": "boolean"
           },
@@ -16914,18 +17743,10 @@
           }
         }
       },
-      "UserOrderBy": {
-        "type": "string",
-        "enum": [
-          "username",
-          "last_updated"
-        ]
-      },
       "UserSummaryResponse": {
         "type": "object",
         "required": [
           "total",
-          "allow_sso",
           "disabled"
         ],
         "properties": {

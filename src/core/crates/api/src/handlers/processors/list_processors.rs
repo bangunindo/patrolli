@@ -91,6 +91,8 @@ pub struct ListProcessorResponse {
     params(ListProcessorRequest),
     responses(
         (status = 200, description = "List of processors", body = ResponseData<ListProcessorResponse>),
+        (status = 401, description = "Unauthenticated", body = ResponseError),
+        (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "processors",

@@ -53,6 +53,8 @@ pub struct ListNodesResponse {
     path = "/nodes",
     responses(
         (status = 200, description = "List of cluster nodes", body = ResponseData<ListNodesResponse>),
+        (status = 401, description = "Unauthorized", body = ResponseError),
+        (status = 403, description = "Forbidden", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "nodes",

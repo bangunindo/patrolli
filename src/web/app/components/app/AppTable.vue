@@ -38,7 +38,7 @@ const props = withDefaults(
 		loadingPosition?: TLoadingPosition
 		useAction?: boolean
 		useSelection?: boolean
-		selectionKey?: string
+		selectionKey?: string | ((row: any) => string)
 		entityLabel?: string
 		hidePaginationInfo?: boolean
 		pageSizeOptions?: number[]
@@ -147,15 +147,38 @@ const colspanlength = computed(() => {
 	return total
 })
 
+const getRowSelectionKey = (row: any): string | number | undefined => {
+	if (typeof props.selectionKey === 'function') {
+		return props.selectionKey(row)
+	}
+	if (typeof props.selectionKey === 'string' && props.selectionKey) {
+		return row?.[props.selectionKey]
+	}
+	return undefined
+}
+
+const selectedRowKeys = computed(() => {
+	const keys = new Set<string | number>()
+	const strings = new Set<string>()
+	const currentSelected = Array.isArray(selected.value) ? selected.value : []
+	for (const item of currentSelected) {
+		const key = getRowSelectionKey(item)
+		if (key !== undefined) {
+			keys.add(key)
+		} else {
+			strings.add(JSON.stringify(item))
+		}
+	}
+	return { keys, strings }
+})
+
 const isRowSelected = (row: any) => {
 	if (!props.useSelection) return false
-	const key = props.selectionKey
-	const currentSelected = Array.isArray(selected.value) ? selected.value : []
-	if (!key || row[key] === undefined) {
-		const str = JSON.stringify(row)
-		return currentSelected.some((item) => JSON.stringify(item) === str)
+	const rowKey = getRowSelectionKey(row)
+	if (rowKey === undefined) {
+		return selectedRowKeys.value.strings.has(JSON.stringify(row))
 	}
-	return currentSelected.some((item) => item[key] === row[key])
+	return selectedRowKeys.value.keys.has(rowKey)
 }
 
 const isSelectedAll = computed(() => {
@@ -173,7 +196,6 @@ const headerCheckboxRef = ref<any>(null)
 
 const onToggleSelectAll = (checked?: boolean | 'indeterminate') => {
 	const target = checked === true || (checked === undefined && !isSelectedAll.value)
-	const key = props.selectionKey
 	const currentSelected = Array.isArray(selected.value) ? [...selected.value] : []
 
 	if (target) {
@@ -184,18 +206,25 @@ const onToggleSelectAll = (checked?: boolean | 'indeterminate') => {
 		})
 		selected.value = currentSelected
 	} else {
-		if (key) {
-			const pageKeys = new Set(tableData.value.map((r) => r[key]))
-			selected.value = currentSelected.filter((r) => !pageKeys.has(r[key]))
-		} else {
-			const pageStrings = new Set(tableData.value.map((r) => JSON.stringify(r)))
-			selected.value = currentSelected.filter((r) => !pageStrings.has(JSON.stringify(r)))
-		}
+		const pageKeys = new Set(
+			tableData.value.map((r) => getRowSelectionKey(r)).filter((k) => k !== undefined)
+		)
+		const pageStrings = new Set(
+			tableData.value
+				.filter((r) => getRowSelectionKey(r) === undefined)
+				.map((r) => JSON.stringify(r))
+		)
+		selected.value = currentSelected.filter((r) => {
+			const rowKey = getRowSelectionKey(r)
+			if (rowKey !== undefined) {
+				return !pageKeys.has(rowKey)
+			}
+			return !pageStrings.has(JSON.stringify(r))
+		})
 	}
 }
 
 const onToggleRow = (dt: any, checked: boolean | 'indeterminate') => {
-	const key = props.selectionKey
 	const currentSelected = Array.isArray(selected.value) ? [...selected.value] : []
 
 	if (checked === true) {
@@ -204,8 +233,9 @@ const onToggleRow = (dt: any, checked: boolean | 'indeterminate') => {
 			selected.value = currentSelected
 		}
 	} else {
-		if (key && dt[key] !== undefined) {
-			selected.value = currentSelected.filter((item) => item[key] !== dt[key])
+		const rowKey = getRowSelectionKey(dt)
+		if (rowKey !== undefined) {
+			selected.value = currentSelected.filter((item) => getRowSelectionKey(item) !== rowKey)
 		} else {
 			const str = JSON.stringify(dt)
 			selected.value = currentSelected.filter((item) => JSON.stringify(item) !== str)
@@ -377,7 +407,10 @@ watch(
 							</td>
 						</tr>
 
-						<template v-for="(dt, index) in tableData" :key="dt[selectionKey] || index">
+						<template
+							v-for="(dt, index) in tableData"
+							:key="getRowSelectionKey(dt) ?? index"
+						>
 							<tr
 								class="hover:bg-slate-50/70 dark:hover:bg-muted/40 transition-colors"
 								:class="{

@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { IBaseResponse, TAdmStatus } from '@@/shared/types/api.type'
 import type {
 	CreatePipelineRequest,
 	ListPipelineResponseInner,
@@ -63,6 +64,43 @@ export interface IPipelineCreateForm {
 	assignedHosts: string[]
 	assignedSinks: string[]
 	last_updated?: string
+}
+
+export interface IBulkPipelineUpdateItem {
+	pipeline_id: string
+	adm_status: TAdmStatus
+	cluster_url?: string
+}
+
+export interface IBulkPipelineDeleteItem {
+	pipeline_id: string
+	cluster_url?: string
+}
+
+export interface IBulkPipelineUpdateRequest {
+	items: IBulkPipelineUpdateItem[]
+}
+
+export interface IBulkPipelineDeleteRequest {
+	items: IBulkPipelineDeleteItem[]
+}
+
+export interface IBulkPipelineBffSuccess {
+	pipeline_id: string
+	cluster_url?: string
+}
+
+export interface IBulkPipelineBffFailure {
+	pipeline_id: string
+	cluster_url?: string
+	error: string
+}
+
+export type IBulkPipelineBffResponse = IBaseResponse & {
+	data?: {
+		succeeded: IBulkPipelineBffSuccess[]
+		failed: IBulkPipelineBffFailure[]
+	}
 }
 
 export type {
