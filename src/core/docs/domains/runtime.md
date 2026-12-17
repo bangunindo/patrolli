@@ -35,8 +35,9 @@ Follow [local_run](../../crates/app/src/main.rs) and [Cluster::shutdown](../../c
 Both drain producers before consumers:
 
 1. Stop DNS and lookup background tasks, then monitors and listeners. `Listener::stop`
-   stops intake while workers can still drain. Stop inter-node gRPC before processors:
-   inbound forwarding also feeds the processor channel.
+   stops intake while workers can still drain. Drop the forwarding channel and stop
+   inter-node gRPC before processors: both the bridge returning unforwarded rows
+   and the server receiving peer rows feed the processor channel.
 2. Drop upstream senders. Processors and sinks drain on input disconnect. Close sink
    topics with `AdminChannel::close_all`; `remove_all` deletes disk data.
 3. Bound waits with [Deadline::budget](../../crates/core/src/common/shutdown.rs) from

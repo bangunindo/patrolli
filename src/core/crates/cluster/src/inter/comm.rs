@@ -178,8 +178,6 @@ pub struct InterComm {
     internal_metrics: Arc<InternalMetrics>,
     pub(super) clients: RwLock<FxHashMap<Uuid, InterCommClient>>,
     forward_receiver: Receiver<payload::ForwarderPayload>,
-    /// Where the rows a peer could not be handed go, see [`Self::keep`].
-    processor_sender: SenderChannel<&'static str, payload::ProcessorPayload>,
 }
 
 pub struct CaptureStream {
@@ -247,14 +245,15 @@ impl InterComm {
             internal_metrics: Arc::new(InternalMetrics::default()),
             clients: RwLock::new(FxHashMap::default()),
             forward_receiver,
-            processor_sender,
             conf,
             node_id,
             node_name,
             conf_cache,
             bearer,
         });
-        tokio::spawn(comm.clone().receiver_bridge());
+        // Only the bridge produces processor input. API and metrics handles
+        // can outlive it and must not keep the processor channel connected.
+        tokio::spawn(comm.clone().receiver_bridge(processor_sender));
         Ok(comm)
     }
 
@@ -264,7 +263,11 @@ impl InterComm {
     /// they are annotated again with forwarding off, as a listener does with
     /// `disable_cluster_forwarding`. The caller has already counted them as
     /// dropped or errored, which is about the hand-over, not about this.
-    async fn keep(&self, pl: payload::Payload) {
+    async fn keep(
+        &self,
+        pl: payload::Payload,
+        processor_sender: &SenderChannel<&'static str, payload::ProcessorPayload>,
+    ) {
         let res =
             match item_listener_annotate(&pl, None, &self.conf_cache, Some(self.node_id), true) {
                 Ok(res) => res,
@@ -274,14 +277,17 @@ impl InterComm {
                 }
             };
         for pl in res.for_process {
-            if let Err(e) = self.processor_sender.broadcast(pl).await {
+            if let Err(e) = processor_sender.broadcast(pl).await {
                 charge_dropped(&e, &self.conf_cache);
                 warn!(error = %e, "failed to process an unforwarded payload");
             }
         }
     }
 
-    async fn receiver_bridge(self: Arc<Self>) {
+    async fn receiver_bridge(
+        self: Arc<Self>,
+        processor_sender: SenderChannel<&'static str, payload::ProcessorPayload>,
+    ) {
         loop {
             let n_iter = Instant::now();
             let Ok(payload) = self.forward_receiver.recv_async().await else {
@@ -316,7 +322,7 @@ impl InterComm {
                 self.internal_metrics
                     .total_records_errored
                     .fetch_add(pl_len, Ordering::Relaxed);
-                self.keep(payload.payload).await;
+                self.keep(payload.payload, &processor_sender).await;
                 self.internal_metrics
                     .total_time_spent
                     .fetch_add(n_iter.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -362,7 +368,7 @@ impl InterComm {
                 }
             };
             if !handed_over {
-                self.keep(kept).await;
+                self.keep(kept, &processor_sender).await;
             }
             self.internal_metrics
                 .send_wait_time
@@ -1448,19 +1454,19 @@ mod tests {
             }
 
             forward_tx.send(queued).unwrap();
-            // the bridge books its time on a payload once it is through with it
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while comm
-                    .internal_metrics
-                    .total_time_spent
-                    .load(Ordering::Relaxed)
-                    == 0
-                {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
+            // Shutdown must drain queued rows and disconnect processor input
+            // even while the cluster still holds the InterComm handle.
+            drop(forward_tx);
+            drop(admin);
+            let sent = tokio::time::timeout(Duration::from_secs(5), async {
+                let mut sent = Vec::new();
+                while let Ok(pl) = processor_rx.recv_async().await {
+                    sent.push((pl.processor_id, pl.len()));
                 }
+                sent
             })
             .await
-            .expect("the bridge never finished the payload");
+            .expect("the bridge never released processor input");
             assert_eq!(
                 comm.internal_metrics
                     .total_records_sent
@@ -1468,10 +1474,6 @@ mod tests {
                 0,
                 "{owner:?}: nothing reached the owner"
             );
-            let sent = processor_rx
-                .try_iter()
-                .map(|pl| (pl.processor_id, pl.len()))
-                .collect();
             (sent, processor_id)
         }
 
