@@ -111,13 +111,13 @@ The suite runs from the reusable workflow `.github/workflows/web-e2e.yaml`, call
 | When                                              | `patrolli-core` image under test                              | Effect of a failure                                     |
 | ------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------- |
 | Pull requests that touch `src/web/` or `.github/` | Core of the PR's `src/core` tree (normally the one on `main`) | `ci-ok` fails, the PR cannot merge                      |
-| Pushes to `main`                                  | Core of `main`'s `src/core` tree, published by the same run   | The `main` run fails, and that commit can't be released |
+| Pushes to `main`                                  | New amd64 image or verified image of the same core tree       | The `main` run fails, and that commit can't be released |
 
 It does **not** run for core-only pull requests. Core and web have different owners and core is allowed to break web on `main`; a red `main` blocks nothing except a release of that commit.
 
 ### A. Which core image is used
 
-Pushes to `main` run the `images-*` jobs in `ci.yaml`, which build `src/core` and `src/web` for `linux/amd64` and `linux/arm64` and push them to GHCR only, tagged by the Git tree hash of their directory:
+Upstream pushes to `main` build core, web and docs for `linux/amd64` and `linux/arm64` and push them to GHCR only, tagged by the Git tree hash of their directory:
 
 ```bash
 ghcr.io/bangunindo/patrolli-core:tree-$(git rev-parse HEAD:src/core)
@@ -127,9 +127,9 @@ ghcr.io/bangunindo/patrolli-web:tree-$(git rev-parse HEAD:src/web)
 The tree hash only changes when something under that directory changes, so:
 
 - A push to `main` that does not change an image finds its tag already published and skips building it.
-- On `main`, the e2e waits for the image jobs and pulls the core image they just published.
-- A web-only pull request normally reuses the published image. `prepare-core` verifies the digest's attestation from `ci.yaml` on `main` and checks that the revision recorded in the image has the expected `src/core` tree. All three shards pull that exact digest.
-- If the tag is missing or fails verification, `prepare-core` builds `src/core` once for `linux/amd64`. It imports `buildcache-amd64` only by a verified digest, otherwise it builds cold. The shards load the image from the same run's `patrolli-core-amd64` artifact, without registry write access.
+- When publishing core, `core-amd64` sends the same immutable digest to the Playwright shards and the multi-architecture merge. Tests can start before ARM64 finishes. `ci-ok` waits for tests, lint, web E2E and all required image jobs, including the merge and attestation.
+- Otherwise `prepare-core` looks up the tree tag, verifies the digest's attestation from `ci.yaml` on `main` and checks that the revision recorded in the image has the expected `src/core` tree. All three shards pull that exact digest.
+- If the tag is missing or fails verification, `prepare-core` builds once for `linux/amd64`. Like `core-amd64`, it restores the `core-release` Cargo cache, builds natively and packages the executable using the Dockerfile's `binary` context. Runtime layers come only from a verified `buildcache-amd64` digest or a fresh build. The shards load the same run's `patrolli-core-amd64` artifact, without registry write access.
 
 The GHCR packages must stay **public** so forks can pull without logging in. `tree-*` tags accumulate; clean them up with a retention rule on the package. Release tags reuse the per-arch images of a `tree-*` tag, which GHCR lists as untagged versions, so the rule may delete `tree-*` versions but **must not** delete untagged ones.
 
@@ -140,7 +140,7 @@ The GHCR packages must stay **public** so forks can pull without logging in. `tr
 ### C. What each shard does
 
 1. Sets up the Node version from `package.json` and maps `kc.localtest.me` to `127.0.0.1` in `/etc/hosts`.
-2. Uses the image selected by `prepare-core`, with `PATROLLI_CORE_PULL_POLICY=always` for the published digest or `never` for the local image loaded from the artifact.
+2. Uses `PATROLLI_CORE_PULL_POLICY=always` for a published digest or `never` for the local image loaded from the artifact.
 3. Runs `pnpm install --frozen-lockfile` and `./dev/setup.sh --force`.
 4. Starts the stack, installs Chromium and builds Nuxt in parallel. Only Postgres has a healthcheck, so after `docker compose up -d --wait` the job polls both core `/health` endpoints and the Keycloak realm.
 5. Runs `pnpm test:e2e --workers=2 --shard=<N>/3` with `CONFIG_FILE=dev/.generated/config-web.yaml` and two retries. `E2E_PREBUILT=1` tells Playwright to preview the build from step 4.
