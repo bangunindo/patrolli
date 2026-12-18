@@ -5,8 +5,7 @@
 use crate::error::ApiResultExt;
 use crate::handlers::pipelines::graph::{GraphNodeContent, GraphNodeKind};
 use crate::handlers::pipelines::runtime::load_node_content;
-use crate::handlers::pipelines::{find_canvas, find_pipeline, node_not_found};
-use crate::jwt::AuthUser;
+use crate::handlers::pipelines::{find_canvas, find_viewable_pipeline, node_not_found};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
@@ -14,6 +13,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
+use patrolli::authz::Actor;
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::PipelineNodes;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -78,7 +78,7 @@ pub struct GetPipelineNodeResponse {
 )]
 pub async fn get_pipeline_node(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(actor): Extension<Actor>,
     Path((pipeline_id, canvas_id, node_id)): Path<(Uuid, Uuid, Uuid)>,
     ApiQuery(params): ApiQuery<GetPipelineNodeRequest>,
 ) -> Result<ResponseData<GetPipelineNodeResponse>, ResponseError> {
@@ -93,7 +93,7 @@ pub async fn get_pipeline_node(
         .ctx("start transaction")?;
 
     // check pipeline is visible and owns the canvas and the node
-    find_pipeline(&tx, pipeline_id, auth_user.user_id, false).await?;
+    find_viewable_pipeline(&tx, pipeline_id, &actor).await?;
     find_canvas(&tx, pipeline_id, canvas_id).await?;
     let (sql, values) = DbQuery::select()
         .columns([PipelineNodes::Kind, PipelineNodes::LastUpdated])

@@ -2979,7 +2979,7 @@
           "pipelines"
         ],
         "summary": "List pipelines",
-        "description": "Returns public pipelines and the caller's private ones.",
+        "description": "Returns only pipelines the caller can view. The total excludes inaccessible pipelines.",
         "operationId": "list_pipelines",
         "parameters": [
           {

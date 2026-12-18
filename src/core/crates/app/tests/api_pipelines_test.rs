@@ -187,10 +187,8 @@ async fn create_rejects_invalid_input_and_writes_nothing() {
     assert_eq!(count(&h, "SELECT count(*) FROM pipeline_canvases").await, 0);
 }
 
-/// The list holds public pipelines and the caller's own private ones, never others' private ones.
-/// The name filter, ordering and paging work, and paging does not change the total.
 #[tokio::test]
-async fn list_shows_public_pipelines_and_own_private_ones() {
+async fn list_filters_pipeline_access_before_paging_and_counting() {
     let h = Harness::start().await;
     let alice = h.user("alice").await;
     let bob = h.user("bob").await;
@@ -201,8 +199,14 @@ async fn list_shows_public_pipelines_and_own_private_ones() {
         json!({ "name": "alice public", "visibility": 1 }),
     )
     .await;
-    create(&h, &bob, json!({ "name": "bob private" })).await;
-    create(&h, &bob, json!({ "name": "bob public", "visibility": 1 })).await;
+    let hidden = create(
+        &h,
+        &bob,
+        json!({ "name": "aa hidden public", "visibility": 1 }),
+    )
+    .await;
+    let invited = create(&h, &bob, json!({ "name": "bob public" })).await;
+    invite(&h, &invited, &alice, "viewer").await;
 
     let all = list(&h, &alice, "").await;
     assert_eq!(all["total"], 3);
@@ -213,7 +217,14 @@ async fn list_shows_public_pipelines_and_own_private_ones() {
     assert!(first.get("canvases").is_none(), "list rows carry no detail");
 
     let all = list(&h, &bob, "").await;
-    assert_eq!(names(&all), ["alice public", "bob private", "bob public"]);
+    assert_eq!(all["total"], 2);
+    assert_eq!(names(&all), ["aa hidden public", "bob public"]);
+    let admin = h.user_with_role("admin", "admin").await;
+    assert_eq!(list(&h, &admin, "").await["total"], 4);
+    assert_eq!(
+        list(&h, &admin, "limit=1").await["pipelines"][0]["pipeline_id"],
+        hidden["pipeline_id"]
+    );
 
     // name filter is a case-insensitive substring match
     let filtered = list(&h, &alice, "name=PUB").await;
@@ -238,10 +249,20 @@ async fn list_shows_public_pipelines_and_own_private_ones() {
     assert_eq!(names(&page), ["alice public"]);
 }
 
-/// Someone else's private pipeline answers 404, as if it did not exist.
-/// Someone else's public pipeline can be read as usual.
+async fn invite(h: &Harness, pipeline: &Value, user: &TestUser, role: &str) {
+    let pipeline_id: Uuid = pipeline["pipeline_id"].as_str().unwrap().parse().unwrap();
+    let client = h.pool.get().await.unwrap();
+    client
+        .execute(
+            "INSERT INTO pipeline_user_roles (pipeline_id, user_id, role) VALUES ($1, $2, $3)",
+            &[&pipeline_id, &user.user_id, &role],
+        )
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
-async fn private_pipelines_are_hidden_from_other_users() {
+async fn pipeline_details_require_ownership_an_invitation_or_view_all() {
     let h = Harness::start().await;
     let alice = h.user("alice").await;
     let bob = h.user("bob").await;
@@ -254,6 +275,8 @@ async fn private_pipelines_are_hidden_from_other_users() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["error"]["title"], "Pipeline not found");
 
+    assert_eq!(get(&h, &alice, public_id).await.0, StatusCode::NOT_FOUND);
+    invite(&h, &public, &alice, "editor").await;
     let (status, body) = get(&h, &alice, public_id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"], public);
@@ -296,10 +319,8 @@ async fn only_the_owner_can_delete_a_pipeline() {
     assert_eq!(count(&h, "SELECT count(*) FROM pipeline_canvases").await, 0);
 }
 
-/// Deleting the owner leaves the pipeline public with no owner.
-/// Such a pipeline can be read and deleted by anyone.
 #[tokio::test]
-async fn deleting_the_owner_makes_the_pipeline_public_and_deletable_by_anyone() {
+async fn unowned_pipeline_is_hidden_from_uninvited_readers() {
     let h = Harness::start().await;
     let alice = h.user("alice").await;
     let bob = h.user("bob").await;
@@ -315,14 +336,11 @@ async fn deleting_the_owner_makes_the_pipeline_public_and_deletable_by_anyone() 
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    let (status, body) = get(&h, &bob, id).await;
+    assert_eq!(get(&h, &bob, id).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(list(&h, &bob, "").await["total"], 0);
+    let (status, body) = get(&h, &admin, id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["data"]["visibility"], 1);
     assert_eq!(body["data"]["owner_user_id"], Value::Null);
-    assert_eq!(names(&list(&h, &bob, "").await), ["alice private"]);
-
-    let (status, _) = delete(&h, &bob, id).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
 /// A deleted host or sink drops out of the pipeline's host_ids / sink_ids.
@@ -707,7 +725,6 @@ async fn new_canvas_has_an_empty_graph() {
 }
 
 /// A graph holds only its own canvas, even when another canvas has content.
-/// Anyone can read a public pipeline's graph.
 #[tokio::test]
 async fn graph_is_scoped_to_its_canvas() {
     let h = Harness::start().await;
@@ -724,9 +741,22 @@ async fn graph_is_scoped_to_its_canvas() {
         json!({ "nodes": [], "relations": [] })
     );
 
-    let (status, body) = get_graph(&h, &alice, &graph_path(&with_content)).await;
+    let graph = graph_path(&with_content);
+    let node = node_path(&with_content, &json!(seeded.source_node));
+    assert_eq!(get_graph(&h, &alice, &graph).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(h.request(Method::GET, &node, &alice)).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    invite(&h, &with_content, &alice, "viewer").await;
+    let (status, body) = get_graph(&h, &alice, &graph).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["graph"], seeded.expected);
+    assert_eq!(
+        send(h.request(Method::GET, &node, &alice)).await.0,
+        StatusCode::OK
+    );
 }
 
 /// The graph is 404 when the pipeline is unknown or hidden, or the canvas is not the pipeline's.
@@ -738,7 +768,8 @@ async fn graph_not_found_cases() {
     let bob = h.user("bob").await;
     let alice_a = create(&h, &alice, json!({ "name": "a" })).await;
     let alice_b = create(&h, &alice, json!({ "name": "b" })).await;
-    let bob_public = create(&h, &bob, json!({ "name": "c", "visibility": 1 })).await;
+    let bob_shared = create(&h, &bob, json!({ "name": "c" })).await;
+    invite(&h, &bob_shared, &alice, "viewer").await;
     let id = |p: &Value| p["pipeline_id"].as_str().unwrap().to_string();
     let canvas = |p: &Value| p["canvases"][0]["canvas_id"].as_str().unwrap().to_string();
     let path = |p: String, c: String| format!("{PATH}/{p}/canvases/{c}/graph");
@@ -770,15 +801,15 @@ async fn graph_not_found_cases() {
             "Canvas not found",
         ),
         (
-            "own canvas under a public pipeline",
+            "own canvas under a shared pipeline",
             &alice,
-            path(id(&bob_public), canvas(&alice_a)),
+            path(id(&bob_shared), canvas(&alice_a)),
             "Canvas not found",
         ),
         (
-            "public canvas under an own pipeline",
+            "shared canvas under an own pipeline",
             &alice,
-            path(id(&alice_a), canvas(&bob_public)),
+            path(id(&alice_a), canvas(&bob_shared)),
             "Canvas not found",
         ),
     ] {
@@ -2558,8 +2589,18 @@ async fn put_pipeline(
     changes: Value,
 ) -> (StatusCode, Value) {
     let id = pipeline["pipeline_id"].as_str().unwrap();
-    let (_, read) = get(h, user, id).await;
-    let read = &read["data"];
+    let (status, read) = get(h, user, id).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    put_pipeline_from_snapshot(h, user, &read["data"], changes).await
+}
+
+async fn put_pipeline_from_snapshot(
+    h: &Harness,
+    user: &TestUser,
+    read: &Value,
+    changes: Value,
+) -> (StatusCode, Value) {
+    let id = read["pipeline_id"].as_str().unwrap();
     let mut body = json!({
         "last_updated": read["last_updated"], "name": read["name"], "visibility": read["visibility"],
         "adm_status": read["adm_status"], "host_ids": read["host_ids"], "sink_ids": read["sink_ids"],
@@ -2674,7 +2715,7 @@ async fn disable_and_enable_toggle_the_gate_row() {
     assert_eq!(runtime_rows(&h).await, enabled);
 }
 
-/// Anyone may edit a public pipeline, but only its owner may change who sees it.
+/// Legacy writes allow anyone to edit a public pipeline, but only its owner can change visibility.
 /// A pipeline without an owner stays public.
 #[tokio::test]
 async fn only_the_owner_changes_visibility() {
@@ -2683,13 +2724,16 @@ async fn only_the_owner_changes_visibility() {
     let bob = h.user("bob").await;
     let public = create(&h, &alice, json!({ "name": "public", "visibility": 1 })).await;
 
-    let (status, body) = put_pipeline(&h, &bob, &public, json!({ "name": "by bob" })).await;
+    let (status, body) =
+        put_pipeline_from_snapshot(&h, &bob, &public, json!({ "name": "by bob" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) = put_pipeline(&h, &bob, &public, json!({ "visibility": 0 })).await;
+    let (status, body) =
+        put_pipeline_from_snapshot(&h, &bob, &body["data"], json!({ "visibility": 0 })).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["title"], "Not the owner");
     let (status, body) = put_pipeline(&h, &alice, &public, json!({ "visibility": 0 })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let mut orphan = body["data"].clone();
     let id = public["pipeline_id"].as_str().unwrap();
     assert_eq!(get(&h, &bob, id).await.0, StatusCode::NOT_FOUND);
 
@@ -2702,9 +2746,12 @@ async fn only_the_owner_changes_visibility() {
         ),
     )
     .await;
-    let (status, _) = put_pipeline(&h, &bob, &public, json!({ "visibility": 0 })).await;
+    orphan["visibility"] = json!(1);
+    let (status, _) =
+        put_pipeline_from_snapshot(&h, &bob, &orphan, json!({ "visibility": 0 })).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = put_pipeline(&h, &bob, &public, json!({ "name": "anonymous" })).await;
+    let (status, _) =
+        put_pipeline_from_snapshot(&h, &bob, &orphan, json!({ "name": "anonymous" })).await;
     assert_eq!(status, StatusCode::OK);
 }
 

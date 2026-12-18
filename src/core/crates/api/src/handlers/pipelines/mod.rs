@@ -30,9 +30,11 @@ use crate::response::ResponseError;
 use axum::http::StatusCode;
 use chrono::{DateTime, SubsecRound, Utc};
 use deadpool_postgres::GenericClient;
+use patrolli::authz::{Action, Actor, PipelineAccess, Resource};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{
-    AdmStatus, PipelineCanvases, PipelineHosts, PipelineSinks, Pipelines, Visibility,
+    AdmStatus, PipelineCanvases, PipelineHosts, PipelineSinks, PipelineUserRoles, Pipelines,
+    Visibility,
 };
 use sea_query::{
     Cond, Expr, ExprTrait, IntoColumnRef, IntoTableRef, LockType, Order, PostgresQueryBuilder,
@@ -148,7 +150,38 @@ pub struct PipelineDetail {
     pub canvases: Vec<PipelineCanvas>,
 }
 
-/// Public pipelines, plus the private ones `user_id` owns.
+fn viewable_pipelines(actor: &Actor) -> Cond {
+    let unrelated_pipeline = Resource::Pipeline(PipelineAccess {
+        owner_user_id: None,
+        invitation: None,
+    });
+    if actor.allows(Action::PipelinesView, unrelated_pipeline) {
+        return Cond::all();
+    }
+
+    let invitations = DbQuery::select()
+        .column(PipelineUserRoles::PipelineId)
+        .from(PipelineUserRoles::Table)
+        .and_where(Expr::col(PipelineUserRoles::UserId).eq(actor.user_id()))
+        .and_where(
+            Expr::col((PipelineUserRoles::Table, PipelineUserRoles::PipelineId))
+                .equals((Pipelines::Table, Pipelines::PipelineId)),
+        )
+        .take();
+
+    Cond::any()
+        .add(Expr::col(Pipelines::OwnerUserId).eq(actor.user_id()))
+        .add(Expr::exists(invitations))
+}
+
+async fn find_viewable_pipeline(
+    client: &impl GenericClient,
+    pipeline_id: Uuid,
+    actor: &Actor,
+) -> Result<ManagedPipeline, ResponseError> {
+    query_pipeline(client, pipeline_id, viewable_pipelines(actor), false).await
+}
+
 fn visible_to(user_id: Uuid) -> Cond {
     Cond::any()
         .add(Expr::col(Pipelines::Visibility).eq(Visibility::Public as i16))
@@ -163,12 +196,21 @@ async fn find_pipeline(
     user_id: Uuid,
     lock: bool,
 ) -> Result<ManagedPipeline, ResponseError> {
+    query_pipeline(client, pipeline_id, visible_to(user_id), lock).await
+}
+
+async fn query_pipeline(
+    client: &impl GenericClient,
+    pipeline_id: Uuid,
+    condition: Cond,
+    lock: bool,
+) -> Result<ManagedPipeline, ResponseError> {
     let mut query = DbQuery::select();
     query
         .columns(PIPELINE_COLUMNS)
         .from(Pipelines::Table)
         .and_where(Expr::col(Pipelines::PipelineId).eq(pipeline_id))
-        .cond_where(visible_to(user_id));
+        .cond_where(condition);
     if lock {
         query.lock(LockType::Update);
     }
