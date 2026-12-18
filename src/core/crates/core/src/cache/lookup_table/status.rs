@@ -10,10 +10,8 @@
 //!
 //! Layered like `cluster::inter::item_stats`: [`local_status`] reads the registry
 //! and owns the clock, [`merge_local`] holds the rules so they can be tested
-//! against a hand-built `Vec`. Everything maps an already-taken [`TableStatus`];
-//! nothing here takes a lock. It lives under `lookup_table` so it can read
-//! `LoadState`'s private fields — anywhere else `checked_elapsed` would cost a
-//! second lock acquisition per table.
+//! against a hand-built `Vec`. The full report maps an already-taken [`TableStatus`].
+//! [`Table::summary`] reads only the live gauges needed for a table listing.
 
 use super::schema::{ColumnIdx, KeyPlan, Schema};
 use super::{LookupTable, Meta, Table, TableKind, TableStatus};
@@ -91,6 +89,47 @@ impl TableHealth {
             Self::NeverPopulated => 2,
             Self::Degraded => 3,
             Self::Failed => 4,
+        }
+    }
+}
+
+/// A table's serving index and occupancy, without schema or counter snapshots.
+pub struct TableSummary {
+    pub is_prefix: bool,
+    pub health: TableHealth,
+    pub rows: usize,
+    pub index_entries: usize,
+    pub max_rows: Option<usize>,
+}
+
+impl Table {
+    pub fn summary(&self) -> TableSummary {
+        match self {
+            Table::Immutable(t) => {
+                // Pair the last load result with the generation actually serving reads.
+                let load = t.load.lock();
+                let data = t.data();
+                let rows = data.rows();
+                let failed = load.last_error.as_ref().map(|_| load.generation);
+                TableSummary {
+                    is_prefix: data.key_plan().is_prefix(),
+                    health: health_of(rows, 0, failed),
+                    rows,
+                    index_entries: data.index_entries(),
+                    max_rows: None,
+                }
+            }
+            Table::Mutable(t) => {
+                let rows = t.table.len();
+                let max_rows = t.table.max_rows();
+                TableSummary {
+                    is_prefix: t.table.key_plan().is_prefix(),
+                    health: health_of(rows, max_rows, None),
+                    rows,
+                    index_entries: rows,
+                    max_rows: Some(max_rows),
+                }
+            }
         }
     }
 }
@@ -454,7 +493,11 @@ pub fn map_table(
         id: status.id,
         name: status.name.clone(),
         kind: status.kind,
-        health: health_of(status),
+        health: health_of(
+            status.rows,
+            status.max_rows,
+            status.last_error.as_ref().map(|_| status.generation),
+        ),
         created_at: local_of(status.created_at),
         rows: status.rows as u64,
         index_entries: status.index_entries as u64,
@@ -475,26 +518,19 @@ pub fn map_table(
 
 /// The health rules, in priority order: the most actionable fact wins, so an
 /// error string beats an empty table — the error explains the emptiness.
-fn health_of(status: &TableStatus) -> TableHealth {
-    match status.kind {
+fn health_of(rows: usize, max_rows: usize, failed_generation: Option<u64>) -> TableHealth {
+    match failed_generation {
         // `generation == 0` separates "never served anything" from "still
         // serving the last good generation".
-        TableKind::Immutable if status.last_error.is_some() => {
-            if status.generation == 0 {
-                TableHealth::Failed
-            } else {
-                TableHealth::Degraded
-            }
-        }
+        Some(0) => TableHealth::Failed,
+        Some(_) => TableHealth::Degraded,
         // Current occupancy, not the cumulative `rejected` counter: one
         // transient overflow must not latch this table `Degraded` for good.
-        TableKind::Mutable if status.max_rows > 0 && status.rows >= status.max_rows => {
-            TableHealth::Degraded
-        }
+        None if max_rows > 0 && rows >= max_rows => TableHealth::Degraded,
         // Keyed on rows, not `generation`: a load that *succeeded* against an
         // empty or wholly rejected file would otherwise read `Ready`.
-        _ if status.rows == 0 => TableHealth::NeverPopulated,
-        _ => TableHealth::Ready,
+        None if rows == 0 => TableHealth::NeverPopulated,
+        None => TableHealth::Ready,
     }
 }
 

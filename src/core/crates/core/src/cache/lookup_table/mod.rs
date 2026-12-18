@@ -876,6 +876,11 @@ impl LookupTable {
         self.registry.store(Arc::new(FxHashMap::default()));
     }
 
+    /// Pin one registry generation for callers that may stop scanning early.
+    pub fn snapshot(&self) -> Arc<FxHashMap<Uuid, Table>> {
+        self.registry.load_full()
+    }
+
     pub fn tables(&self) -> Vec<Table> {
         self.registry.load().values().cloned().collect()
     }

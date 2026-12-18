@@ -15,6 +15,40 @@ fn context() -> Context {
 }
 
 #[test]
+fn lookup_list_charges_escaped_names_separators_and_envelope() -> Result<()> {
+    let mut ctx = context();
+    for i in 0..4 {
+        let table = serde_json::from_value(json!({
+            "id": Uuid::now_v7(), "name": format!("tenant \"{i}\"\\west"),
+            "source": {"type":"processor","columns":[{"name":"tenant"}],"max_rows":100},
+            "key": {"type":"hash","key_columns":["tenant"]}
+        }))?;
+        ctx.cache.lookup_table.insert(&table)?;
+    }
+    let list = |ctx: &Context| {
+        dispatch(
+            ctx,
+            Command::Lookup(Lookup::List),
+            Instant::now() + ctx.cfg.request_timeout,
+        )
+    };
+    let reply = list(&ctx)?;
+    let rows = reply.data.as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows.is_sorted_by_key(|r| r["id"].as_str().unwrap()));
+    assert_eq!(rows[0]["health"], "never_populated");
+    assert_eq!(rows[0]["max_rows"], 100);
+
+    ctx.cfg.max_response_bytes = serde_json::to_vec(&reply)?.len();
+    assert_eq!(list(&ctx)?.code, 0);
+    ctx.cfg.max_response_bytes -= 1;
+    let over = list(&ctx)?;
+    assert_eq!(over.code, 7);
+    assert!(over.data.is_null());
+    Ok(())
+}
+
+#[test]
 fn summary_respects_the_deadline_while_reload_holds_a_cache_lock() {
     let ctx = context();
     let _write_lock = ctx.cache.host.write();
@@ -68,7 +102,10 @@ async fn failed_key_edits_keep_the_serving_prefix_and_row() -> Result<()> {
     table.key = serde_json::from_value(json!({"type":"hash","key_columns":["missing"]}))?;
     ctx.cache.lookup_table.upsert(&table)?;
     cache::lookup_table::loader::check_once(&ctx.cache).await;
-    assert_eq!(run(Lookup::List)?.data[0]["index"], "prefix");
+    let list = run(Lookup::List)?;
+    assert_eq!(list.data[0]["index"], "prefix");
+    assert_eq!(list.data[0]["health"], "degraded");
+    assert_eq!(list.data[0]["max_rows"], serde_json::Value::Null);
     Ok(())
 }
 

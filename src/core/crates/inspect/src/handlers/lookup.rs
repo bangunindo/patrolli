@@ -14,8 +14,9 @@ use cache::lookup_table::{
 };
 use config::lookup_table::Source;
 use patrolli::{common, payload::F64Num};
+use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, net::IpAddr};
+use std::{collections::BTreeMap, io::Write as _, net::IpAddr};
 use uuid::Uuid;
 
 fn source(t: &Table) -> &'static str {
@@ -26,22 +27,56 @@ fn source(t: &Table) -> &'static str {
     }
 }
 
-fn status(t: &Table) -> status::LookupTableStatus {
-    status::map_table(common::now().fixed_offset(), t.meta(), &t.status())
+#[derive(Serialize)]
+struct Summary<'a> {
+    id: Uuid,
+    name: &'a str,
+    source: &'static str,
+    index: &'static str,
+    health: status::TableHealth,
+    rows: usize,
+    index_entries: usize,
+    max_rows: Option<usize>,
 }
 
-fn summary(t: &Table) -> Value {
-    let s = status(t);
-    json!({
-        "id": s.id, "name": s.name, "source": source(t),
-        "index": if matches!(s.schema.key, status::KeyInfo::Prefix(_)) { "prefix" } else { "hash" },
-        "health": s.health, "rows": s.rows, "index_entries": s.index_entries,
-        "max_rows": s.capacity.map(|c| c.max_rows),
-    })
+fn list(ctx: &Context, deadline: Instant) -> Result<Response> {
+    // Charge the envelope and brackets once, then each comma and escaped row.
+    let mut budget = Limited(std::io::sink(), ctx.cfg.max_response_bytes);
+    serde_json::to_writer(&mut budget, &Response::ok(json!([])))?;
+    let tables = ctx.cache.lookup_table.snapshot();
+    let mut rows = Vec::new();
+    for t in tables.values() {
+        if Instant::now() >= deadline {
+            return Ok(Response::error(7, "table list timed out"));
+        }
+        let s = t.summary();
+        let row = Summary {
+            id: t.id(),
+            name: &t.meta().name,
+            source: source(t),
+            index: if s.is_prefix { "prefix" } else { "hash" },
+            health: s.health,
+            rows: s.rows,
+            index_entries: s.index_entries,
+            max_rows: s.max_rows,
+        };
+        if (!rows.is_empty() && budget.write_all(b",").is_err())
+            || serde_json::to_writer(&mut budget, &row).is_err()
+        {
+            return Ok(Response::error(7, "response exceeds byte limit"));
+        }
+        rows.push(row);
+    }
+    rows.sort_unstable_by_key(|row| row.id);
+    Ok(Response::ok(serde_json::to_value(rows)?))
 }
 
 fn describe(t: &Table) -> Value {
-    let mut v = json!(status(t));
+    let mut v = json!(status::map_table(
+        common::now().fixed_offset(),
+        t.meta(),
+        &t.status()
+    ));
     v["source"] = json!(source(t));
     v["settings"] = match &t.meta().config.source {
         Source::File(f) => json!({
@@ -57,18 +92,7 @@ fn describe(t: &Table) -> Value {
 pub fn handle(ctx: &Context, action: Lookup, deadline: Instant) -> Result<Response> {
     let registry = &ctx.cache.lookup_table;
     let name = match &action {
-        Lookup::List => {
-            let mut tables = registry.tables();
-            tables.sort_by_key(Table::id);
-            let mut rows = Vec::new();
-            for t in &tables {
-                if Instant::now() >= deadline {
-                    return Ok(Response::error(7, "table list timed out"));
-                }
-                rows.push(summary(t));
-            }
-            return Ok(Response::ok(Value::Array(rows)));
-        }
+        Lookup::List => return list(ctx, deadline),
         Lookup::Describe { table } | Lookup::Get { table, .. } => table,
     };
     let table = if let Ok(id) = name.parse::<Uuid>()

@@ -11,7 +11,7 @@ use patrolli::{
 use patrolli_cluster::NodeState;
 use std::{
     fs,
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt, chown},
     path::PathBuf,
     sync::Arc,
@@ -226,20 +226,6 @@ async fn serve(
         .max(std::time::Duration::from_millis(50));
     timeout(remaining, stream.write_all(&bytes)).await??;
     Ok(())
-}
-
-struct Limited<'a>(&'a mut Vec<u8>, usize);
-impl Write for Limited<'_> {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        if b.len() > self.1 - self.0.len() {
-            return Err(ErrorKind::WriteZero.into());
-        }
-        self.0.extend_from_slice(b);
-        Ok(b.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 #[cfg(test)]

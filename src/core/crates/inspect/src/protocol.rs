@@ -110,6 +110,24 @@ impl Response {
     }
 }
 
+/// Cap serialized bytes, either counting into a sink or writing the final frame.
+pub struct Limited<W>(pub W, pub usize);
+
+impl<W: io::Write> io::Write for Limited<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.1 {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let written = self.0.write(bytes)?;
+        self.1 -= written;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
 pub async fn read_frame<T: DeserializeOwned>(
     reader: impl AsyncRead + Unpin,
     limit: usize,
