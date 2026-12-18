@@ -3,12 +3,28 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.17
+ * OpenAPI spec version: 0.1.0-beta.19
  */
-import { ResponseDataListNodesResponse } from './patrolliAPI.schemas.type.ts'
+import * as zod from 'zod'
+
+import {
+	ResponseDataListNodesResponse,
+	ResponseDataVecNodeLink
+} from './patrolliAPI.schemas.type.ts'
 
 /**
  * Returns information about every node registered in the cluster
  * @summary List all cluster nodes
  */
 export const ListNodesResponse = ResponseDataListNodesResponse
+
+/**
+ * Link observations are trustworthy only while the source node is active
+ * and its heartbeat is recent. An empty list can also mean no links exist.
+ * @summary List the outgoing links last observed by a node.
+ */
+export const GetNodeLinksParams = zod.object({
+	id: zod.uuid().describe('Source node UUID')
+})
+
+export const GetNodeLinksResponse = ResponseDataVecNodeLink

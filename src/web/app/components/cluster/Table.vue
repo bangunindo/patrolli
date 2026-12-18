@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script setup lang="ts">
 import { formatUtcDate } from '@/app/helpers/date.helper'
 import AppTable from '@/components/app/AppTable.vue'
+import ModalLinkStatus from '@/components/cluster/ModalLinkStatus.vue'
 import { buildRouteWithCluster } from '@/composables/useClusterUrlSync'
 import { useClusterStore } from '@/stores/cluster.store'
 import { onMounted } from 'vue'
@@ -19,6 +20,10 @@ const headerTable = [
 	{
 		key: 'name',
 		title: 'Node Name'
+	},
+	{
+		key: 'link_status',
+		title: 'Link Status'
 	},
 	{
 		key: 'host_count',
@@ -81,6 +86,25 @@ const getStatusColor = (status: string) => {
 			:use-selection="false"
 			:use-action="false"
 		>
+			<template #col.link_status="prop">
+				<UiButton
+					variant="link"
+					size="sm"
+					class="h-auto p-0 text-primary gap-1 font-normal"
+					:disabled="
+						prop.data.op_status === 'inactive' ||
+						prop.data.op_status === 'initializing' ||
+						prop.data.op_status === 'standby'
+					"
+					@click="clusterStore.toggleModalLinkHealth(prop.data.node_id)"
+				>
+					<span>
+						{{ prop.data.peer_node_ok_count || 0 }} Success ·
+						{{ prop.data.peer_node_warning_count || 0 }} Warning ·
+						{{ prop.data.peer_node_fail_count || 0 }} Fail
+					</span>
+				</UiButton>
+			</template>
 			<template #col.op_status="prop">
 				<div class="flex flex-row flex-wrap gap-2 items-center justify-center">
 					<div
@@ -117,6 +141,13 @@ const getStatusColor = (status: string) => {
 				{{ formatUtcDate(prop.data.last_heartbeat) }}
 			</template>
 		</AppTable>
+
+		<ModalLinkStatus
+			v-if="clusterStore.modalLinkHealthShow && clusterStore.selectedNodeId"
+			:show-modal="clusterStore.modalLinkHealthShow"
+			:node-id="clusterStore.selectedNodeId"
+			@update:showModal="clusterStore.toggleModalLinkHealth(null)"
+		/>
 	</div>
 </template>
 

@@ -99,6 +99,7 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 					type: 'listener',
 					config: {
 						expect_every: null,
+						ip_stats: null,
 						match_strategy: {
 							method: 'source_ips',
 							config: ['192.168.1.1', '10.0.0.1']
@@ -134,6 +135,7 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 					type: 'listener',
 					config: {
 						expect_every: null,
+						ip_stats: null,
 						match_strategy: {
 							method: 'none'
 						},
@@ -204,6 +206,7 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 				type: 'listener',
 				config: {
 					expect_every: null,
+					ip_stats: null,
 					match_strategy: {
 						method: 'none'
 					},
