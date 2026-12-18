@@ -44,12 +44,16 @@ async fn inspect_running_daemon() -> Result<()> {
         "network,country\n10.0.0.0/8,wide\n10.2.0.0/16,specific\n2001:db8::/32,doc\n",
     )?;
     let hash_csv = dir.path().join("owners.csv");
-    std::fs::write(&hash_csv, "tenant,hostname,owner\nwest,edge,ops\n")?;
+    std::fs::write(
+        &hash_csv,
+        "tenant,hostname,owner,score,upper,lower,empty,finite\nwest,edge,ops,NaN,inf,-inf,,1.5\n",
+    )?;
     let [table, owners, host] = [(); 3].map(|_| Uuid::now_v7());
     let cfg = format!(
         r#"global:
   inspect:
     socket: {}
+    max_request_bytes: 256
   mib:
     disabled: true
   logger:
@@ -74,7 +78,10 @@ lookup_tables:
       type: file
       location: {{type: file_system}}
       paths: [{}]
-      format: {{type: csv, has_headers: true}}
+      format:
+        type: csv
+        has_headers: true
+        type_cast: {{score: double, upper: double, lower: double, empty: double, finite: double}}
     key: {{type: hash, key_columns: [tenant, hostname]}}
 "#,
         socket.display(),
@@ -115,7 +122,33 @@ lookup_tables:
         0,
     )
     .await;
-    assert_eq!(hit["data"]["row"]["owner"], "ops");
+    assert_eq!(
+        hit["data"]["row"],
+        serde_json::json!({
+            "tenant": "west", "hostname": "edge", "owner": "ops",
+            "score": "NaN", "upper": "Infinity", "lower": "-Infinity",
+            "empty": null, "finite": 1.5,
+        })
+    );
+    // JSON escaping makes the second request larger than a typical socket
+    // buffer, so the daemon can reject it while the client is still writing.
+    for value in ["x".repeat(300), "\x01".repeat(65536)] {
+        let key = format!("hostname={value}");
+        let response = run(
+            &[
+                "lookup",
+                "get",
+                "owners",
+                "--key",
+                &key,
+                "--key",
+                "tenant=west",
+            ],
+            7,
+        )
+        .await;
+        assert_eq!(response["error"], "request exceeds byte limit");
+    }
     run(&["lookup", "get", "owners", "--key", "hostname=edge"], 2).await;
     run(
         &[
@@ -162,21 +195,23 @@ lookup_tables:
     );
     run(&["lookup", "get", "missing"], 4).await;
     run(&["lookup", "get", "geo", "--prefix", "10.2.3.4/8"], 2).await;
+    let renamed = Uuid::now_v7().to_string();
     daemon
         .reload(
-            &cfg.replace("name: geo", "name: renamed"),
+            &cfg.replace("name: geo", &format!("name: {renamed}")),
             "configuration reload complete",
         )
         .await;
     run(&["lookup", "describe", "geo"], 4).await;
-    run(&["lookup", "describe", "renamed"], 0).await;
+    let details = run(&["lookup", "describe", &renamed], 0).await;
+    assert_eq!(details["data"]["id"], table.to_string());
     daemon
         .reload(
             &cfg.replace("inspect.sock", "other.sock"),
             "configuration reload rejected",
         )
         .await;
-    run(&["lookup", "describe", "renamed"], 0).await;
+    run(&["lookup", "describe", &renamed], 0).await;
     let mut incompatible = UnixStream::connect(&socket).await?;
     incompatible
         .write_all(b"{\"version\":42,\"command\":\"status\"}\n")

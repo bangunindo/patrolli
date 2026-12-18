@@ -177,11 +177,11 @@ async fn serve(
         {
             Response::error(5, "permission denied")
         } else {
-            match frame(&mut stream, cfg.max_request_bytes)
-                .await
-                .and_then(|bytes| Ok(serde_json::from_slice::<Request>(&bytes)?))
-            {
-                Err(_) => Response::error(2, "invalid or oversized request"),
+            match read_frame::<Request>(&mut stream, cfg.max_request_bytes).await {
+                Err(e) if e.kind() == ErrorKind::FileTooLarge => {
+                    Response::error(7, "request exceeds byte limit")
+                }
+                Err(_) => Response::error(2, "invalid request"),
                 Ok(r) if r.version != VERSION => Response::error(9, "unsupported protocol version"),
                 Ok(r) => {
                     label = r.command.label();

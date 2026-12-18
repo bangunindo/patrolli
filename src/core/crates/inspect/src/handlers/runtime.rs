@@ -66,7 +66,7 @@ pub fn channels() -> Value {
                 "stage": stage,
                 "topic": topic,
                 "kind": format!("{:?}", c.kind),
-                "length": c.length,
+                "length": c.queue_length(),
                 "capacity": c.capacity,
                 "snapshot_age_ms": age,
             }));

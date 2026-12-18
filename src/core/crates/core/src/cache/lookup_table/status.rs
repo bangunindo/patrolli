@@ -261,9 +261,7 @@ pub struct PrefixKeyInfo {
     /// an unresolved schema reports.
     #[schema(value_type = Vec<String>)]
     pub partition_columns: Vec<SmolStr>,
-    /// The CIDR column. The one part of a key taken from config rather than
-    /// resolved data: it never appears in [`TableSchema::columns`], so there is
-    /// no runtime name.
+    /// The CIDR column consumed by the index, absent from [`TableSchema::columns`].
     pub prefix_column: String,
 }
 
@@ -461,7 +459,7 @@ pub fn map_table(
         rows: status.rows as u64,
         index_entries: status.index_entries as u64,
         pooled_strings: status.pooled_strings as u64,
-        schema: schema_of(&status.schema, &status.key_plan, &meta.config.key),
+        schema: schema_of(&status.schema, &status.key_plan),
         usage: Usage::sum(&processors),
         processors,
         load: match status.kind {
@@ -545,7 +543,7 @@ fn capacity_status(meta: &Meta, status: &TableStatus) -> CapacityStatus {
     }
 }
 
-fn schema_of(schema: &Schema, plan: &KeyPlan, key: &cfg::Key) -> TableSchema {
+fn schema_of(schema: &Schema, plan: &KeyPlan) -> TableSchema {
     let key_columns = key_indices(plan);
     let columns = schema
         .names()
@@ -560,7 +558,7 @@ fn schema_of(schema: &Schema, plan: &KeyPlan, key: &cfg::Key) -> TableSchema {
         .collect();
     TableSchema {
         columns,
-        key: key_of(schema, plan, key),
+        key: key_of(schema, plan),
     }
 }
 
@@ -572,19 +570,14 @@ fn key_indices(plan: &KeyPlan) -> &[ColumnIdx] {
     }
 }
 
-fn key_of(schema: &Schema, plan: &KeyPlan, key: &cfg::Key) -> KeyInfo {
+fn key_of(schema: &Schema, plan: &KeyPlan) -> KeyInfo {
     match plan {
         KeyPlan::Hash { columns } => KeyInfo::Hash(HashKeyInfo {
             columns: names_of(schema, columns),
         }),
         KeyPlan::Prefix { partition } => KeyInfo::Prefix(PrefixKeyInfo {
             partition_columns: names_of(schema, partition),
-            prefix_column: match key {
-                cfg::Key::Prefix(prefix) => prefix.prefix_column.clone(),
-                // Unreachable: a prefix plan is only built from a prefix key.
-                // Defaulted, not panicked: a panic is fatal (`common::panic`).
-                cfg::Key::Hash(_) => String::new(),
-            },
+            prefix_column: schema.prefix_column().unwrap_or_default().to_owned(),
         }),
     }
 }
@@ -1072,10 +1065,7 @@ mod tests {
             panic!("expected a prefix key");
         };
         assert_eq!(prefix.partition_columns, [SmolStr::new("zone")]);
-        assert_eq!(
-            prefix.prefix_column, "network",
-            "the only place the prefix column's name survives is the config"
-        );
+        assert_eq!(prefix.prefix_column, "network");
         // the tag is spelled as the config's
         let json = serde_json::to_value(KeyInfo::Prefix(prefix)).unwrap();
         assert_eq!(json["type"], "prefix");

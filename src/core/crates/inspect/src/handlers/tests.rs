@@ -23,6 +23,56 @@ fn summary_respects_the_deadline_while_reload_holds_a_cache_lock() {
 }
 
 #[tokio::test]
+async fn failed_key_edits_keep_the_serving_prefix_and_row() -> Result<()> {
+    let ctx = context();
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("geo.csv");
+    std::fs::write(&path, "network,country\n10.0.0.0/8,west\n")?;
+    let mut table: config::lookup_table::LookupTable = serde_json::from_value(json!({
+        "id": Uuid::now_v7(), "name": "geo",
+        "source": {"type":"file", "paths":[path], "format":{"type":"csv","has_headers":true}},
+        "key": {"type":"prefix","prefix_column":"network"}
+    }))?;
+    table.validate()?;
+    cache::lookup_table::loader::init(std::slice::from_ref(&table), &ctx.cache).await?;
+    let run = |action| {
+        dispatch(
+            &ctx,
+            Command::Lookup(action),
+            Instant::now() + ctx.cfg.request_timeout,
+        )
+    };
+
+    // The new prefix column exists but its values are not CIDRs. It must
+    // still appear as a regular value in the previous generation.
+    table.key = serde_json::from_value(json!({"type":"prefix","prefix_column":"country"}))?;
+    ctx.cache.lookup_table.upsert(&table)?;
+    cache::lookup_table::loader::check_once(&ctx.cache).await;
+    let details = run(Lookup::Describe {
+        table: "geo".into(),
+    })?
+    .data;
+    assert_eq!(details["health"], "degraded");
+    assert_eq!(details["schema"]["key"]["prefix_column"], "network");
+    let hit = run(Lookup::Get {
+        table: "geo".into(),
+        key: vec![],
+        point: Some("10.1.2.3".parse()?),
+        prefix: None,
+    })?;
+    assert_eq!(
+        hit.data["row"],
+        json!({"country":"west","network":"10.0.0.0/8"})
+    );
+
+    table.key = serde_json::from_value(json!({"type":"hash","key_columns":["missing"]}))?;
+    ctx.cache.lookup_table.upsert(&table)?;
+    cache::lookup_table::loader::check_once(&ctx.cache).await;
+    assert_eq!(run(Lookup::List)?.data[0]["index"], "prefix");
+    Ok(())
+}
+
+#[tokio::test]
 async fn wide_rows_are_bounded_before_expanding_interned_strings() -> Result<()> {
     let mut ctx = context();
     ctx.cfg.max_response_bytes = 1024;

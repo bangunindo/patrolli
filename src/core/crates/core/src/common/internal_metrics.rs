@@ -79,7 +79,17 @@ pub enum ChannelKind {
 pub struct ChannelState {
     pub kind: ChannelKind,
     pub capacity: u64,
+    /// Memory batches or physical disk usage (including deleted data awaiting compaction).
     pub length: u64,
+    /// Live bytes charged against a disk channel's capacity, including outstanding leases.
+    pub held_bytes: Option<u64>,
+}
+
+impl ChannelState {
+    /// Occupancy in the same units as `capacity`.
+    pub fn queue_length(&self) -> u64 {
+        self.held_bytes.unwrap_or(self.length)
+    }
 }
 
 #[derive(Default)]

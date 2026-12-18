@@ -197,7 +197,7 @@ impl ImmutableData {
                 partition: Box::new([]),
             },
         };
-        Self::empty(Arc::new(Schema::default()), plan)
+        Self::empty(Arc::new(Schema::default().with_key(key)), plan)
     }
 
     pub fn schema(&self) -> &Arc<Schema> {

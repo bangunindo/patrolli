@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use clap::Subcommand;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::net::IpAddr;
+use std::{io, net::IpAddr};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 
 pub const VERSION: u8 = 1;
@@ -110,11 +110,21 @@ impl Response {
     }
 }
 
-pub async fn frame(reader: impl AsyncRead + Unpin, limit: usize) -> anyhow::Result<Vec<u8>> {
+pub async fn read_frame<T: DeserializeOwned>(
+    reader: impl AsyncRead + Unpin,
+    limit: usize,
+) -> io::Result<T> {
     let mut bytes = Vec::new();
     BufReader::new(reader.take(limit as u64 + 1))
         .read_until(b'\n', &mut bytes)
         .await?;
-    anyhow::ensure!(bytes.pop() == Some(b'\n'), "missing or oversized frame");
-    Ok(bytes)
+    // The extra byte is reserved for the newline, outside the JSON byte limit.
+    if bytes.last() != Some(&b'\n') {
+        return Err(if bytes.len() > limit {
+            io::Error::new(io::ErrorKind::FileTooLarge, "frame exceeds byte limit")
+        } else {
+            io::Error::new(io::ErrorKind::UnexpectedEof, "missing frame terminator")
+        });
+    }
+    Ok(serde_json::from_slice(&bytes)?)
 }

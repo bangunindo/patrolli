@@ -40,7 +40,9 @@ patrolli inspect channel list
   `CACHE_INACTIVE` for those reads. Retry if the epoch changes during a query.
 - `cache summary` counts objects held on this node.
 - `channel list` shows queue lengths and capacities for processors, sinks and
-  forwarding. Memory queues count batches; disk queues count bytes. Check
+  forwarding. Memory queues count batches. Disk queues count stored payload
+  bytes against `max_disk_size`, including unacknowledged write-through
+  deliveries. Files can occupy more space until compaction. Check
   `snapshot_age_ms` for freshness. The first snapshot can take one internal
   metrics interval.
 
@@ -54,8 +56,10 @@ patrolli inspect lookup get host_owners --key tenant=west --key hostname=edge
 
 `list` shows table IDs, sources, health and row counts. Several prefixes can
 share one stored row, so `index_entries` may exceed `rows`. Use the UUID if a
-name is ambiguous. `describe` shows the resolved schema, load or capacity
-information and usage counters. Probes do not increment those counters.
+name is ambiguous. An existing table ID takes precedence over a matching name.
+`describe` shows the resolved schema, load or capacity information and usage
+counters. If a file reload fails, the schema and probes reflect the last
+successful load. Probes do not increment usage counters.
 
 Supply each hash key or partition column once with `--key NAME=VALUE`. For a
 prefix table, add either `--point` for the narrowest containing prefix or
@@ -69,7 +73,8 @@ patrolli inspect lookup get routes --key router=192.0.2.1 --key vrf=global --poi
 
 If `geo` contains only `10.0.0.0/8`, the first query hits that network and the
 second misses. Check `matched_prefix` because a default route also counts as a
-hit. A `null` cell in a matched row is different from a miss.
+hit. A `null` cell in a matched row is different from a miss. Non-finite
+doubles appear as the strings `NaN`, `Infinity` and `-Infinity`.
 
 ## Options and exit codes
 

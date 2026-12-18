@@ -42,13 +42,12 @@ impl Cli {
         let response = match timeout(self.timeout, exchange(&self.socket, request)).await {
             Err(_) => Response::error(7, "inspection timed out"),
             Ok(Err(e)) => {
-                let denied = e
-                    .downcast_ref::<io::Error>()
-                    .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
-                Response::error(
-                    if denied { 5 } else { 6 },
-                    format!("{}: {e}", self.socket.display()),
-                )
+                let code = match e.kind() {
+                    io::ErrorKind::PermissionDenied => 5,
+                    io::ErrorKind::FileTooLarge => 7,
+                    _ => 6,
+                };
+                Response::error(code, format!("{}: {e}", self.socket.display()))
             }
             Ok(Ok(r)) if r.version != VERSION => {
                 Response::error(9, "incompatible inspection protocol")
@@ -63,12 +62,21 @@ impl Cli {
     }
 }
 
-async fn exchange(path: &PathBuf, request: Request) -> Result<Response> {
+async fn exchange(path: &PathBuf, request: Request) -> io::Result<Response> {
     let mut bytes = serde_json::to_vec(&request)?;
     bytes.push(b'\n');
     let mut stream = UnixStream::connect(path).await?;
-    stream.write_all(&bytes).await?;
-    Ok(serde_json::from_slice(&frame(stream, 16 << 20).await?)?)
+    // The daemon can reject a frame before it fits in the socket buffer.
+    // Read its reply even if it closed while we were still writing.
+    if let Err(e) = stream.write_all(&bytes).await
+        && !matches!(
+            e.kind(),
+            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+        )
+    {
+        return Err(e);
+    }
+    read_frame(stream, 16 << 20).await
 }
 
 fn display(v: &Value) -> String {

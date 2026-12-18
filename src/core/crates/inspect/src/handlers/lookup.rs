@@ -12,8 +12,8 @@ use cache::lookup_table::{
     schema::KeyPlan,
     status,
 };
-use config::lookup_table::{Key, Source};
-use patrolli::common;
+use config::lookup_table::Source;
+use patrolli::{common, payload::F64Num};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, net::IpAddr};
 use uuid::Uuid;
@@ -34,7 +34,7 @@ fn summary(t: &Table) -> Value {
     let s = status(t);
     json!({
         "id": s.id, "name": s.name, "source": source(t),
-        "index": if matches!(t.meta().config.key, Key::Prefix(_)) { "prefix" } else { "hash" },
+        "index": if matches!(s.schema.key, status::KeyInfo::Prefix(_)) { "prefix" } else { "hash" },
         "health": s.health, "rows": s.rows, "index_entries": s.index_entries,
         "max_rows": s.capacity.map(|c| c.max_rows),
     })
@@ -71,21 +71,26 @@ pub fn handle(ctx: &Context, action: Lookup, deadline: Instant) -> Result<Respon
         }
         Lookup::Describe { table } | Lookup::Get { table, .. } => table,
     };
-    let table = if let Ok(id) = name.parse::<Uuid>() {
-        registry.get(&id)
+    let table = if let Ok(id) = name.parse::<Uuid>()
+        && let Some(table) = registry.get(&id)
+    {
+        table
     } else {
         let mut tables = registry
             .tables()
             .into_iter()
             .filter(|t| t.meta().name.as_str() == name);
-        let first = tables.next();
-        if let (Some(a), Some(b)) = (&first, tables.next()) {
-            bail!("AMBIGUOUS_NAME: specify {} or {} by UUID", a.id(), b.id());
+        let Some(table) = tables.next() else {
+            return Ok(Response::error(4, "TABLE_NOT_FOUND"));
+        };
+        if let Some(other) = tables.next() {
+            bail!(
+                "AMBIGUOUS_NAME: specify {} or {} by UUID",
+                table.id(),
+                other.id()
+            );
         }
-        first
-    };
-    let Some(table) = table else {
-        return Ok(Response::error(4, "TABLE_NOT_FOUND"));
+        table
     };
     if let Lookup::Get {
         key, point, prefix, ..
@@ -140,7 +145,7 @@ fn cell(value: CellRef<'_>) -> Value {
         CellRef::Bool(x) => json!(x),
         CellRef::String(x) => json!(x),
         CellRef::Ip(x) => json!(x),
-        CellRef::Double(x) => json!(x),
+        CellRef::Double(x) => json!(F64Num(x)),
     }
 }
 
@@ -201,8 +206,8 @@ fn probe(
         remaining = left;
         row[name.as_str()] = cell(value);
     }
-    if let (Key::Prefix(p), Some(net)) = (&t.meta().config.key, m.prefix) {
-        row[p.prefix_column.as_str()] = json!(net.to_string());
+    if let (Some(name), Some(net)) = (read.schema().prefix_column(), m.prefix) {
+        row[name] = json!(net.to_string());
     }
     result["result"] = json!("HIT");
     result["matched_prefix"] = json!(m.prefix.map(|p| p.to_string()));
