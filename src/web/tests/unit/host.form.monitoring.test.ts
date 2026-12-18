@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import '@/prototypes/array.prototype'
-import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 import hostsApi from '@/app/api/hosts.api'
 import nodesApi from '@/app/api/nodes.api'
@@ -73,7 +73,10 @@ const mockNodes = [
 		host_count: 2,
 		is_leader: true,
 		last_heartbeat: '2026-12-08T10:00:00Z',
-		metadata: { endpoints: [] } as any
+		metadata: { endpoints: [] } as any,
+		peer_node_fail_count: 0,
+		peer_node_ok_count: 0,
+		peer_node_warning_count: 0
 	},
 	{
 		node_id: INACTIVE_NODE_ID,
@@ -82,7 +85,10 @@ const mockNodes = [
 		host_count: 1,
 		is_leader: false,
 		last_heartbeat: '2026-12-08T10:00:00Z',
-		metadata: { endpoints: [] } as any
+		metadata: { endpoints: [] } as any,
+		peer_node_fail_count: 0,
+		peer_node_ok_count: 0,
+		peer_node_warning_count: 0
 	}
 ]
 
@@ -540,7 +546,10 @@ describe('Host Form Monitoring Alignment', () => {
 							host_count: 0,
 							is_leader: false,
 							last_heartbeat: '2026-12-08T10:00:00Z',
-							metadata: { endpoints: [] } as any
+							metadata: { endpoints: [] } as any,
+							peer_node_fail_count: 0,
+							peer_node_ok_count: 0,
+							peer_node_warning_count: 0
 						}
 					]
 				}

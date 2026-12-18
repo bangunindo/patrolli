@@ -3,8 +3,9 @@
  * Do not edit manually.
  * Patrolli API
  * RESTful API for Patrolli monitoring system
- * OpenAPI spec version: 0.1.0-beta.17
+ * OpenAPI spec version: 0.1.0-beta.19
  */
+
 import * as zod from 'zod'
 
 export const OtelValue = zod.union([
@@ -1360,6 +1361,28 @@ export const CreateEndpointResponse = zod.object({
 export type CreateEndpointResponse = zod.input<typeof CreateEndpointResponse>
 export type CreateEndpointResponseOutput = zod.output<typeof CreateEndpointResponse>
 
+export const listenerIpStatsMaxEntriesDefault = 1000
+export const listenerIpStatsMaxEntriesMax = 100000
+
+export const listenerIpStatsTtlDefault = 86400
+
+export const ListenerIpStats = zod.object({
+	max_entries: zod
+		.int()
+		.min(1)
+		.max(listenerIpStatsMaxEntriesMax)
+		.default(listenerIpStatsMaxEntriesDefault)
+		.describe('Maximum retained addresses per item per node.'),
+	ttl: zod
+		.int()
+		.min(1)
+		.default(listenerIpStatsTtlDefault)
+		.describe('Expire after this many seconds without a record.')
+})
+
+export type ListenerIpStats = zod.input<typeof ListenerIpStats>
+export type ListenerIpStatsOutput = zod.output<typeof ListenerIpStats>
+
 export const ListenerItemMatchStrategy = zod.union([
 	zod
 		.object({
@@ -1387,7 +1410,7 @@ export type ListenerItemMatchStrategyOutput = zod.output<typeof ListenerItemMatc
 export const ListenerItemUnforwarded = zod
 	.enum(['process', 'passthrough', 'drop'])
 	.describe(
-		"What a node does with a row of this item when another node monitors the\nitem's host and the row is not forwarded to that node: the listener has\n`disable_cluster_forwarding`, or the row could not be handed over (the\nowner is unreachable, or this node's forwarder queue took no more)."
+		"What a node does with a row of this item when another node monitors the\nitem's host and the row is not forwarded to that node: the listener has\n`disable_cluster_forwarding`, or the row could not be handed over (the\nowner is unreachable, or this node's forwarder queue took no more).\n\nWhichever it is, the node that kept the row counts it as received for the\nitem, and the item's statistics are every node's counts taken together."
 	)
 
 export type ListenerItemUnforwarded = zod.input<typeof ListenerItemUnforwarded>
@@ -1396,6 +1419,7 @@ export type ListenerItemUnforwardedOutput = zod.output<typeof ListenerItemUnforw
 export const listenerExpectEveryDefault = null
 export const listenerExpectEveryMin = 0
 
+export const listenerIpStatsDefault = null
 export const listenerMatchStrategyDefault = { method: 'none' as const }
 export const listenerUnforwardedDefault = 'process'
 
@@ -1408,6 +1432,14 @@ export const Listener = zod.object({
 		.describe(
 			"The longest this item's source may stay quiet, in seconds, like an\ninterval `schedule`. Past it the item reads as `stale`, and the rows\nthat end the silence log how long it lasted. Unset (the default): the\nitem is never stale, however long it hears nothing."
 		),
+	ip_stats: zod
+		.union([
+			ListenerIpStats.describe(
+				'Track recently observed source.address IPs. Omit to disable.'
+			),
+			zod.null()
+		])
+		.default(listenerIpStatsDefault),
 	match_strategy: ListenerItemMatchStrategy.default(listenerMatchStrategyDefault),
 	unforwarded: ListenerItemUnforwarded.default(listenerUnforwardedDefault)
 })
@@ -2545,6 +2577,64 @@ export const DnsLookup = zod
 export type DnsLookup = zod.input<typeof DnsLookup>
 export type DnsLookupOutput = zod.output<typeof DnsLookup>
 
+export const MaskValue = zod.union([zod.string(), zod.int(), zod.number(), zod.null()])
+
+export type MaskValue = zod.input<typeof MaskValue>
+export type MaskValueOutput = zod.output<typeof MaskValue>
+
+export const MaskOperation = zod.union([
+	zod.object({
+		mask_with: MaskValue.describe(
+			'A literal, typed replacement; strings are never interpreted as templates.'
+		),
+		operation: zod.enum(['full'])
+	}),
+	zod.object({
+		mask_with: zod
+			.string()
+			.describe('A literal string replacement; capture groups are not expanded.'),
+		operation: zod.enum(['partial']),
+		value_regex: zod
+			.string()
+			.describe('Replace all capture groups, or the whole match when there are no groups.')
+	})
+])
+
+export type MaskOperation = zod.input<typeof MaskOperation>
+export type MaskOperationOutput = zod.output<typeof MaskOperation>
+
+export const MaskRule = MaskOperation.and(
+	zod.object({
+		attribute_key: zod.string(),
+		length: zod
+			.int()
+			.min(1)
+			.nullish()
+			.describe(
+				'Maximum matched Unicode characters to mask when preserve_length is enabled.\nOmit to mask the entire match; any remaining characters are kept.'
+			),
+		preserve_length: zod.boolean().optional(),
+		table: AttributeTable
+	})
+).describe('Mask one exact attribute key with its own replacement and length settings.')
+
+export type MaskRule = zod.input<typeof MaskRule>
+export type MaskRuleOutput = zod.output<typeof MaskRule>
+
+export const MaskAttributes = zod
+	.object({
+		masks: zod
+			.array(MaskRule)
+			.min(1)
+			.describe(
+				'Independent masking rules; must not be empty. Each table\/key pair may\noccur only once, and every rule reads the incoming values.'
+			)
+	})
+	.describe('Mask multiple attributes, rebuilding each affected attribute table once.')
+
+export type MaskAttributes = zod.input<typeof MaskAttributes>
+export type MaskAttributesOutput = zod.output<typeof MaskAttributes>
+
 export const ProcessorConfig = zod.union([
 	zod.object({
 		type: zod.enum(['null'])
@@ -2580,6 +2670,10 @@ export const ProcessorConfig = zod.union([
 	zod.object({
 		config: DnsLookup,
 		type: zod.enum(['dns_lookup'])
+	}),
+	zod.object({
+		config: MaskAttributes,
+		type: zod.enum(['mask_attributes'])
 	})
 ])
 
@@ -3120,7 +3214,8 @@ export const ProcessorKind = zod
 		'attribute_lookup',
 		'attribute_collect',
 		'transform',
-		'dns_lookup'
+		'dns_lookup',
+		'mask_attributes'
 	])
 	.describe('Auto-generated discriminant enum variants')
 
@@ -3598,10 +3693,68 @@ export const HostOrderBy = zod.enum(['host_id', 'name'])
 export type HostOrderBy = zod.input<typeof HostOrderBy>
 export type HostOrderByOutput = zod.output<typeof HostOrderBy>
 
+export const ipStatsEntryTotalRecordsMin = 0
+
+export const IpStatsEntry = zod.object({
+	first_seen: zod.iso.datetime({ offset: true }),
+	ip: zod.string(),
+	last_seen: zod.iso.datetime({ offset: true }),
+	total_records: zod
+		.int()
+		.min(ipStatsEntryTotalRecordsMin)
+		.describe('Sum of the currently retained counters, not a lifetime total.')
+})
+
+export type IpStatsEntry = zod.input<typeof IpStatsEntry>
+export type IpStatsEntryOutput = zod.output<typeof IpStatsEntry>
+
+export const IpStatsSort = zod.enum(['ip', 'first_seen', 'last_seen', 'total_records'])
+
+export type IpStatsSort = zod.input<typeof IpStatsSort>
+export type IpStatsSortOutput = zod.output<typeof IpStatsSort>
+
 export const ItemExclusivity = zod.enum(['host', 'template', 'template_on_host'])
 
 export type ItemExclusivity = zod.input<typeof ItemExclusivity>
 export type ItemExclusivityOutput = zod.output<typeof ItemExclusivity>
+
+export const itemIpStatsResponseMaxEntriesMin = 0
+
+export const itemIpStatsResponseTotalMin = 0
+
+export const itemIpStatsResponseTotalEvictionsMin = 0
+
+export const itemIpStatsResponseTotalRecordsWithoutIpMin = 0
+
+export const itemIpStatsResponseTrackedIpsMin = 0
+
+export const itemIpStatsResponseTtlMin = 0
+
+export const ItemIpStatsResponse = zod.object({
+	enabled: zod.boolean(),
+	entries: zod.array(IpStatsEntry),
+	failed_nodes: zod.array(zod.uuid()),
+	max_entries: zod
+		.int()
+		.min(itemIpStatsResponseMaxEntriesMin)
+		.nullish()
+		.describe('Capacity per node.'),
+	partial: zod.boolean(),
+	total: zod
+		.int()
+		.min(itemIpStatsResponseTotalMin)
+		.describe('Matches after filtering, before pagination.'),
+	total_evictions: zod.int().min(itemIpStatsResponseTotalEvictionsMin),
+	total_records_without_ip: zod.int().min(itemIpStatsResponseTotalRecordsWithoutIpMin),
+	tracked_ips: zod
+		.int()
+		.min(itemIpStatsResponseTrackedIpsMin)
+		.describe('Distinct addresses across responding nodes before filtering.'),
+	ttl: zod.int().min(itemIpStatsResponseTtlMin).nullish()
+})
+
+export type ItemIpStatsResponse = zod.input<typeof ItemIpStatsResponse>
+export type ItemIpStatsResponseOutput = zod.output<typeof ItemIpStatsResponse>
 
 export const ItemOrderBy = zod.enum(['item_id', 'name', 'last_updated'])
 
@@ -3690,8 +3843,12 @@ export type StatsSnapshotOutput = zod.output<typeof StatsSnapshot>
 export const ItemsStatsResponse = zod.object({
 	since: zod.iso
 		.datetime({ offset: true })
-		.describe("When this item's counters started on the node that holds it."),
-	snapshot: StatsSnapshot
+		.describe(
+			"When this item's counters started on the node that holds it. For a\nlistener item counted on several nodes, the earliest of their starts."
+		),
+	snapshot: StatsSnapshot.describe(
+		"For a listener item, every node's counters taken together: each node\ncounts the rows it handled itself."
+	)
 })
 
 export type ItemsStatsResponse = zod.input<typeof ItemsStatsResponse>
@@ -4223,7 +4380,10 @@ export const ResponseClusterNode = zod.object({
 	metadata: NodeMetadata,
 	name: zod.string(),
 	node_id: zod.uuid(),
-	op_status: NodeStatus
+	op_status: NodeStatus,
+	peer_node_fail_count: zod.int(),
+	peer_node_ok_count: zod.int(),
+	peer_node_warning_count: zod.int()
 })
 
 export type ResponseClusterNode = zod.input<typeof ResponseClusterNode>
@@ -4407,6 +4567,19 @@ export const NodeKind = zod.enum(['host', 'items', 'listener', 'endpoint', 'proc
 
 export type NodeKind = zod.input<typeof NodeKind>
 export type NodeKindOutput = zod.output<typeof NodeKind>
+
+export const NodeLink = zod.object({
+	dst_address: zod.string(),
+	dst_node_id: zod.uuid(),
+	peer_version: zod.string().nullish(),
+	reason: zod.string().nullish(),
+	src_node_id: zod.uuid(),
+	state_since: zod.iso.datetime({ offset: true }),
+	status: zod.string()
+})
+
+export type NodeLink = zod.input<typeof NodeLink>
+export type NodeLinkOutput = zod.output<typeof NodeLink>
 
 export const OrderByDirection = zod.enum(['asc', 'desc'])
 
@@ -4942,6 +5115,60 @@ export const ResponseDataHealthResponse = zod
 
 export type ResponseDataHealthResponse = zod.input<typeof ResponseDataHealthResponse>
 export type ResponseDataHealthResponseOutput = zod.output<typeof ResponseDataHealthResponse>
+
+export const responseDataItemIpStatsResponseDataMaxEntriesMin = 0
+
+export const responseDataItemIpStatsResponseDataTotalMin = 0
+
+export const responseDataItemIpStatsResponseDataTotalEvictionsMin = 0
+
+export const responseDataItemIpStatsResponseDataTotalRecordsWithoutIpMin = 0
+
+export const responseDataItemIpStatsResponseDataTrackedIpsMin = 0
+
+export const responseDataItemIpStatsResponseDataTtlMin = 0
+
+export const responseDataItemIpStatsResponseStatusCodeMin = 0
+
+export const ResponseDataItemIpStatsResponse = zod
+	.object({
+		data: zod
+			.object({
+				enabled: zod.boolean(),
+				entries: zod.array(IpStatsEntry),
+				failed_nodes: zod.array(zod.uuid()),
+				max_entries: zod
+					.int()
+					.min(responseDataItemIpStatsResponseDataMaxEntriesMin)
+					.nullish()
+					.describe('Capacity per node.'),
+				partial: zod.boolean(),
+				total: zod
+					.int()
+					.min(responseDataItemIpStatsResponseDataTotalMin)
+					.describe('Matches after filtering, before pagination.'),
+				total_evictions: zod
+					.int()
+					.min(responseDataItemIpStatsResponseDataTotalEvictionsMin),
+				total_records_without_ip: zod
+					.int()
+					.min(responseDataItemIpStatsResponseDataTotalRecordsWithoutIpMin),
+				tracked_ips: zod
+					.int()
+					.min(responseDataItemIpStatsResponseDataTrackedIpsMin)
+					.describe('Distinct addresses across responding nodes before filtering.'),
+				ttl: zod.int().min(responseDataItemIpStatsResponseDataTtlMin).nullish()
+			})
+			.optional(),
+		status_code: zod.int().min(responseDataItemIpStatsResponseStatusCodeMin),
+		success: zod.boolean()
+	})
+	.describe('Successful response')
+
+export type ResponseDataItemIpStatsResponse = zod.input<typeof ResponseDataItemIpStatsResponse>
+export type ResponseDataItemIpStatsResponseOutput = zod.output<
+	typeof ResponseDataItemIpStatsResponse
+>
 
 export const responseDataItemSchemaDataAdmStatusDefault = 1
 export const responseDataItemSchemaStatusCodeMin = 0
@@ -5699,6 +5926,31 @@ export type ResponseDataUserSummaryResponse = zod.input<typeof ResponseDataUserS
 export type ResponseDataUserSummaryResponseOutput = zod.output<
 	typeof ResponseDataUserSummaryResponse
 >
+
+export const responseDataVecNodeLinkStatusCodeMin = 0
+
+export const ResponseDataVecNodeLink = zod
+	.object({
+		data: zod
+			.array(
+				zod.object({
+					dst_address: zod.string(),
+					dst_node_id: zod.uuid(),
+					peer_version: zod.string().nullish(),
+					reason: zod.string().nullish(),
+					src_node_id: zod.uuid(),
+					state_since: zod.iso.datetime({ offset: true }),
+					status: zod.string()
+				})
+			)
+			.optional(),
+		status_code: zod.int().min(responseDataVecNodeLinkStatusCodeMin),
+		success: zod.boolean()
+	})
+	.describe('Successful response')
+
+export type ResponseDataVecNodeLink = zod.input<typeof ResponseDataVecNodeLink>
+export type ResponseDataVecNodeLinkOutput = zod.output<typeof ResponseDataVecNodeLink>
 
 export const responseErrorStatusCodeMin = 0
 
