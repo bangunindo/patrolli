@@ -29,6 +29,13 @@ export default defineConfig({
 
         sidebar: [
             {
+                text: "Operations & Troubleshooting",
+                collapsed: false,
+                items: [
+                    { text: "Inspect a running node", link: "/operations/inspect/" },
+                ],
+            },
+            {
                 text: "Introduction",
                 collapsed: false,
                 items: [

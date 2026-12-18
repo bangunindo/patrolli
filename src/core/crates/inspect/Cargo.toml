@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 PT Bangunindo Teknusa Jaya
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "patrolli-inspect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+patrolli.workspace = true
+patrolli-cluster.workspace = true
+anyhow.workspace = true
+clap = { version = "4.6.10", features = ["derive", "env"] }
+comfy-table = { version = "7", default-features = false }
+humantime = "2"
+rustix = { version = "1", features = ["process", "fs", "net"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

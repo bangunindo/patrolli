@@ -10,10 +10,8 @@
 //!
 //! Layered like `cluster::inter::item_stats`: [`local_status`] reads the registry
 //! and owns the clock, [`merge_local`] holds the rules so they can be tested
-//! against a hand-built `Vec`. Everything maps an already-taken [`TableStatus`];
-//! nothing here takes a lock. It lives under `lookup_table` so it can read
-//! `LoadState`'s private fields — anywhere else `checked_elapsed` would cost a
-//! second lock acquisition per table.
+//! against a hand-built `Vec`. The full report maps an already-taken [`TableStatus`].
+//! [`Table::summary`] reads only the live gauges needed for a table listing.
 
 use super::schema::{ColumnIdx, KeyPlan, Schema};
 use super::{LookupTable, Meta, Table, TableKind, TableStatus};
@@ -91,6 +89,47 @@ impl TableHealth {
             Self::NeverPopulated => 2,
             Self::Degraded => 3,
             Self::Failed => 4,
+        }
+    }
+}
+
+/// A table's serving index and occupancy, without schema or counter snapshots.
+pub struct TableSummary {
+    pub is_prefix: bool,
+    pub health: TableHealth,
+    pub rows: usize,
+    pub index_entries: usize,
+    pub max_rows: Option<usize>,
+}
+
+impl Table {
+    pub fn summary(&self) -> TableSummary {
+        match self {
+            Table::Immutable(t) => {
+                // Pair the last load result with the generation actually serving reads.
+                let load = t.load.lock();
+                let data = t.data();
+                let rows = data.rows();
+                let failed = load.last_error.as_ref().map(|_| load.generation);
+                TableSummary {
+                    is_prefix: data.key_plan().is_prefix(),
+                    health: health_of(rows, 0, failed),
+                    rows,
+                    index_entries: data.index_entries(),
+                    max_rows: None,
+                }
+            }
+            Table::Mutable(t) => {
+                let rows = t.table.len();
+                let max_rows = t.table.max_rows();
+                TableSummary {
+                    is_prefix: t.table.key_plan().is_prefix(),
+                    health: health_of(rows, max_rows, None),
+                    rows,
+                    index_entries: rows,
+                    max_rows: Some(max_rows),
+                }
+            }
         }
     }
 }
@@ -261,9 +300,7 @@ pub struct PrefixKeyInfo {
     /// an unresolved schema reports.
     #[schema(value_type = Vec<String>)]
     pub partition_columns: Vec<SmolStr>,
-    /// The CIDR column. The one part of a key taken from config rather than
-    /// resolved data: it never appears in [`TableSchema::columns`], so there is
-    /// no runtime name.
+    /// The CIDR column consumed by the index, absent from [`TableSchema::columns`].
     pub prefix_column: String,
 }
 
@@ -446,18 +483,26 @@ fn gather(registry: &LookupTable, ids: Option<&[Uuid]>) -> (Vec<Table>, Vec<Uuid
 }
 
 /// One table's snapshot, mapped. Pure, with no clock of its own.
-fn map_table(now: DateTime<FixedOffset>, meta: &Meta, status: &TableStatus) -> LookupTableStatus {
+pub fn map_table(
+    now: DateTime<FixedOffset>,
+    meta: &Meta,
+    status: &TableStatus,
+) -> LookupTableStatus {
     let processors = meta.metrics.processor_snapshots();
     LookupTableStatus {
         id: status.id,
         name: status.name.clone(),
         kind: status.kind,
-        health: health_of(status),
+        health: health_of(
+            status.rows,
+            status.max_rows,
+            status.last_error.as_ref().map(|_| status.generation),
+        ),
         created_at: local_of(status.created_at),
         rows: status.rows as u64,
         index_entries: status.index_entries as u64,
         pooled_strings: status.pooled_strings as u64,
-        schema: schema_of(&status.schema, &status.key_plan, &meta.config.key),
+        schema: schema_of(&status.schema, &status.key_plan),
         usage: Usage::sum(&processors),
         processors,
         load: match status.kind {
@@ -473,26 +518,19 @@ fn map_table(now: DateTime<FixedOffset>, meta: &Meta, status: &TableStatus) -> L
 
 /// The health rules, in priority order: the most actionable fact wins, so an
 /// error string beats an empty table — the error explains the emptiness.
-fn health_of(status: &TableStatus) -> TableHealth {
-    match status.kind {
+fn health_of(rows: usize, max_rows: usize, failed_generation: Option<u64>) -> TableHealth {
+    match failed_generation {
         // `generation == 0` separates "never served anything" from "still
         // serving the last good generation".
-        TableKind::Immutable if status.last_error.is_some() => {
-            if status.generation == 0 {
-                TableHealth::Failed
-            } else {
-                TableHealth::Degraded
-            }
-        }
+        Some(0) => TableHealth::Failed,
+        Some(_) => TableHealth::Degraded,
         // Current occupancy, not the cumulative `rejected` counter: one
         // transient overflow must not latch this table `Degraded` for good.
-        TableKind::Mutable if status.max_rows > 0 && status.rows >= status.max_rows => {
-            TableHealth::Degraded
-        }
+        None if max_rows > 0 && rows >= max_rows => TableHealth::Degraded,
         // Keyed on rows, not `generation`: a load that *succeeded* against an
         // empty or wholly rejected file would otherwise read `Ready`.
-        _ if status.rows == 0 => TableHealth::NeverPopulated,
-        _ => TableHealth::Ready,
+        None if rows == 0 => TableHealth::NeverPopulated,
+        None => TableHealth::Ready,
     }
 }
 
@@ -541,7 +579,7 @@ fn capacity_status(meta: &Meta, status: &TableStatus) -> CapacityStatus {
     }
 }
 
-fn schema_of(schema: &Schema, plan: &KeyPlan, key: &cfg::Key) -> TableSchema {
+fn schema_of(schema: &Schema, plan: &KeyPlan) -> TableSchema {
     let key_columns = key_indices(plan);
     let columns = schema
         .names()
@@ -556,7 +594,7 @@ fn schema_of(schema: &Schema, plan: &KeyPlan, key: &cfg::Key) -> TableSchema {
         .collect();
     TableSchema {
         columns,
-        key: key_of(schema, plan, key),
+        key: key_of(schema, plan),
     }
 }
 
@@ -568,19 +606,14 @@ fn key_indices(plan: &KeyPlan) -> &[ColumnIdx] {
     }
 }
 
-fn key_of(schema: &Schema, plan: &KeyPlan, key: &cfg::Key) -> KeyInfo {
+fn key_of(schema: &Schema, plan: &KeyPlan) -> KeyInfo {
     match plan {
         KeyPlan::Hash { columns } => KeyInfo::Hash(HashKeyInfo {
             columns: names_of(schema, columns),
         }),
         KeyPlan::Prefix { partition } => KeyInfo::Prefix(PrefixKeyInfo {
             partition_columns: names_of(schema, partition),
-            prefix_column: match key {
-                cfg::Key::Prefix(prefix) => prefix.prefix_column.clone(),
-                // Unreachable: a prefix plan is only built from a prefix key.
-                // Defaulted, not panicked: a panic is fatal (`common::panic`).
-                cfg::Key::Hash(_) => String::new(),
-            },
+            prefix_column: schema.prefix_column().unwrap_or_default().to_owned(),
         }),
     }
 }
@@ -1068,10 +1101,7 @@ mod tests {
             panic!("expected a prefix key");
         };
         assert_eq!(prefix.partition_columns, [SmolStr::new("zone")]);
-        assert_eq!(
-            prefix.prefix_column, "network",
-            "the only place the prefix column's name survives is the config"
-        );
+        assert_eq!(prefix.prefix_column, "network");
         // the tag is spelled as the config's
         let json = serde_json::to_value(KeyInfo::Prefix(prefix)).unwrap();
         assert_eq!(json["type"], "prefix");

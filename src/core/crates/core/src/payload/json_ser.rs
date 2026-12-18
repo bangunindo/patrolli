@@ -147,7 +147,7 @@ impl Serialize for HexStr<'_> {
 
 /// f64 → JSON number, with the proto JSON convention for non-finite values
 /// (NaN / Infinity / -Infinity serialize as strings).
-struct F64Num(f64);
+pub struct F64Num(pub f64);
 impl Serialize for F64Num {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let v = self.0;

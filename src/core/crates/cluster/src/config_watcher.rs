@@ -1290,6 +1290,9 @@ impl ConfigWatcher {
             watched("apply_changes", self.delta_read()).await?;
         } else {
             self.initialize(epoch).await?;
+            self.node_lock
+                .initialized_epoch
+                .store(epoch, std::sync::atomic::Ordering::Release);
             self.initialized = true;
         };
         Ok(())

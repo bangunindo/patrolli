@@ -21,6 +21,7 @@ pub(super) fn check_global(old: &Global, new: &Global) -> Result<()> {
         };
     }
     startup_only!(
+        inspect,
         disk_channel,
         shutdown_timeout,
         processor,

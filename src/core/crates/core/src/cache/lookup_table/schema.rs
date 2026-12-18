@@ -12,16 +12,17 @@ pub type ColumnIdx = u32;
 /// Index of a materialized row within a table.
 pub type RowId = u32;
 
-/// The materialized columns of a table.
+/// The columns of one table generation.
 ///
-/// For prefix-keyed tables the prefix column is *not* here: it is consumed by
-/// the index and never stored per row, which is what lets many prefixes
-/// collapse onto a single deduplicated row.
+/// The index consumes the prefix column, so many prefixes can share one
+/// materialized row. Keep its name separately: a failed reload can leave
+/// this generation serving under a different configured key.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Schema {
     names: Box<[SmolStr]>,
     types: Box<[cfg::ValueType]>,
     by_name: FxHashMap<SmolStr, ColumnIdx>,
+    prefix_column: Option<SmolStr>,
 }
 
 impl Schema {
@@ -40,7 +41,21 @@ impl Schema {
             names: names.into_boxed_slice(),
             types: types.into_boxed_slice(),
             by_name,
+            prefix_column: None,
         })
+    }
+
+    pub(super) fn with_key(mut self, key: &cfg::Key) -> Self {
+        self.prefix_column = match key {
+            cfg::Key::Hash(_) => None,
+            cfg::Key::Prefix(prefix) => Some(SmolStr::new(&prefix.prefix_column)),
+        };
+        self
+    }
+
+    /// The index-only CIDR column, excluded from `names` and `index_of`.
+    pub fn prefix_column(&self) -> Option<&str> {
+        self.prefix_column.as_deref()
     }
 
     pub fn index_of(&self, name: &str) -> Option<ColumnIdx> {
@@ -155,7 +170,7 @@ impl ColumnLayout {
         if columns.is_empty() {
             bail!("table has no value columns once the prefix column is consumed");
         }
-        let schema = Schema::new(columns)?;
+        let schema = Schema::new(columns)?.with_key(key);
 
         let plan = match key {
             cfg::Key::Hash(hash) => KeyPlan::Hash {

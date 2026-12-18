@@ -153,6 +153,13 @@ pub struct ImmutableData {
 }
 
 impl ImmutableData {
+    pub(super) fn exact(&self, key: &[KeyRef<'_>], net: IpNet) -> Option<RowId> {
+        let Index::Prefix(index) = &self.index else {
+            return None;
+        };
+        index.set(key)?.get(&net).copied()
+    }
+
     /// The state a table is in before its first successful load.
     pub fn empty(schema: Arc<Schema>, key: KeyPlan) -> Self {
         let columns = schema
@@ -190,7 +197,7 @@ impl ImmutableData {
                 partition: Box::new([]),
             },
         };
-        Self::empty(Arc::new(Schema::default()), plan)
+        Self::empty(Arc::new(Schema::default().with_key(key)), plan)
     }
 
     pub fn schema(&self) -> &Arc<Schema> {
