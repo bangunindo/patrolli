@@ -50,7 +50,7 @@ pub enum Lookup {
     /// Probe a table by name or UUID
     Get {
         table: String,
-        /// Hash or partition key (repeat for composite keys)
+        /// Hash or partition key (repeat for composite keys). In NAME, use \= for = and \\ for a backslash. VALUE is literal.
         #[arg(long, value_name = "NAME=VALUE")]
         #[serde(default)]
         key: Vec<String>,

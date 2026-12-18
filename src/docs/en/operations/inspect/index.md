@@ -61,9 +61,18 @@ name is ambiguous. An existing table ID takes precedence over a matching name.
 counters. If a file reload fails, the schema and probes reflect the last
 successful load. Probes do not increment usage counters.
 
-Supply each hash key or partition column once with `--key NAME=VALUE`. For a
-prefix table, add either `--point` for the narrowest containing prefix or
-`--prefix` for an exact network:
+Supply each hash key or partition column once with `--key NAME=VALUE`. In the
+column name, write `\=` for `=` and `\\` for a backslash. The first unescaped
+`=` separates the name from the value. Everything after it is literal. Use
+single quotes so the shell preserves the backslashes:
+
+| Column name | Value | Argument |
+| --- | --- | --- |
+| `tenant=id` | `west=1` | `--key 'tenant\=id=west=1'` |
+| `site\` | `eu\west` | `--key 'site\\=eu\west'` |
+
+For a prefix table, add either `--point` for the narrowest containing prefix
+or `--prefix` for an exact network:
 
 ```sh
 patrolli inspect lookup get geo --point 10.2.3.4

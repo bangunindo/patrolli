@@ -57,6 +57,49 @@ fn summary_respects_the_deadline_while_reload_holds_a_cache_lock() {
 }
 
 #[tokio::test]
+async fn lookup_get_unescapes_only_key_names() -> Result<()> {
+    let ctx = context();
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("owners.csv");
+    std::fs::write(&path, "tenant=id,site\\,owner\nwest=1,eu\\west,ops\n")?;
+    let mut table: config::lookup_table::LookupTable = serde_json::from_value(json!({
+        "id": Uuid::now_v7(), "name": "owners",
+        "source": {"type":"file", "paths":[path], "format":{"type":"csv","has_headers":true}},
+        "key": {"type":"hash","key_columns":["tenant=id", "site\\"]}
+    }))?;
+    table.validate()?;
+    cache::lookup_table::loader::init(&[table], &ctx.cache).await?;
+    let get = |key: &str| {
+        let command = Command::Lookup(Lookup::Get {
+            table: "owners".into(),
+            key: vec![key.into(), r"site\\=eu\west".into()],
+            point: None,
+            prefix: None,
+        });
+        dispatch(&ctx, command, Instant::now() + ctx.cfg.request_timeout)
+    };
+    let hit = get(r"tenant\=id=west=1")?;
+    assert_eq!(hit.data["row"]["owner"], "ops");
+    assert_eq!(
+        hit.data["keys"],
+        json!({"tenant=id":"west=1", "site\\":r"eu\west"})
+    );
+    assert!(
+        get(r"tenant\=id")
+            .unwrap_err()
+            .to_string()
+            .contains("NAME=VALUE")
+    );
+    assert!(
+        get(r"tenant\q=west")
+            .unwrap_err()
+            .to_string()
+            .contains("invalid escape")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn failed_key_edits_keep_the_serving_prefix_and_row() -> Result<()> {
     let ctx = context();
     let dir = tempfile::tempdir()?;

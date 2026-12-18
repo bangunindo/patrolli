@@ -131,11 +131,28 @@ pub fn handle(ctx: &Context, action: Lookup, deadline: Instant) -> Result<Respon
     Ok(Response::ok(describe(&table)))
 }
 
+fn key_pair(pair: &str) -> Result<(String, &str)> {
+    let mut name = String::new();
+    let mut chars = pair.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '=' => return Ok((name, chars.as_str())),
+            '\\' => match chars.next() {
+                Some(escaped @ ('=' | '\\')) => name.push(escaped),
+                _ => bail!(r"invalid escape in --key name: use \= or \\"),
+            },
+            _ => name.push(c),
+        }
+    }
+    bail!("expected --key NAME=VALUE")
+}
+
 fn keys<'a>(read: &TableRead, pairs: &'a [String]) -> Result<(Vec<KeyRef<'a>>, Value)> {
     let mut map = BTreeMap::new();
     for pair in pairs {
-        let (k, v) = pair.split_once('=').context("expected --key NAME=VALUE")?;
-        ensure!(map.insert(k, v).is_none(), "duplicate key {k}");
+        let (name, value) = key_pair(pair)?;
+        ensure!(!map.contains_key(&name), "duplicate key {name}");
+        map.insert(name, value);
     }
     let columns = match read.key_plan() {
         KeyPlan::Hash { columns } => columns,
