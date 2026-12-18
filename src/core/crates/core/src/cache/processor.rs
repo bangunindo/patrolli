@@ -80,15 +80,6 @@ pub struct ProcessorData {
 }
 
 impl ProcessorData {
-    pub fn get_processor(&self, id: &Uuid) -> Option<&Arc<processor::Processor>> {
-        self.processors.get(id).map(|(p, _)| p)
-    }
-    pub fn processors(&self) -> impl Iterator<Item = &Arc<processor::Processor>> {
-        self.processors.values().map(|(p, _)| p)
-    }
-    pub fn sinks(&self) -> impl Iterator<Item = &Arc<sink::Sink>> {
-        self.sinks.values()
-    }
     fn new() -> Self {
         Self {
             sinks: FxHashMap::default(),

@@ -52,21 +52,6 @@ pub struct Paths {
 }
 
 impl Paths {
-    pub(super) fn inspect(
-        &self,
-        vrf: &str,
-        prefix: IpNet,
-        limit: usize,
-    ) -> Vec<(u64, Box<[CellOwned]>)> {
-        self.extras
-            .get(&(SmolStr::new(vrf), prefix))
-            .into_iter()
-            .flatten()
-            .filter(|p| p.last_seen >= self.cutoff)
-            .take(limit)
-            .map(|p| (p.last_seen, p.cells.clone()))
-            .collect()
-    }
     pub fn new(router: IpAddr, cutoff: u64) -> Self {
         Self {
             router,
@@ -338,19 +323,9 @@ mod tests {
         // a waiting path is updated in place
         f.announce(&mut p, "10.0.0.0/8", 3, 64513);
         assert_eq!(p.len(), 2);
-        let net = "10.0.0.0/8".parse().unwrap();
-        let mut ids = p
-            .inspect(&f.vrf, net, 2)
-            .into_iter()
-            .map(|(_, cells)| cells_path_id(&cells).unwrap())
-            .collect::<Vec<_>>();
-        ids.sort_unstable();
-        assert_eq!(ids, [2, 3]);
-        assert_eq!(p.inspect(&f.vrf, net, 1).len(), 1);
 
         // withdrawing the shown path promotes the lowest waiting one
         assert_eq!(f.withdraw(&mut p, "10.0.0.0/8", 1), Withdrawn::Promoted);
-        assert_eq!(cells_path_id(&p.inspect(&f.vrf, net, 1)[0].1), Some(3));
         assert_eq!(f.shown("10.0.0.0/8"), Some((Some(2), 64502)));
         // withdrawing a waiting path leaves the row alone
         assert_eq!(f.withdraw(&mut p, "10.0.0.0/8", 3), Withdrawn::Hidden);

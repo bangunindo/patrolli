@@ -806,30 +806,11 @@ async fn a_routers_notification_ends_the_session_with_its_text() {
 
 #[tokio::test]
 async fn a_rebuilt_table_is_refilled_by_route_refresh_or_a_reset() {
-    super::inspect::enable(256);
     let bed = Bed::new(BgpConfig::default());
     let (mut router, _session, _cancel) = bed.connect();
     router.establish(open(64500, 90)).await;
     router.send(&v4_route(&["10.0.0.0/8"], &[64501])).await;
-    router.send(&msg::end_of_rib(AFI_IPV4, SAFI_UNICAST)).await;
-    eventually(|| bed.stat(|s| &s.end_of_rib) == 1).await;
-    assert_eq!(bed.table().len(), 1);
-    let session = bed
-        .collector
-        .routers()
-        .inspect(
-            None,
-            false,
-            std::time::Instant::now() + Duration::from_secs(1),
-            || true,
-        )
-        .unwrap()
-        .pop()
-        .unwrap()
-        .session
-        .unwrap();
-    let families = || session.read().families[cfg::bgp::GLOBAL_VRF].clone();
-    assert_eq!(families().end_of_rib, [true, false]);
+    eventually(|| bed.table().len() == 1).await;
 
     // the table is rebuilt: a new, empty one for the same listener
     bed.registry.remove(&bed.table_id);
@@ -844,16 +825,9 @@ async fn a_rebuilt_table_is_refilled_by_route_refresh_or_a_reset() {
         refreshed.push(u16::from_be_bytes([body[0], body[1]]));
     }
     assert_eq!(refreshed, [AFI_IPV4, AFI_IPV6]);
-    assert_eq!(families().advertised, [true, true]);
-    assert_eq!(families().received, [false; 2]);
-    assert_eq!(families().end_of_rib, [false; 2]);
     // what the router sends again lands in the new table
     router.send(&v4_route(&["10.0.0.0/8"], &[64501])).await;
-    router.send(&msg::end_of_rib(AFI_IPV4, SAFI_UNICAST)).await;
-    eventually(|| bed.stat(|s| &s.end_of_rib) == 2).await;
-    assert_eq!(bed.table().len(), 1);
-    assert_eq!(families().received, [true, false]);
-    assert_eq!(families().end_of_rib, [true, false]);
+    eventually(|| bed.table().len() == 1).await;
 
     // without route refresh, only a new session refills it
     let (mut router, session, _cancel) = bed.connect();

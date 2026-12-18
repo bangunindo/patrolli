@@ -22,8 +22,8 @@ pub enum PrefixReject {
 #[derive(Debug, Clone)]
 pub struct PrefixIndex {
     table: HashTable<u32>,
-    pub(super) keys: Box<[Box<[KeyOwned]>]>,
-    pub(super) sets: Box<[PrefixSet<RowId>]>,
+    keys: Box<[Box<[KeyOwned]>]>,
+    sets: Box<[PrefixSet<RowId>]>,
     partitioned: bool,
 }
 

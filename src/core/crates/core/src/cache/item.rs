@@ -15,7 +15,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap};
+use std::collections::BinaryHeap;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64};
 use std::sync::{Arc, LazyLock};
@@ -1586,9 +1586,6 @@ fn has_next_check(item: &item::Item) -> bool {
 
 pub struct Item {
     data: FxHashMap<Uuid, Entry>,
-    // Only nodes running inspection need name selectors. Keep equal names
-    // adjacent so even a lookup shared by a million hosts reads just two IDs.
-    names: Option<BTreeSet<(SmolStr, Uuid)>>,
     queue: PriorityQueue<Uuid, Reverse<Instant>, FxBuildHasher>,
     last_compact: Instant,
     /// Bumped by [`Item::begin_reload`]; entries not re-stamped by the time
@@ -1603,65 +1600,9 @@ impl Default for Item {
 }
 
 impl Item {
-    /// Called at inspection startup, before the scheduler starts. Local mode
-    /// has already loaded the inventory; backend mode populates it later.
-    pub fn enable_name_index(&mut self) {
-        self.names = Some(
-            self.data
-                .iter()
-                .map(|(&id, entry)| (entry.item.name.clone(), id))
-                .collect(),
-        );
-    }
-
-    pub fn ids_named(&self, name: &str) -> impl Iterator<Item = Uuid> + '_ {
-        let name = SmolStr::new(name);
-        self.names.iter().flat_map(move |names| {
-            names
-                .range((name.clone(), Uuid::nil())..=(name.clone(), Uuid::max()))
-                .map(|(_, id)| *id)
-        })
-    }
-
-    /// Walk the inspection index in short read sections, including while
-    /// seeking to a deep offset. Only the last key survives between sections.
-    /// A deadline can end the iterator early; callers must check it at EOF.
-    pub fn inspect_entries(
-        cache: &RwLock<Self>,
-        mut skip: usize,
-        deadline: std::time::Instant,
-    ) -> impl Iterator<Item = (Arc<item::Item>, Arc<Stats>)> + '_ {
-        use std::ops::Bound::{Excluded, Unbounded};
-        let mut after = None;
-        std::iter::from_fn(move || {
-            if std::time::Instant::now() >= deadline {
-                return None;
-            }
-            let items = cache.try_read_until(deadline)?;
-            let names = items.names.as_ref()?;
-            let start = after.take().map_or(Unbounded, Excluded);
-            let mut last = None;
-            let mut chunk = Vec::new();
-            for key in names.range((start, Unbounded)).take(256) {
-                if std::time::Instant::now() >= deadline {
-                    break;
-                }
-                last = Some(key);
-                if skip > 0 {
-                    skip -= 1;
-                } else if let Some(entry) = items.data.get(&key.1) {
-                    chunk.push((entry.item.clone(), entry.stats.clone()));
-                }
-            }
-            after = Some(last?.clone());
-            Some(chunk)
-        })
-        .flatten()
-    }
     pub fn new() -> Self {
         Self {
             data: FxHashMap::default(),
-            names: None,
             queue: PriorityQueue::default(),
             last_compact: Instant::now(),
             generation: 0,
@@ -1711,9 +1652,10 @@ impl Item {
             .collect();
         let removed = stale.len();
         for id in stale {
-            if let Some(entry) = self.remove_entry(id) {
+            if let Some(entry) = self.data.remove(&id) {
                 log_removed(&entry, hosts);
             }
+            self.queue.remove(&id);
         }
         self.compact();
         debug!(
@@ -1736,10 +1678,7 @@ impl Item {
                 "item cache cleared"
             );
         }
-        *self = Self {
-            names: self.names.as_ref().map(|_| BTreeSet::new()),
-            ..Self::new()
-        };
+        *self = Self::new();
     }
 
     fn compact(&mut self) {
@@ -1773,9 +1712,6 @@ impl Item {
         let generation = self.generation;
 
         let Some(entry) = self.data.get_mut(&id) else {
-            if let Some(names) = &mut self.names {
-                names.insert((item.name.clone(), id));
-            }
             let mut entry = Entry::new(item);
             entry.generation = generation;
             let next_check = entry.monitor.next_check;
@@ -1791,12 +1727,6 @@ impl Item {
 
         let was_schedulable = entry.item.schedulable();
         let rescheduled = entry.item.schedule != item.schedule;
-        if let Some(names) = &mut self.names
-            && entry.item.name != item.name
-        {
-            names.remove(&(entry.item.name.clone(), id));
-            names.insert((item.name.clone(), id));
-        }
         entry.stats.set_expect_every(expect_every(&item));
         entry.stats.configure_ips(&item);
         entry.item = Arc::new(item);
@@ -1847,17 +1777,9 @@ impl Item {
         }
     }
 
-    fn remove_entry(&mut self, id: Uuid) -> Option<Entry> {
-        let entry = self.data.remove(&id)?;
-        if let Some(names) = &mut self.names {
-            names.remove(&(entry.item.name.clone(), id));
-        }
-        self.queue.remove(&id);
-        Some(entry)
-    }
-
     pub fn remove(&mut self, id: Uuid, hosts: &host::Host) -> Option<Arc<item::Item>> {
-        if let Some(entry) = self.remove_entry(id) {
+        if let Some(entry) = self.data.remove(&id) {
+            self.queue.remove(&id);
             self.compact();
             log_removed(&entry, hosts);
             return Some(entry.item);
@@ -2056,32 +1978,6 @@ pub(super) mod tests {
         )
         .with_schedule(schedule)
         .with_timeout(StdDuration::from_secs(1))
-    }
-
-    #[test]
-    fn inspection_names_follow_edits_sweeps_and_standby() {
-        let mut cache = Item::new();
-        let hosts = host::Host::new();
-        let mut first = dummy_item(Schedule::Never);
-        let second = dummy_item(Schedule::Never);
-        cache.insert(first.clone());
-        cache.enable_name_index();
-        cache.insert(second.clone());
-        assert_eq!(cache.ids_named("test").count(), 2);
-        first.name = "edited".into();
-        cache.insert(first.clone());
-        assert!(cache.ids_named("test").eq([second.id]));
-        assert!(cache.ids_named("edited").eq([first.id]));
-        cache.replace(vec![first.clone()], &hosts);
-        assert!(cache.ids_named("test").next().is_none());
-        cache.remove(first.id, &hosts);
-        assert!(cache.ids_named("edited").next().is_none());
-        cache.insert(first);
-        cache.clear();
-        assert!(cache.ids_named("edited").next().is_none());
-        let id = second.id;
-        cache.insert(second);
-        assert!(cache.ids_named("test").eq([id]));
     }
 
     #[test]

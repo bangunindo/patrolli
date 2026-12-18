@@ -731,10 +731,10 @@ async fn local_run(path: String, conf_content: String, logging: Logging) -> Resu
         timeout_ms = local_conf.global.shutdown_timeout.as_millis() as u64,
         "shutting down"
     );
-    // nothing downstream waits on the resolver: it only fills the DNS cache
     if let Some(task) = inspect {
         join_step("inspect", task).await;
     }
+    // nothing downstream waits on the resolver: it only fills the DNS cache
     join_step("dns", dns_resolver).await;
     join_step("lookup_reload", lookup_reloader).await;
     join_step("lookup_reporter", lookup_reporter).await;
@@ -988,8 +988,7 @@ fn raise_open_file_limit(dns_max_inflight: usize) {
 async fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(Command::Inspect(cli)) = args.command {
-        use clap::CommandFactory;
-        std::process::exit(cli.run(Args::command()).await.into());
+        std::process::exit(cli.run().await.into());
     }
     let config_path = args.config.context("missing --config")?;
     rustls::crypto::aws_lc_rs::default_provider()

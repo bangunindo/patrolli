@@ -25,9 +25,6 @@ impl Default for Endpoint {
 }
 
 impl Endpoint {
-    pub fn values(&self) -> impl Iterator<Item = &Arc<endpoint::Endpoint>> {
-        self.data.values()
-    }
     pub fn new() -> Self {
         Self {
             data: FxHashMap::default(),

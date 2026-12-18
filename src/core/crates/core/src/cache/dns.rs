@@ -236,31 +236,6 @@ pub struct Dns {
 }
 
 impl Dns {
-    /// Inspect without scheduling a query or attributing a processor lookup.
-    pub fn inspect(&self, question: Question) -> serde_json::Value {
-        let inner = self.inner();
-        let now = now_ms();
-        let pending = inner.pending.pin().contains(&question);
-        if inner.skipped(&question) {
-            return serde_json::json!({"state":"skipped","pending":pending});
-        }
-        let Some(entry) = inner.store.get(&question).filter(|v| v.evict_at > now) else {
-            return serde_json::json!({"state":if pending {"pending"}else{"missing"},"pending":pending});
-        };
-        let answer = entry.answer.map(|Answer::Name(s)| s);
-        serde_json::json!({"state":if !entry.answered {"failed"}else if answer.is_none(){"negative"}else if entry.fresh_until>now{"fresh"}else{"stale"},
-            "pending":pending,"answer":answer,"stale":entry.fresh_until<=now,
-            "fresh_ms":entry.fresh_until.saturating_sub(now),"evict_ms":entry.evict_at-now})
-    }
-    /// Inspect the live pending set without copying the backlog. Keep the
-    /// visit synchronous and bounded: the set stays pinned until it returns.
-    pub fn with_pending_questions<R>(
-        &self,
-        visit: impl FnOnce(&mut dyn Iterator<Item = IpAddr>) -> R,
-    ) -> R {
-        let pending = self.inner().pending.pin();
-        visit(&mut pending.iter().map(|Question::Ptr(ip)| *ip))
-    }
     pub fn new(config: &DnsConfig) -> Self {
         let dns = Self::default();
         let _ = dns.inner.set(Inner::new(config));

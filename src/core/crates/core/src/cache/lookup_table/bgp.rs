@@ -491,47 +491,6 @@ mod tests {
     }
 
     #[test]
-    fn inspection_windows_do_not_pin_a_route_shard() {
-        use std::time::{Duration, Instant};
-        let registry = LookupTable::new();
-        let config = bgp_config(Uuid::now_v7(), 1000);
-        registry.insert(&config).unwrap();
-        let routes = registry.route_table(&config.id).unwrap();
-        let mut text = RouteText::default();
-        let router = "192.0.2.1".parse().unwrap();
-        for i in 0..256 {
-            let result = routes
-                .upsert(
-                    &route("192.0.2.1", "global", &format!("10.{i}.0.0/16")),
-                    &mut text,
-                )
-                .unwrap();
-            assert_eq!(result, Upsert::Inserted);
-        }
-        let read = registry.get(&config.id).unwrap().read();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let key = partition(&router, "global");
-        let (window, done) =
-            read.window(Some((&key, "10.0.0.0/8".parse().unwrap())), 12, 8, deadline);
-        assert!(!done);
-        assert_eq!(window.len(), 8);
-        let prefix = window[0].prefix.unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let writer = std::thread::spawn(move || {
-            tx.send(routes.withdraw(router, "global", prefix)).unwrap();
-        });
-        assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
-        writer.join().unwrap();
-        assert!(read.exact(&key, prefix).is_none());
-        assert_eq!(window[0].prefix, Some(prefix));
-        let (parts, done) = read.partitions(0, 2, Instant::now() + Duration::from_secs(1));
-        assert!(done);
-        assert_eq!((parts[0].ipv4, parts[0].ipv6), (255, 0));
-        let (expired, done) = read.window(None, 0, 8, Instant::now());
-        assert!(!done && expired.is_empty());
-    }
-
-    #[test]
     fn a_route_table_writes_withdraws_and_sweeps() {
         let registry = LookupTable::new();
         let config = bgp_config(Uuid::now_v7(), 10);
@@ -558,13 +517,6 @@ mod tests {
         assert_eq!(routes.len(), 4);
 
         let read = registry.get(&config.id).unwrap().read();
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
-        let (first, done) = read.partitions(0, 2, deadline);
-        assert!(!done);
-        let (last, done) = read.partitions(2, 2, deadline);
-        assert!(done);
-        assert_eq!(last.len(), 1);
-        assert!(first.iter().all(|p| p.key != last[0].key));
         let origin = read.column(cfg::bgp::ORIGIN_AS).unwrap();
         let router: IpAddr = "192.0.2.1".parse().unwrap();
         let probe = |vrf: &str, addr: &str| {

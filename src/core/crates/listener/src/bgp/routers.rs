@@ -19,10 +19,9 @@
 
 use parking_lot::Mutex;
 use patrolli::cache::lookup_table::mutable::now_millis;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
-use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
-use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -69,14 +68,13 @@ struct Router {
     /// none for routes a previous collector left
     protocol: Option<Protocol>,
     /// the VRFs (route table partitions) written for this router
-    vrfs: BTreeSet<SmolStr>,
+    vrfs: FxHashSet<SmolStr>,
     /// when routes not refreshed by then go
     deadline: Option<Instant>,
 }
 
 #[derive(Debug)]
 struct Live {
-    inspection: std::sync::Weak<parking_lot::RwLock<super::inspect::Session>>,
     generation: u64,
     protocol: Protocol,
     /// the live session's start, in `now_millis` time
@@ -111,100 +109,13 @@ pub struct Expired {
 
 #[derive(Debug, Default)]
 pub struct Routers {
-    // Ordered keys let inspection resume after releasing the mutex, without
-    // walking the already examined routers or VRFs again.
-    inner: Mutex<BTreeMap<IpAddr, Router>>,
+    inner: Mutex<FxHashMap<IpAddr, Router>>,
     /// a deadline was armed
     changed: Notify,
     closing: AtomicBool,
 }
 
-pub struct RouterView {
-    pub router: IpAddr,
-    pub protocol: Option<Protocol>,
-    pub generation: u64,
-    pub cutoff: Option<u64>,
-    pub keep_left: Option<Duration>,
-    pub vrfs: Option<Vec<SmolStr>>,
-    pub session: Option<std::sync::Arc<parking_lot::RwLock<super::inspect::Session>>>,
-}
-
 impl Routers {
-    pub(super) fn share(
-        &self,
-        a: &Attachment,
-        s: std::sync::Weak<parking_lot::RwLock<super::inspect::Session>>,
-    ) {
-        if let Some(live) = self
-            .inner
-            .lock()
-            .get_mut(&a.router)
-            .and_then(|r| r.live.as_mut())
-            && live.generation == a.generation
-        {
-            live.inspection = s
-        }
-    }
-    /// Charge each router and VRF to the same request. The callback only
-    /// checks the budget; no formatting or session locking under `inner`.
-    pub fn inspect(
-        &self,
-        router: Option<IpAddr>,
-        include_vrfs: bool,
-        deadline: std::time::Instant,
-        mut step: impl FnMut() -> bool,
-    ) -> Option<Vec<RouterView>> {
-        let mut views = Vec::new();
-        let mut start = router.map_or(Unbounded, Included);
-        let end = router.map_or(Unbounded, Included);
-        loop {
-            let routers = self.inner.try_lock_until(deadline)?;
-            let Some((&ip, r)) = routers.range((start, end)).next() else {
-                break;
-            };
-            if !step() {
-                return None;
-            }
-            let mut view = RouterView {
-                router: ip,
-                protocol: r.protocol,
-                generation: r.generation,
-                cutoff: r.live.as_ref().map(|l| l.cutoff),
-                keep_left: r
-                    .deadline
-                    .map(|d| d.saturating_duration_since(Instant::now())),
-                vrfs: include_vrfs.then(Vec::new),
-                session: r.live.as_ref().and_then(|l| l.inspection.upgrade()),
-            };
-            drop(routers);
-            if let Some(names) = &mut view.vrfs {
-                loop {
-                    let routers = self.inner.try_lock_until(deadline)?;
-                    let r = routers.get(&ip)?;
-                    if r.generation != view.generation {
-                        return None;
-                    }
-                    let start = names.last().cloned().map_or(Unbounded, Excluded);
-                    let mut remaining = r.vrfs.range::<SmolStr, _>((start, Unbounded));
-                    for name in remaining.by_ref().take(64) {
-                        if !step() {
-                            return None;
-                        }
-                        names.push(name.clone());
-                    }
-                    if remaining.next().is_none() {
-                        break;
-                    }
-                }
-            }
-            views.push(view);
-            if router.is_some() {
-                break;
-            }
-            start = Excluded(ip);
-        }
-        Some(views)
-    }
     /// Registers a session for `router`, ending and waiting for (up to
     /// [`SUPERSEDE_WAIT`]) a live one of the same protocol, so two sessions
     /// never write the same router's routes at once. Returns whether a live
@@ -239,7 +150,6 @@ impl Routers {
             }
             let cutoff = now_millis();
             let previous = r.live.replace(Live {
-                inspection: Default::default(),
                 generation: r.generation,
                 protocol,
                 cutoff,
@@ -387,40 +297,6 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
-    }
-
-    #[test]
-    fn inspection_charges_routers_and_vrfs_across_lock_windows() {
-        let routers = Routers::default();
-        let first = ip("192.0.2.1");
-        let second = ip("192.0.2.2");
-        for n in 0..130 {
-            routers.seed(first, format!("64500:{n}").into(), KEEP);
-        }
-        routers.seed(second, "global".into(), KEEP);
-        let inspect = |router, vrfs, budget| {
-            let mut steps = 0..budget;
-            routers.inspect(
-                router,
-                vrfs,
-                std::time::Instant::now() + Duration::from_secs(1),
-                || steps.next().is_some(),
-            )
-        };
-        assert!(inspect(None, true, 132).is_none());
-        let all = inspect(None, true, 133).unwrap();
-        assert_eq!(all[0].vrfs.as_ref().unwrap().len(), 130);
-        assert_eq!(all[1].vrfs.as_ref().unwrap(), &["global"]);
-        assert_eq!(inspect(Some(second), true, 2).unwrap().len(), 1);
-        let summary = inspect(None, false, 2).unwrap();
-        assert_eq!(summary.len(), 2);
-        assert!(summary.iter().all(|r| r.vrfs.is_none()));
-        let _lock = routers.inner.lock();
-        assert!(
-            routers
-                .inspect(None, false, std::time::Instant::now(), || true)
-                .is_none()
-        );
     }
 
     #[tokio::test(start_paused = true)]

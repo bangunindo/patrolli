@@ -43,7 +43,9 @@ async fn inspect_running_daemon() -> Result<()> {
         &csv,
         "network,country\n10.0.0.0/8,wide\n10.2.0.0/16,specific\n2001:db8::/32,doc\n",
     )?;
-    let [table, processor, host] = [(); 3].map(|_| Uuid::now_v7());
+    let hash_csv = dir.path().join("owners.csv");
+    std::fs::write(&hash_csv, "tenant,hostname,owner\nwest,edge,ops\n")?;
+    let [table, owners, host] = [(); 3].map(|_| Uuid::now_v7());
     let cfg = format!(
         r#"global:
   inspect:
@@ -66,21 +68,18 @@ lookup_tables:
       paths: [{}]
       format: {{type: csv, has_headers: true}}
     key: {{type: prefix, prefix_column: network}}
-processors:
-  - id: {processor}
-    name: enrich
-    type: attribute_lookup
-    config:
-      lookups:
-        - lookup_table: {table}
-          table: record
-          match:
-            point: {{key: [mapped.ip, src.ip]}}
-          output:
-            location: country
+  - id: {owners}
+    name: owners
+    source:
+      type: file
+      location: {{type: file_system}}
+      paths: [{}]
+      format: {{type: csv, has_headers: true}}
+    key: {{type: hash, key_columns: [tenant, hostname]}}
 "#,
         socket.display(),
-        csv.display()
+        csv.display(),
+        hash_csv.display()
     );
     let mut daemon = Patrolli::start("inspect", &cfg, &[]);
     setup::eventually(async || {
@@ -92,23 +91,59 @@ processors:
         std::fs::metadata(&socket)?.permissions().mode() & 0o777,
         0o600
     );
-    let run = |args: &[&str], code| {
-        let s = socket.clone();
-        let argv: Vec<_> = args.iter().map(|s| s.to_string()).collect();
-        async move {
-            inspect(
-                &s,
-                &argv.iter().map(String::as_str).collect::<Vec<_>>(),
-                code,
-            )
-            .await
-        }
-    };
+    let run = async |args: &[&str], code| inspect(&socket, args, code).await;
     assert_eq!(run(&["status"], 0).await["data"]["mode"], "local");
-    assert_eq!(
-        run(&["host", "get", "web"], 0).await["data"]["id"],
-        host.to_string()
-    );
+    let summary = run(&["cache", "summary"], 0).await;
+    assert_eq!(summary["data"]["hosts"], 1);
+    assert_eq!(summary["data"]["lookup_tables"], 2);
+    assert!(run(&["channel", "list"], 0).await["data"].is_array());
+    let tables = run(&["lookup", "list"], 0).await;
+    assert_eq!(tables["data"].as_array().unwrap().len(), 2);
+    let details = run(&["lookup", "describe", &owners.to_string()], 0).await;
+    assert_eq!(details["data"]["name"], "owners");
+    assert!(details["data"]["schema"].is_object());
+    let hit = run(
+        &[
+            "lookup",
+            "get",
+            "owners",
+            "--key",
+            "hostname=edge",
+            "--key",
+            "tenant=west",
+        ],
+        0,
+    )
+    .await;
+    assert_eq!(hit["data"]["row"]["owner"], "ops");
+    run(&["lookup", "get", "owners", "--key", "hostname=edge"], 2).await;
+    run(
+        &[
+            "lookup",
+            "get",
+            "owners",
+            "--key",
+            "hostname=edge",
+            "--key",
+            "hostname=edge",
+        ],
+        2,
+    )
+    .await;
+    let miss = run(
+        &[
+            "lookup",
+            "get",
+            "owners",
+            "--key",
+            "tenant=east",
+            "--key",
+            "hostname=edge",
+        ],
+        3,
+    )
+    .await;
+    assert_eq!(miss["data"]["reason"], "NO_ROW");
     assert_eq!(
         run(&["lookup", "get", "geo", "--point", "10.2.3.4"], 0).await["data"]["row"]["country"],
         "specific"
@@ -117,113 +152,34 @@ processors:
         run(&["lookup", "get", "geo", "--prefix", "10.2.3.0/24"], 3).await["data"]["reason"],
         "NO_PREFIX"
     );
-    let miss = run(
-        &[
-            "lookup",
-            "get",
-            "geo",
-            "--point",
-            "192.0.2.1",
-            "--columns",
-            "country,network",
-        ],
-        3,
-    )
-    .await;
-    assert_eq!(miss["data"]["result"], "MISS");
-    assert_eq!(miss["data"]["reason"], "NO_PREFIX");
-    assert!(miss.get("error").is_none());
-    for address in ["192.0.2.1", "10.2.3.4"] {
-        run(
-            &[
-                "lookup",
-                "get",
-                "geo",
-                "--point",
-                address,
-                "--columns",
-                "bogus",
-            ],
-            2,
-        )
-        .await;
-    }
     assert_eq!(
-        run(&["lookup", "covering", "geo", "--point", "10.2.3.4"], 0).await["data"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+        run(&["lookup", "get", "geo", "--prefix", "10.0.0.0/8"], 0).await["data"]["row"]["country"],
+        "wide"
     );
     assert_eq!(
-        run(
-            &["lookup", "more-specific", "geo", "--prefix", "10.0.0.0/8"],
-            0
-        )
-        .await["data"][0]["network"],
-        "10.2.0.0/16"
-    );
-    assert_eq!(
-        run(&["lookup", "scan", "geo", "--limit", "1"], 0).await["next_cursor"],
-        1
-    );
-    assert_eq!(
-        run(&["lookup", "scan", "geo", "--filter", "country=doc"], 0).await["data"][0]["network"],
-        "2001:db8::/32"
-    );
-    let test = run(
-        &["lookup", "test", "enrich", "--attr", "src.ip=10.2.3.4"],
-        0,
-    )
-    .await;
-    assert_eq!(test["data"]["rules"][0]["result"], "HIT", "{test}");
-    assert!(test["data"]["output"].to_string().contains("specific"));
-    assert_eq!(
-        run(&["lookup", "stats", "geo"], 0).await["data"]["lookups"],
-        0
-    );
-    assert_eq!(
-        run(&["dns", "get", "8.8.8.8"], 0).await["data"]["state"],
-        "missing"
-    );
-    assert_eq!(
-        run(&["dns", "stats"], 0).await["data"]["cache"]["queue_enqueued"],
+        run(&["lookup", "describe", "geo"], 0).await["data"]["usage"]["lookups"],
         0
     );
     run(&["lookup", "get", "missing"], 4).await;
-    run(&["lookup", "scan", "geo", "--limit", "1001"], 7).await;
     run(&["lookup", "get", "geo", "--prefix", "10.2.3.4/8"], 2).await;
-    let batch = dir.path().join("batch.jsonl");
-    std::fs::write(
-        &batch,
-        "{\"point\":\"10.1.2.3\"}\n{\"point\":\"192.0.2.1\"}\n{\"point\":\"bad\"}\n",
-    )?;
-    let replies = run(
-        &["lookup", "batch", "geo", "--input", batch.to_str().unwrap()],
-        0,
-    )
-    .await;
-    assert_eq!(replies["data"][0]["code"], 0);
-    assert_eq!(replies["data"][1]["code"], 3);
-    assert_eq!(replies["data"][2]["code"], 2);
     daemon
         .reload(
-            &cfg.replace("name: web", "name: edge"),
+            &cfg.replace("name: geo", "name: renamed"),
             "configuration reload complete",
         )
         .await;
-    run(&["host", "get", "web"], 4).await;
-    run(&["host", "get", "edge"], 0).await;
+    run(&["lookup", "describe", "geo"], 4).await;
+    run(&["lookup", "describe", "renamed"], 0).await;
     daemon
         .reload(
             &cfg.replace("inspect.sock", "other.sock"),
             "configuration reload rejected",
         )
         .await;
-    run(&["host", "get", "edge"], 0).await;
+    run(&["lookup", "describe", "renamed"], 0).await;
     let mut incompatible = UnixStream::connect(&socket).await?;
     incompatible
-        .write_all(b"{\"version\":42,\"command\":\"status\",\"options\":{}}\n")
+        .write_all(b"{\"version\":42,\"command\":\"status\"}\n")
         .await?;
     let mut reply = Vec::new();
     incompatible.read_to_end(&mut reply).await?;
@@ -294,14 +250,8 @@ async fn backend_inspection_has_local_identity_without_api() -> Result<()> {
         false
     );
     inspect(&socket, &["lookup", "list"], 8).await;
-    let checks = inspect(&socket, &["doctor"], 0).await;
-    assert!(
-        checks["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["check"] == "cache" && r["state"] == "unknown")
-    );
+    inspect(&socket, &["cache", "summary"], 8).await;
+    inspect(&socket, &["channel", "list"], 0).await;
     tx.commit().await?;
     setup::eventually(async || {
         let status = inspect(&socket, &["status"], 0).await;
@@ -337,34 +287,20 @@ async fn backend_inspection_has_local_identity_without_api() -> Result<()> {
 }
 
 #[tokio::test]
-async fn cli_rejects_zero_timeout_and_times_out_stalled_stdin() -> Result<()> {
-    let zero = tokio::process::Command::new(env!("CARGO_BIN_EXE_patrolli"))
-        .args(["inspect", "--timeout", "0s", "status"])
-        .output()
-        .await?;
-    assert_eq!(zero.status.code(), Some(2));
-
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_patrolli"))
-        .args([
-            "inspect",
-            "--json",
-            "--timeout",
-            "200ms",
-            "lookup",
-            "batch",
-            "geo",
-        ])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()?;
-    // Keep stdin open without writing anything: CLI must time out rather than hang.
-    let _stdin = child.stdin.take();
-    let output =
-        tokio::time::timeout(std::time::Duration::from_secs(5), child.wait_with_output()).await??;
-    assert_eq!(output.status.code(), Some(7));
-    let reply: Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(reply["code"], 7);
-    assert_eq!(reply["error"], "input timed out");
+async fn cli_rejects_invalid_commands_before_connecting() -> Result<()> {
+    for args in [
+        &["--timeout", "0s", "status"][..],
+        &["lookup", "get"],
+        &["lookup", "scan", "geo"],
+        &["status", "--key", "a=b"],
+        &["lookup", "list", "--watch", "2s"],
+    ] {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_patrolli"))
+            .arg("inspect")
+            .args(args)
+            .output()
+            .await?;
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+    }
     Ok(())
 }

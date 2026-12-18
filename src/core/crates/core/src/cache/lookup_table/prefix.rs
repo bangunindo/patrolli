@@ -162,17 +162,6 @@ impl<V> PrefixSet<V> {
             .chain(self.v6.iter().map(|(p, v)| (IpNet::V6(p), v)))
     }
 
-    pub(super) fn descendants(&self, net: IpNet) -> Box<dyn Iterator<Item = (IpNet, &V)> + '_> {
-        match net {
-            IpNet::V4(n) => Box::new(self.v4.children(&n).map(|(p, v)| (IpNet::V4(p), v))),
-            IpNet::V6(n) => Box::new(self.v6.children(&n).map(|(p, v)| (IpNet::V6(p), v))),
-        }
-    }
-
-    pub(super) fn counts(&self) -> (usize, usize) {
-        (self.v4.len(), self.v6.len())
-    }
-
     pub fn len(&self) -> usize {
         self.v4.len() + self.v6.len()
     }

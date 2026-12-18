@@ -8,7 +8,6 @@
 //! differs.
 
 use super::events::{Event, EventKind, EventSink};
-use super::inspect::Store;
 use super::paths::{Paths, Withdrawn};
 use super::routers::{Attachment, Protocol};
 use super::session::Collector;
@@ -61,7 +60,7 @@ pub struct RouteWriter<'c> {
     /// the session's start: rows older than this were not written by it
     pub cutoff: u64,
     table: Option<RouteTable>,
-    paths: Store,
+    paths: Paths,
     scratch: Scratch,
     warned_full: bool,
     warned_write: bool,
@@ -77,7 +76,7 @@ impl<'c> RouteWriter<'c> {
             protocol: attachment.protocol,
             cutoff: attachment.cutoff,
             table: c.route_table(),
-            paths: Store::new(c, attachment),
+            paths: Paths::new(attachment.router, attachment.cutoff),
             scratch: Scratch::default(),
             warned_full: false,
             warned_write: false,
@@ -91,7 +90,6 @@ impl<'c> RouteWriter<'c> {
 
     /// Queues an event, if the listener sends any.
     pub fn emit(&mut self, kind: EventKind) {
-        self.c.history.note(self.router, Some(self.protocol), &kind);
         if self.c.events().is_some() {
             self.pending
                 .push(Event::new(self.router, kind).with_protocol(self.protocol));
@@ -122,28 +120,11 @@ impl<'c> RouteWriter<'c> {
         }
     }
 
-    /// A route refresh starts a new dump on the same session. Keep the
-    /// capabilities negotiated in OPEN, but forget the old dump's progress.
+    /// Writes to whatever table the registry has now, forgetting what the
+    /// session knew of the old one.
     pub fn reset_table(&mut self) {
         self.table = self.c.route_table();
-        self.paths.edit(|s| {
-            s.paths = Paths::new(self.router, self.cutoff);
-            for family in s.families.values_mut() {
-                family.received = [false; 2];
-                family.end_of_rib = [false; 2];
-            }
-        });
-    }
-
-    pub fn families(&mut self, vrf: &SmolStr, advertised: [bool; 2], add_path: [bool; 2]) {
-        if let Store::Shared(s) = &self.paths {
-            let mut s = s.write();
-            let f = s.families.entry(vrf.clone()).or_default();
-            for i in 0..2 {
-                f.advertised[i] |= advertised[i];
-                f.add_path[i] |= add_path[i];
-            }
-        }
+        self.paths = Paths::new(self.router, self.cutoff);
     }
 
     /// Removes the routes of one VRF (a Peer Down); returns how many rows
@@ -154,10 +135,7 @@ impl<'c> RouteWriter<'c> {
             removed = table.peer_down(self.router, vrf) as u64;
             Stats::add(&self.stats().routes_withdrawn, removed);
         }
-        self.paths.edit(|s| {
-            s.paths.drop_vrf(vrf);
-            s.families.remove(vrf);
-        });
+        self.paths.drop_vrf(vrf);
         removed
     }
 
@@ -183,24 +161,12 @@ impl<'c> RouteWriter<'c> {
             pending,
         } = self;
         let stats = c.stats();
-        let mut guard;
-        let (paths, families) = match paths {
-            Store::Local(s) => (&mut s.paths, None),
-            Store::Shared(s) => {
-                guard = s.write();
-                let session = &mut *guard;
-                (&mut session.paths, session.families.get_mut(vrf))
-            }
-        };
         let events = c.events().is_some();
         let route_events = c.events().is_some_and(EventSink::routes);
         let event = |kind| Event::new(*router, kind).with_protocol(*protocol);
         if let Some((afi, safi)) = update.end_of_rib() {
             Stats::incr(&stats.end_of_rib);
             if let Some(family) = Afi::unicast(afi, safi) {
-                if let Some(f) = families {
-                    f.end_of_rib[family.index()] = true
-                }
                 let family = cache_family(family);
                 let mut swept = 0;
                 if let Some(table) = table {
@@ -208,15 +174,6 @@ impl<'c> RouteWriter<'c> {
                     Stats::add(&stats.rows_swept, swept as u64);
                 }
                 paths.sweep(vrf, Some(family), *cutoff);
-                c.history.note(
-                    *router,
-                    Some(*protocol),
-                    &EventKind::EndOfRib {
-                        vrf: vrf.clone(),
-                        family,
-                        rows: swept as u64,
-                    },
-                );
                 if events {
                     pending.push(event(EventKind::EndOfRib {
                         vrf: vrf.clone(),
@@ -263,15 +220,6 @@ impl<'c> RouteWriter<'c> {
         });
 
         // RFC 7606: a malformed route attribute withdraws what it came with
-        if let Some(f) = families {
-            for n in announced
-                .iter()
-                .chain(&withdrawn)
-                .filter(|n| !n.bytes.is_empty())
-            {
-                f.received[n.family.index()] = true
-            }
-        }
         if attrs.withdraw.is_some() && announced.iter().any(|n| !n.bytes.is_empty()) {
             Stats::incr(&stats.treat_as_withdraw);
             withdrawn.extend(announced.drain(..));

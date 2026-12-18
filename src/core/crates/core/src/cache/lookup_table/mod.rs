@@ -21,8 +21,6 @@ pub mod column;
 pub mod csv;
 pub mod immutable;
 pub mod index;
-mod inspect;
-pub use inspect::Partition;
 pub mod loader;
 pub mod metrics;
 pub mod mutable;
@@ -647,6 +645,21 @@ impl TableRead {
             tally.record(found.is_some());
         }
         found
+    }
+
+    /// Read a stored prefix without falling back to a covering route.
+    pub fn exact(&self, key: &[cell::KeyRef<'_>], net: IpNet) -> Option<Match<'_>> {
+        let row = match &self.data {
+            Snapshot::Immutable(data) => Row::Immutable {
+                data,
+                row: data.exact(key, net)?,
+            },
+            Snapshot::Mutable(t) => Row::Mutable(t.table.get_prefix(key, net)?),
+        };
+        Some(Match {
+            row,
+            prefix: Some(net),
+        })
     }
 
     /// A record whose probe key could not be built at all — a missing or

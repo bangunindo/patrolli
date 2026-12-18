@@ -122,16 +122,11 @@ pub fn start(
     };
     cfg.validate()?;
     let (listener, guard) = bind(&cfg).context("bind inspection socket")?;
-    patrolli_listener::bgp::inspect::enable(cfg.bgp.recent_events);
     let slots = Arc::new(Semaphore::new(cfg.max_connections));
-    let scans = Arc::new(Semaphore::new(cfg.max_concurrent_scans));
-    let cache = cache::get_cache();
-    cache.item.write().enable_name_index();
     let ctx = Arc::new(handlers::Context {
         cfg,
-        cache,
+        cache: cache::get_cache(),
         role,
-        dns: global.dns.clone(),
     });
     Ok(Some(tokio::spawn(async move {
         let _guard = guard;
@@ -154,9 +149,8 @@ pub fn start(
                         }
                     };
                     let ctx = ctx.clone();
-                    let scans = scans.clone();
                     tasks.spawn(async move {
-                        let _ = serve(ctx, stream, scans, permit).await;
+                        let _ = serve(ctx, stream, permit).await;
                     });
                 }
             }
@@ -168,7 +162,6 @@ pub fn start(
 async fn serve(
     ctx: Arc<handlers::Context>,
     mut stream: UnixStream,
-    scans: Arc<Semaphore>,
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<()> {
     let peer = stream.peer_cred()?;
@@ -176,7 +169,7 @@ async fn serve(
     let uid = peer.uid();
     let start = Instant::now();
     let cfg = &ctx.cfg;
-    let mut label = "invalid".to_owned();
+    let mut label = "invalid";
     let process = async {
         let reply = if uid != 0
             && uid != rustix::process::geteuid().as_raw()
@@ -191,26 +184,14 @@ async fn serve(
                 Err(_) => Response::error(2, "invalid or oversized request"),
                 Ok(r) if r.version != VERSION => Response::error(9, "unsupported protocol version"),
                 Ok(r) => {
-                    let command = serde_json::to_value(&r.command)?;
-                    if let Some((name, args)) = command.as_object().and_then(|o| o.iter().next()) {
-                        label = format!("{} {}", name, args["action"].as_str().unwrap_or_default());
-                    } else if let Some(name) = command.as_str() {
-                        label = name.to_owned()
-                    }
+                    label = r.command.label();
                     let ctx = ctx.clone();
                     let permit = permit.clone();
                     tokio::task::spawn_blocking(move || {
                         // Keep permits until work actually stops, even if the client times out.
                         let _slot = permit;
-                        let _scan = if needs_scan_permit(&r.command) {
-                            match scans.try_acquire_owned() {
-                                Ok(p) => Some(p),
-                                Err(_) => return Response::error(7, "scan busy"),
-                            }
-                        } else {
-                            None
-                        };
-                        handlers::dispatch(&ctx, r, start).unwrap_or_else(|e| Response::error(2, e))
+                        handlers::dispatch(&ctx, r.command, start + ctx.cfg.request_timeout)
+                            .unwrap_or_else(|e| Response::error(2, e))
                     })
                     .await?
                 }
@@ -227,10 +208,7 @@ async fn serve(
     let mut code = reply.code;
     if serde_json::to_writer(&mut writer, &reply).is_err() {
         code = 7;
-        bytes = serde_json::to_vec(&Response::error(
-            7,
-            "response exceeds byte limit; reduce --limit",
-        ))?;
+        bytes = serde_json::to_vec(&Response::error(7, "response exceeds byte limit"))?;
     }
     if cfg.audit {
         tracing::info!(target: AUDIT_TARGET, uid, gid = peer.gid(), command = %label, code,
@@ -244,69 +222,6 @@ async fn serve(
         .max(std::time::Duration::from_millis(50));
     timeout(remaining, stream.write_all(&bytes)).await??;
     Ok(())
-}
-
-fn needs_scan_permit(cmd: &Command) -> bool {
-    match cmd {
-        Command::Lookup {
-            action:
-                Lookup::List
-                | Lookup::Shards
-                | Lookup::Diagnose
-                | Lookup::Consumers
-                | Lookup::Producers
-                | Lookup::Usage
-                | Lookup::Batch
-                | Lookup::Test
-                | Lookup::Scan
-                | Lookup::Sample
-                | Lookup::Covering
-                | Lookup::LessSpecific
-                | Lookup::MoreSpecific
-                | Lookup::Locate
-                | Lookup::Compare
-                | Lookup::Partitions
-                | Lookup::PartitionStats,
-            ..
-        }
-        | Command::Bgp {
-            action:
-                Bgp::Vrfs
-                | Bgp::Routers
-                | Bgp::Sync
-                | Bgp::Families
-                | Bgp::Retained
-                | Bgp::Paths
-                | Bgp::Events,
-            ..
-        }
-        | Command::Dns {
-            action: Dns::Pending,
-            ..
-        }
-        | Command::Listener {
-            action: Listener::Match,
-            ..
-        }
-        | Command::Processor {
-            action: Processor::Graph | Processor::Route,
-            ..
-        }
-        | Command::Cache {
-            action: Cache::Consistency,
-        }
-        | Command::Doctor
-        | Command::Item {
-            action: Item::List, ..
-        } => true,
-        Command::Host { host, .. } => host.parse::<uuid::Uuid>().is_err(),
-        Command::Endpoint { endpoint, .. } => endpoint.parse::<uuid::Uuid>().is_err(),
-        Command::Listener { listener, .. } => listener.parse::<uuid::Uuid>().is_err(),
-        Command::Processor {
-            processor: Some(p), ..
-        } => p.parse::<uuid::Uuid>().is_err(),
-        _ => false,
-    }
 }
 
 struct Limited<'a>(&'a mut Vec<u8>, usize);
@@ -386,47 +301,5 @@ mod tests {
         fs::set_permissions(dir.path().join("run"), fs::Permissions::from_mode(0o777))?;
         assert!(bind(&cfg).is_err());
         Ok(())
-    }
-
-    #[test]
-    fn scan_permit_gates_expensive_commands_and_name_scans() {
-        let id = uuid::Uuid::now_v7().to_string();
-        assert!(!needs_scan_permit(&Command::Status));
-        assert!(!needs_scan_permit(&Command::Host {
-            action: Get::Get,
-            host: id.clone(),
-        }));
-        assert!(needs_scan_permit(&Command::Host {
-            action: Get::Get,
-            host: "web".into(),
-        }));
-        assert!(!needs_scan_permit(&Command::Processor {
-            action: Processor::Get,
-            processor: Some(id),
-        }));
-        assert!(needs_scan_permit(&Command::Processor {
-            action: Processor::Get,
-            processor: Some("enrich".into()),
-        }));
-        assert!(needs_scan_permit(&Command::Processor {
-            action: Processor::Graph,
-            processor: None,
-        }));
-        assert!(needs_scan_permit(&Command::Lookup {
-            action: Lookup::Batch,
-            table: Some("geo".into()),
-        }));
-        assert!(needs_scan_permit(&Command::Lookup {
-            action: Lookup::Test,
-            table: Some("enrich".into()),
-        }));
-        assert!(needs_scan_permit(&Command::Lookup {
-            action: Lookup::Shards,
-            table: Some("routes".into()),
-        }));
-        assert!(needs_scan_permit(&Command::Bgp {
-            action: Bgp::Paths,
-            address: Some("10.0.0.1".into()),
-        }));
     }
 }
