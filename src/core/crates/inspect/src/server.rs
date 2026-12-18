@@ -29,6 +29,9 @@ use tokio_util::sync::CancellationToken;
 pub const AUDIT_TARGET: &str = "patrolli::inspect::audit";
 
 struct Socket {
+    // Keep the listener open through Drop. Once closed and unlinked, its
+    // inode number can immediately be reused by a replacement at this path.
+    listener: UnixListener,
     path: PathBuf,
     dev: u64,
     ino: u64,
@@ -37,6 +40,7 @@ struct Socket {
 impl Drop for Socket {
     fn drop(&mut self) {
         if let Ok(m) = self.path.symlink_metadata()
+            && m.file_type().is_socket()
             && m.dev() == self.dev
             && m.ino() == self.ino
         {
@@ -45,7 +49,7 @@ impl Drop for Socket {
     }
 }
 
-fn bind(cfg: &Inspect) -> Result<(UnixListener, Socket)> {
+fn bind(cfg: &Inspect) -> Result<Socket> {
     let path = &cfg.socket;
     let uid = rustix::process::geteuid().as_raw();
     let parent = path.parent().context("missing socket parent")?;
@@ -96,7 +100,8 @@ fn bind(cfg: &Inspect) -> Result<(UnixListener, Socket)> {
     }
     let listener = UnixListener::bind(path)?;
     let m = path.symlink_metadata()?;
-    let guard = Socket {
+    let socket = Socket {
+        listener,
         path: path.clone(),
         dev: m.dev(),
         ino: m.ino(),
@@ -109,7 +114,7 @@ fn bind(cfg: &Inspect) -> Result<(UnixListener, Socket)> {
         path,
         fs::Permissions::from_mode(if cfg.group.is_some() { 0o660 } else { 0o600 }),
     )?;
-    Ok((listener, guard))
+    Ok(socket)
 }
 
 pub fn start(
@@ -121,7 +126,7 @@ pub fn start(
         return Ok(None);
     };
     cfg.validate()?;
-    let (listener, guard) = bind(&cfg).context("bind inspection socket")?;
+    let socket = bind(&cfg).context("bind inspection socket")?;
     let slots = Arc::new(Semaphore::new(cfg.max_connections));
     let ctx = Arc::new(handlers::Context {
         cfg,
@@ -129,7 +134,6 @@ pub fn start(
         role,
     });
     Ok(Some(tokio::spawn(async move {
-        let _guard = guard;
         let mut tasks = JoinSet::new();
         loop {
             tokio::select! {
@@ -139,7 +143,7 @@ pub fn start(
                 Ok(permit) = slots.clone().acquire_owned() => {
                     let stream = tokio::select! {
                         _ = stop.cancelled() => break,
-                        s = listener.accept() => match s {
+                        s = socket.listener.accept() => match s {
                             Ok((s,_)) => s,
                             Err(e) => {
                                 tracing::warn!(error = %e, "inspection accept failed");
@@ -250,17 +254,32 @@ mod tests {
             socket: dir.path().join("private/control.sock"),
             ..Inspect::default()
         };
-        let (listener, guard) = bind(&cfg)?;
+        let socket = bind(&cfg)?;
         assert!(bind(&cfg).is_err());
-        drop(listener);
         fs::remove_file(&cfg.socket)?;
         fs::write(&cfg.socket, b"replacement")?;
-        drop(guard);
-        assert!(bind(&cfg).is_err());
+        drop(socket);
         assert_eq!(fs::read(&cfg.socket)?, b"replacement");
+        assert!(bind(&cfg).is_err());
         fs::remove_file(&cfg.socket)?;
         symlink(dir.path().join("other"), &cfg.socket)?;
         assert!(bind(&cfg).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cleanup_leaves_a_replacement_listener_reachable() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = Inspect {
+            socket: dir.path().join("private/control.sock"),
+            ..Inspect::default()
+        };
+        let socket = bind(&cfg)?;
+        fs::remove_file(&cfg.socket)?;
+        let replacement = UnixListener::bind(&cfg.socket)?;
+        drop(socket);
+        let _client = UnixStream::connect(&cfg.socket).await?;
+        replacement.accept().await?;
         Ok(())
     }
 
@@ -289,13 +308,12 @@ mod tests {
         let errors: Vec<_> = results.iter().filter_map(|r| r.as_ref().err()).collect();
         assert_eq!(errors.len(), 3, "{errors:?}");
         let mut winners = results.into_iter().flatten();
-        let (listener, guard) = winners.next().context("no listener bound")?;
+        let socket = winners.next().context("no listener bound")?;
         assert!(winners.next().is_none());
         let _client = UnixStream::connect(&cfg.socket).await?;
-        listener.accept().await?;
-        drop(listener);
-        assert!(bind(&cfg).is_err(), "guard still owns the socket");
-        drop(guard);
+        socket.listener.accept().await?;
+        assert!(bind(&cfg).is_err(), "winner still owns the socket");
+        drop(socket);
         assert!(!cfg.socket.exists());
         drop(bind(&cfg)?);
         fs::set_permissions(dir.path().join("run"), fs::Permissions::from_mode(0o777))?;
