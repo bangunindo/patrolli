@@ -86,10 +86,8 @@ pub fn handle(ctx: &Context, action: Lookup, deadline: Instant) -> Result<Respon
     {
         table
     } else {
-        let mut tables = registry
-            .tables()
-            .into_iter()
-            .filter(|t| t.meta().name.as_str() == name);
+        let snapshot = registry.snapshot();
+        let mut tables = snapshot.values().filter(|t| t.meta().name.as_str() == name);
         let Some(table) = tables.next() else {
             return Ok(Response::error(4, "TABLE_NOT_FOUND"));
         };
@@ -100,7 +98,7 @@ pub fn handle(ctx: &Context, action: Lookup, deadline: Instant) -> Result<Respon
                 other.id()
             );
         }
-        table
+        table.clone()
     };
     if let Lookup::Get {
         key, point, prefix, ..

@@ -49,6 +49,32 @@ fn lookup_list_charges_escaped_names_separators_and_envelope() -> Result<()> {
 }
 
 #[test]
+fn lookup_prefers_ids_and_reports_both_matches_for_duplicate_names() -> Result<()> {
+    let ctx = context();
+    let [a, b, c] = [(); 3].map(|_| Uuid::now_v7());
+    for (id, name) in [(a, "owners"), (b, "owners"), (c, &a.to_string())] {
+        let table = serde_json::from_value(json!({
+            "id": id, "name": name,
+            "source": {"type":"processor","columns":[{"name":"tenant"}]},
+            "key": {"type":"hash","key_columns":["tenant"]}
+        }))?;
+        ctx.cache.lookup_table.insert(&table)?;
+    }
+    let describe = |table| {
+        dispatch(
+            &ctx,
+            Command::Lookup(Lookup::Describe { table }),
+            Instant::now() + ctx.cfg.request_timeout,
+        )
+    };
+    assert_eq!(describe(a.to_string())?.data["id"], a.to_string());
+    let error = describe("owners".into()).unwrap_err().to_string();
+    assert!(error.contains("AMBIGUOUS_NAME"));
+    assert!(error.contains(&a.to_string()) && error.contains(&b.to_string()));
+    Ok(())
+}
+
+#[test]
 fn channel_list_limits_the_combined_snapshots_and_respects_the_deadline() -> Result<()> {
     use patrolli::common::internal_metrics::{Channel, ChannelKind, ChannelState, InternalMetrics};
 
