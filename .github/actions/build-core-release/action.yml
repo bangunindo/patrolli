@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 PT Bangunindo Teknusa Jaya
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Build core release
+description: Compile on the native runner and stage just the executable for BuildKit.
+outputs:
+  build-context:
+    description: Named context overriding the Dockerfile's binary stage.
+    value: ${{ steps.build.outputs.context }}
+runs:
+  using: composite
+  steps:
+    - name: Use lld on ARM64
+      if: runner.arch == 'ARM64'
+      shell: bash
+      run: echo 'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+    - uses: ./.github/actions/setup-rust
+      with:
+        shared-key: core-release
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'bangunindo/patrolli' }}
+    - name: Compile and stage patrolli
+      id: build
+      shell: bash
+      working-directory: src/core
+      run: |
+        cargo build --release --locked --bin patrolli
+        install -Dm755 target/release/patrolli "$RUNNER_TEMP/core-binary/patrolli"
+        sha256sum "$RUNNER_TEMP/core-binary/patrolli"
+        echo "context=binary=$RUNNER_TEMP/core-binary" >> "$GITHUB_OUTPUT"

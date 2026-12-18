@@ -74,6 +74,13 @@ async fn user_reads_apply_target_privacy_and_preserve_filters() {
         assert_eq!(body["data"]["users"][0]["username"], "operator");
         assert!(body["data"]["users"][0].get("email").is_none());
     }
+    for (suffix, total) in [("?username=missing", 0), ("?offset=4", 4)] {
+        let (status, body) =
+            send(h.request(Method::GET, &format!("/api/v1/users{suffix}"), &users[0])).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["users"], serde_json::json!([]));
+        assert_eq!(body["data"]["total"], total);
+    }
     for suffix in [
         "?email=operator@example.test",
         "?allow_sso=true",
