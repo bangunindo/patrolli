@@ -3094,6 +3094,26 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Pipeline creation not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3174,7 +3194,7 @@
           "pipelines"
         ],
         "summary": "Update a pipeline",
-        "description": "Replaces the name, visibility, status and the host and sink subsets.\nDisabling a pipeline stops what its sources receive from going further,\nwithout sending it anywhere else.",
+        "description": "Replaces the name, status, and available hosts and sinks. Changing status or\nthe available hosts and sinks requires their respective permissions.\nDisabling a pipeline stops what its sources receive from going further,\nwithout sending it anywhere else.",
         "operationId": "update_pipeline",
         "parameters": [
           {
@@ -3221,7 +3241,7 @@
             }
           },
           "403": {
-            "description": "Only the owner can change the visibility",
+            "description": "One or more pipeline changes are not permitted",
             "content": {
               "application/json": {
                 "schema": {
@@ -3272,7 +3292,7 @@
           "pipelines"
         ],
         "summary": "Delete a pipeline",
-        "description": "Only the owner can delete a pipeline. A pipeline whose owner was deleted\ncan be deleted by anyone.",
+        "description": "Requires pipeline ownership or the `pipelines:delete` grant for all pipelines.",
         "operationId": "delete_pipeline",
         "parameters": [
           {
@@ -3298,7 +3318,7 @@
             }
           },
           "403": {
-            "description": "Caller is not the owner",
+            "description": "Pipeline deletion not permitted",
             "content": {
               "application/json": {
                 "schema": {
@@ -3456,6 +3476,16 @@
           },
           "400": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Pipeline editing not permitted",
             "content": {
               "application/json": {
                 "schema": {
@@ -3674,6 +3704,16 @@
           },
           "400": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Pipeline editing not permitted",
             "content": {
               "application/json": {
                 "schema": {
@@ -7710,11 +7750,6 @@
             },
             "description": "Sinks the canvas may use.",
             "uniqueItems": true
-          },
-          "visibility": {
-            "type": "integer",
-            "format": "int32",
-            "default": 0
           }
         }
       },
@@ -11086,7 +11121,9 @@
           },
           "visibility": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Always `0` (private).",
+            "deprecated": true
           }
         }
       },
@@ -12679,7 +12716,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Null when the owner was deleted. Such a pipeline is always public."
+            "description": "Null when the owner was deleted."
           },
           "pipeline_id": {
             "type": "string",
@@ -12694,7 +12731,9 @@
           },
           "visibility": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Always `0` (private).",
+            "deprecated": true
           }
         }
       },
@@ -14905,7 +14944,7 @@
                   "null"
                 ],
                 "format": "uuid",
-                "description": "Null when the owner was deleted. Such a pipeline is always public."
+                "description": "Null when the owner was deleted."
               },
               "pipeline_id": {
                 "type": "string",
@@ -14920,7 +14959,9 @@
               },
               "visibility": {
                 "type": "integer",
-                "format": "int32"
+                "format": "int32",
+                "description": "Always `0` (private).",
+                "deprecated": true
               }
             }
           },
@@ -17330,7 +17371,6 @@
         "required": [
           "last_updated",
           "name",
-          "visibility",
           "adm_status",
           "host_ids",
           "sink_ids"
@@ -17367,11 +17407,6 @@
               "format": "uuid"
             },
             "uniqueItems": true
-          },
-          "visibility": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Only the owner can change it."
           }
         }
       },

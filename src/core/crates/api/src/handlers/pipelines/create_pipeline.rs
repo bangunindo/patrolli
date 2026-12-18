@@ -6,10 +6,10 @@ use crate::error::ApiResultExt;
 use crate::handlers::pipelines::{
     PIPELINE_COLUMNS, PipelineDetail, fmt_ids, load_detail, missing_ids, now, row_to_pipeline,
 };
-use crate::jwt::AuthUser;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{Extension, Json, extract::State, http::StatusCode};
+use patrolli::authz::Actor;
 use patrolli::db::schema::{
     AdmStatus, Hosts, PipelineCanvases, PipelineHosts, PipelineSinks, Pipelines, Sinks, Visibility,
     default_adm_status,
@@ -25,9 +25,6 @@ use uuid::Uuid;
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreatePipelineRequest {
     pub name: String,
-    #[serde(default = "default_visibility")]
-    #[schema(default = default_visibility, value_type = i16)]
-    pub visibility: Visibility,
     #[serde(default = "default_adm_status")]
     #[schema(default = default_adm_status, value_type = i16)]
     pub adm_status: AdmStatus,
@@ -37,10 +34,6 @@ pub struct CreatePipelineRequest {
     /// Sinks the canvas may use.
     #[serde(default)]
     pub sink_ids: BTreeSet<Uuid>,
-}
-
-fn default_visibility() -> Visibility {
-    Visibility::Private
 }
 
 /// Create a pipeline
@@ -57,6 +50,8 @@ fn default_visibility() -> Visibility {
     responses(
         (status = 201, description = "Pipeline created", body = ResponseData<PipelineDetail>),
         (status = 400, description = "Validation error", body = ResponseError),
+        (status = 401, description = "Authentication required", body = ResponseError),
+        (status = 403, description = "Pipeline creation not permitted", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "pipelines",
@@ -66,7 +61,7 @@ fn default_visibility() -> Visibility {
 )]
 pub async fn create_pipeline(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(actor): Extension<Actor>,
     Json(payload): Json<CreatePipelineRequest>,
 ) -> Result<ResponseData<PipelineDetail>, ResponseError> {
     // validate request
@@ -114,8 +109,8 @@ pub async fn create_pipeline(
         .values([
             pipeline_id.into(),
             payload.name.into(),
-            (payload.visibility as i16).into(),
-            auth_user.user_id.into(),
+            (Visibility::Private as i16).into(),
+            actor.user_id().into(),
             (payload.adm_status as i16).into(),
             now.into(),
             now.into(),

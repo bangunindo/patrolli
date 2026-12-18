@@ -25,12 +25,13 @@ pub use update_pipeline::update_pipeline;
 pub use update_pipeline_graph::update_pipeline_graph;
 pub use update_pipeline_node::update_pipeline_node;
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::ResponseError;
 use axum::http::StatusCode;
 use chrono::{DateTime, SubsecRound, Utc};
 use deadpool_postgres::GenericClient;
-use patrolli::authz::{Action, Actor, PipelineAccess, Resource};
+use patrolli::authz::{Action, Actor, PipelineAccess, PipelineRole, Resource};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{
     AdmStatus, PipelineCanvases, PipelineHosts, PipelineSinks, PipelineUserRoles, Pipelines,
@@ -46,10 +47,9 @@ use std::collections::{BTreeSet, HashSet};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
-const PIPELINE_COLUMNS: [Pipelines; 7] = [
+const PIPELINE_COLUMNS: [Pipelines; 6] = [
     Pipelines::PipelineId,
     Pipelines::Name,
-    Pipelines::Visibility,
     Pipelines::OwnerUserId,
     Pipelines::AdmStatus,
     Pipelines::CreatedAt,
@@ -102,7 +102,6 @@ pub struct PipelinesHandler;
 pub struct ManagedPipeline {
     pub pipeline_id: Uuid,
     pub name: String,
-    pub visibility: Visibility,
     pub owner_user_id: Option<Uuid>,
     pub adm_status: AdmStatus,
     pub created_at: DateTime<Utc>,
@@ -110,13 +109,11 @@ pub struct ManagedPipeline {
 }
 
 fn row_to_pipeline(row: &tokio_postgres::Row) -> anyhow::Result<ManagedPipeline> {
-    let visibility: i16 = row.try_get("visibility")?;
     let adm_status: i16 = row.try_get("adm_status")?;
 
     Ok(ManagedPipeline {
         pipeline_id: row.try_get("pipeline_id")?,
         name: row.try_get("name")?,
-        visibility: visibility.try_into()?,
         owner_user_id: row.try_get("owner_user_id")?,
         adm_status: adm_status.try_into()?,
         created_at: row.try_get("created_at")?,
@@ -135,9 +132,11 @@ pub struct PipelineCanvas {
 pub struct PipelineDetail {
     pub pipeline_id: Uuid,
     pub name: String,
+    /// Always `0` (private).
+    #[deprecated(note = "Pipelines are private.")]
     #[schema(value_type = i16)]
     pub visibility: Visibility,
-    /// Null when the owner was deleted. Such a pipeline is always public.
+    /// Null when the owner was deleted.
     pub owner_user_id: Option<Uuid>,
     #[schema(value_type = i16)]
     pub adm_status: AdmStatus,
@@ -180,6 +179,53 @@ async fn find_viewable_pipeline(
     actor: &Actor,
 ) -> Result<ManagedPipeline, ResponseError> {
     query_pipeline(client, pipeline_id, viewable_pipelines(actor), false).await
+}
+
+async fn authorize_pipeline_write(
+    tx: &deadpool_postgres::Transaction<'_>,
+    pipeline_id: Uuid,
+    actor: &Actor,
+    action: Action,
+) -> Result<(ManagedPipeline, Resource<'static>), ResponseError> {
+    let pipeline = query_pipeline(tx, pipeline_id, Cond::all(), true).await?;
+    // Read invitations after any wait for the parent lock.
+    let invitation = if pipeline.owner_user_id == Some(actor.user_id()) {
+        None
+    } else {
+        let (sql, values) = DbQuery::select()
+            .column(PipelineUserRoles::Role)
+            .from(PipelineUserRoles::Table)
+            .and_where(Expr::col(PipelineUserRoles::PipelineId).eq(pipeline_id))
+            .and_where(Expr::col(PipelineUserRoles::UserId).eq(actor.user_id()))
+            .build_postgres(PostgresQueryBuilder);
+        let row = tx
+            .query_opt(sql.as_str(), &values.as_params())
+            .await
+            .ctx("query pipeline invitation")?;
+        let role = row
+            .map(|row| row.try_get::<_, String>(0))
+            .transpose()
+            .ctx("read pipeline invitation")?;
+        match role.as_deref() {
+            None => None,
+            Some("viewer") => Some(PipelineRole::Viewer),
+            Some("editor") => Some(PipelineRole::Editor),
+            Some(_) => Err(anyhow::anyhow!("unknown pipeline invitation role"))
+                .ctx("read pipeline invitation")?,
+        }
+    };
+    let resource = Resource::Pipeline(PipelineAccess {
+        owner_user_id: pipeline.owner_user_id,
+        invitation,
+    });
+    if let Err(denied) = require(actor, action, resource) {
+        return Err(if actor.allows(Action::PipelinesView, resource) {
+            denied
+        } else {
+            not_found(pipeline_id)
+        });
+    }
+    Ok((pipeline, resource))
 }
 
 fn visible_to(user_id: Uuid) -> Cond {
@@ -225,6 +271,7 @@ async fn query_pipeline(
 }
 
 /// Adds the host and sink subsets and the canvases to a pipeline.
+#[allow(deprecated)]
 async fn load_detail(
     client: &impl GenericClient,
     pipeline: ManagedPipeline,
@@ -282,7 +329,7 @@ async fn load_detail(
     Ok(PipelineDetail {
         pipeline_id: id,
         name: pipeline.name,
-        visibility: pipeline.visibility,
+        visibility: Visibility::Private,
         owner_user_id: pipeline.owner_user_id,
         adm_status: pipeline.adm_status,
         created_at: pipeline.created_at,

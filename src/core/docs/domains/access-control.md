@@ -28,7 +28,8 @@ Read this before changing authentication, permissions, user management, or pipel
 ## Policy not yet enforced by the API
 
 - Pipeline list, detail, canvas graph, and node reads require ownership, an Editor or Viewer invitation, or `pipelines:view` for all pipelines. The legacy visibility flag does not grant access on these routes. Lists filter access before counting and paging.
-- Pipeline writes still use legacy visibility and ownership rules. Invitation management, ownership transfer, pipeline-owned resource checks, and capture and preview authorization still need API enforcement.
+- Creating a pipeline requires `pipelines:create`. Existing pipeline writes check the required action after locking the pipeline and reading the caller's invitation. Metadata updates also check `pipelines:operate` for status changes and `pipelines:manage_hosts_sinks` for changes to the available hosts or sinks. Create and update ignore the legacy `visibility` field. Pipeline responses keep it for compatibility and always report `0` (private).
+- Invitation management, ownership transfer, pipeline-owned resource checks, and capture and preview authorization still need API enforcement.
 - Role-definition management is separate from account role assignment. The action registry and policy checks exist, but role-definition management endpoints do not. Backend UI capability responses are also deferred. Derive any future capability responses from existing grants and safeguards; do not store menu permissions.
 
 ## Verification

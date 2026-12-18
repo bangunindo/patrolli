@@ -73,6 +73,8 @@ impl From<PipelineOrderBy> for ColumnRef {
 pub struct ListPipelineResponseInner {
     pub pipeline_id: Uuid,
     pub name: String,
+    /// Always `0` (private).
+    #[deprecated(note = "Pipelines are private.")]
     #[schema(value_type = i16)]
     pub visibility: Visibility,
     pub sink_count: i64,
@@ -86,13 +88,14 @@ pub struct ListPipelineResponseInner {
     pub last_updated: DateTime<Utc>,
 }
 
+#[allow(deprecated)]
 fn row_to_list_pipeline(row: &tokio_postgres::Row) -> anyhow::Result<ListPipelineResponseInner> {
     let pipeline = row_to_pipeline(row)?;
 
     Ok(ListPipelineResponseInner {
         pipeline_id: pipeline.pipeline_id,
         name: pipeline.name,
-        visibility: pipeline.visibility,
+        visibility: Visibility::Private,
         sink_count: row.try_get("sink_count")?,
         host_count: row.try_get("host_count")?,
         owner_user_id: pipeline.owner_user_id,

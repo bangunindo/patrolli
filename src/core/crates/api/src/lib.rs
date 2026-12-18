@@ -24,7 +24,7 @@ use axum::extract::MatchedPath;
 use axum::http::{Method, Request, header};
 use axum::{Router, middleware, response::Response, routing::MethodFilter};
 use patrolli::{
-    authz::Action::{ConfigCreate, ConfigDelete, ConfigEdit, ConfigView},
+    authz::Action::{ConfigCreate, ConfigDelete, ConfigEdit, ConfigView, PipelinesCreate},
     config::cluster::CorsConfig,
 };
 use std::sync::Arc;
@@ -428,7 +428,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route(
             MethodFilter::POST,
             "/api/v1/pipelines",
-            Authenticated,
+            Permission(PipelinesCreate),
             pipelines::create_pipeline,
         )
         .route(
@@ -440,13 +440,13 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route(
             MethodFilter::DELETE,
             "/api/v1/pipelines/{pipeline_id}",
-            Authenticated,
+            ResourceScoped,
             pipelines::delete_pipeline,
         )
         .route(
             MethodFilter::PUT,
             "/api/v1/pipelines/{pipeline_id}",
-            Authenticated,
+            ResourceScoped,
             pipelines::update_pipeline,
         )
         .route(
@@ -458,7 +458,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route(
             MethodFilter::PUT,
             "/api/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/graph",
-            Authenticated,
+            ResourceScoped,
             pipelines::update_pipeline_graph,
         )
         .route(
@@ -470,7 +470,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route(
             MethodFilter::PUT,
             "/api/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}",
-            Authenticated,
+            ResourceScoped,
             pipelines::update_pipeline_node,
         )
         .route(

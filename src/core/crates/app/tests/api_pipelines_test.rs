@@ -91,7 +91,7 @@ async fn insert_sink(h: &Harness) -> Uuid {
 #[tokio::test]
 async fn create_returns_the_pipeline_with_one_empty_canvas() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let (host_a, host_b) = (insert_host(&h).await, insert_host(&h).await);
     let sink = insert_sink(&h).await;
 
@@ -120,25 +120,31 @@ async fn create_returns_the_pipeline_with_one_empty_canvas() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"], created);
 
-    // explicit values are kept
     let created = create(
         &h,
         &alice,
-        json!({ "name": "p2", "visibility": 1, "adm_status": 0 }),
+        json!({ "name": "p2", "visibility": 5, "adm_status": 0 }),
     )
     .await;
-    assert_eq!(created["visibility"], 1);
+    assert_eq!(created["visibility"], 0);
     assert_eq!(created["adm_status"], 0);
     assert_eq!(created["host_ids"], json!([]));
     assert_eq!(created["sink_ids"], json!([]));
 }
 
-/// Bad input (empty name, unknown host or sink, unknown visibility) is rejected with a clear message.
+/// An empty name or unknown host or sink is rejected with a clear message.
 /// None of the rejected requests leave a row behind.
 #[tokio::test]
 async fn create_rejects_invalid_input_and_writes_nothing() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let member = h.user("member").await;
+    let (status, _) = send(
+        h.request(Method::POST, PATH, &member)
+            .json(&json!({ "name": "p" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let alice = h.user_with_role("alice", "operator").await;
     let host = insert_host(&h).await;
     let missing = Uuid::now_v7();
 
@@ -175,14 +181,6 @@ async fn create_rejects_invalid_input_and_writes_nothing() {
         "{response}"
     );
 
-    // unknown visibility is rejected by the json extractor
-    let (status, _) = send(
-        h.request(Method::POST, PATH, &alice)
-            .json(&json!({ "name": "p", "visibility": 5 })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-
     assert_eq!(count(&h, "SELECT count(*) FROM pipelines").await, 0);
     assert_eq!(count(&h, "SELECT count(*) FROM pipeline_canvases").await, 0);
 }
@@ -190,8 +188,8 @@ async fn create_rejects_invalid_input_and_writes_nothing() {
 #[tokio::test]
 async fn list_filters_pipeline_access_before_paging_and_counting() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
-    let bob = h.user("bob").await;
+    let alice = h.user_with_role("alice", "operator").await;
+    let bob = h.user_with_role("bob", "operator").await;
     create(&h, &alice, json!({ "name": "alice private" })).await;
     create(
         &h,
@@ -264,8 +262,8 @@ async fn invite(h: &Harness, pipeline: &Value, user: &TestUser, role: &str) {
 #[tokio::test]
 async fn pipeline_details_require_ownership_an_invitation_or_view_all() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
-    let bob = h.user("bob").await;
+    let alice = h.user_with_role("alice", "operator").await;
+    let bob = h.user_with_role("bob", "operator").await;
     let private = create(&h, &alice, json!({ "name": "alice private" })).await;
     let public = create(&h, &bob, json!({ "name": "bob public", "visibility": 1 })).await;
     let private_id = private["pipeline_id"].as_str().unwrap();
@@ -285,13 +283,11 @@ async fn pipeline_details_require_ownership_an_invitation_or_view_all() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// Only the owner can delete: someone else's public pipeline is 403, their private one 404.
-/// A deleted pipeline is gone together with its canvas.
 #[tokio::test]
-async fn only_the_owner_can_delete_a_pipeline() {
+async fn pipeline_delete_requires_ownership_or_delete_all() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
-    let bob = h.user("bob").await;
+    let alice = h.user_with_role("alice", "operator").await;
+    let bob = h.user_with_role("bob", "operator").await;
     let private = create(&h, &alice, json!({ "name": "alice private" })).await;
     let public = create(&h, &bob, json!({ "name": "bob public", "visibility": 1 })).await;
     let private_id = private["pipeline_id"].as_str().unwrap();
@@ -301,18 +297,21 @@ async fn only_the_owner_can_delete_a_pipeline() {
     let (status, _) = delete(&h, &bob, private_id).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // a public pipeline of someone else can be seen but not deleted
+    assert_eq!(delete(&h, &alice, public_id).await.0, StatusCode::NOT_FOUND);
+    invite(&h, &public, &alice, "editor").await;
     let (status, body) = delete(&h, &alice, public_id).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(count(&h, "SELECT count(*) FROM pipelines").await, 2);
 
-    let (status, _) = delete(&h, &bob, public_id).await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let (status, _) = delete(&h, &admin, public_id).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = get(&h, &bob, public_id).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = delete(&h, &bob, public_id).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    sql(&h, &format!("UPDATE users SET role_id = (SELECT role_id FROM roles WHERE builtin_key = 'member') WHERE user_id = '{}'", alice.user_id)).await;
     let (status, _) = delete(&h, &alice, private_id).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(count(&h, "SELECT count(*) FROM pipelines").await, 0);
@@ -322,8 +321,8 @@ async fn only_the_owner_can_delete_a_pipeline() {
 #[tokio::test]
 async fn unowned_pipeline_is_hidden_from_uninvited_readers() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
-    let bob = h.user("bob").await;
+    let alice = h.user_with_role("alice", "operator").await;
+    let bob = h.user_with_role("bob", "operator").await;
     let admin = h.user_with_role("admin", "admin").await;
     let private = create(&h, &alice, json!({ "name": "alice private" })).await;
     let id = private["pipeline_id"].as_str().unwrap();
@@ -341,6 +340,10 @@ async fn unowned_pipeline_is_hidden_from_uninvited_readers() {
     let (status, body) = get(&h, &admin, id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["owner_user_id"], Value::Null);
+    assert_eq!(body["data"]["visibility"], 0);
+    assert_eq!(list(&h, &admin, "").await["pipelines"][0]["visibility"], 0);
+    assert_eq!(delete(&h, &bob, id).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(delete(&h, &admin, id).await.0, StatusCode::NO_CONTENT);
 }
 
 /// A deleted host or sink drops out of the pipeline's host_ids / sink_ids.
@@ -348,7 +351,7 @@ async fn unowned_pipeline_is_hidden_from_uninvited_readers() {
 #[tokio::test]
 async fn deleting_hosts_and_sinks_removes_them_from_the_subsets() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let (host_a, host_b) = (insert_host(&h).await, insert_host(&h).await);
     let (sink_a, sink_b) = (insert_sink(&h).await, insert_sink(&h).await);
     let created = create(
@@ -377,8 +380,8 @@ async fn deleting_hosts_and_sinks_removes_them_from_the_subsets() {
 #[tokio::test]
 async fn delete_removes_owned_processors_and_their_runtime_rows() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
-    let bob = h.user("bob").await;
+    let alice = h.user_with_role("alice", "operator").await;
+    let bob = h.user_with_role("bob", "operator").await;
     let host = insert_host(&h).await;
     let sink = insert_sink(&h).await;
     let mine = create(
@@ -681,7 +684,7 @@ async fn seed_canvas(h: &Harness, pipeline: &Value, host: Uuid) -> SeededCanvas 
 #[tokio::test]
 async fn graph_reads_the_canvas_structure_in_a_stable_order() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let host = insert_host(&h).await;
     let pipeline = create(&h, &alice, json!({ "name": "p", "host_ids": [host] })).await;
     let seeded = seed_canvas(&h, &pipeline, host).await;
@@ -709,7 +712,7 @@ async fn graph_reads_the_canvas_structure_in_a_stable_order() {
 #[tokio::test]
 async fn new_canvas_has_an_empty_graph() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let pipeline = create(&h, &alice, json!({ "name": "p" })).await;
 
     let (status, body) = get_graph(&h, &alice, &graph_path(&pipeline)).await;
@@ -728,8 +731,8 @@ async fn new_canvas_has_an_empty_graph() {
 #[tokio::test]
 async fn graph_is_scoped_to_its_canvas() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
-    let bob = h.user("bob").await;
+    let alice = h.user_with_role("alice", "operator").await;
+    let bob = h.user_with_role("bob", "operator").await;
     let host = insert_host(&h).await;
     let with_content = create(&h, &bob, json!({ "name": "with content", "visibility": 1 })).await;
     let seeded = seed_canvas(&h, &with_content, host).await;
@@ -764,8 +767,8 @@ async fn graph_is_scoped_to_its_canvas() {
 #[tokio::test]
 async fn graph_not_found_cases() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
-    let bob = h.user("bob").await;
+    let alice = h.user_with_role("alice", "operator").await;
+    let bob = h.user_with_role("bob", "operator").await;
     let alice_a = create(&h, &alice, json!({ "name": "a" })).await;
     let alice_b = create(&h, &alice, json!({ "name": "b" })).await;
     let bob_shared = create(&h, &bob, json!({ "name": "c" })).await;
@@ -824,7 +827,7 @@ async fn graph_not_found_cases() {
 #[tokio::test]
 async fn graph_follows_item_and_sink_deletion() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let host = insert_host(&h).await;
     let pipeline = create(&h, &alice, json!({ "name": "p", "host_ids": [host] })).await;
     let seeded = seed_canvas(&h, &pipeline, host).await;
@@ -879,7 +882,7 @@ fn empty(mut node: Value) -> Value {
 #[tokio::test]
 async fn save_graph_creates_updates_and_deletes_nodes() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let sink = insert_sink(&h).await;
     let pipeline = create(&h, &alice, json!({ "name": "p", "sink_ids": [sink] })).await;
     let path = graph_path(&pipeline);
@@ -1098,7 +1101,7 @@ async fn save_graph_creates_updates_and_deletes_nodes() {
 #[tokio::test]
 async fn save_graph_rejects_a_stale_canvas() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let pipeline = create(&h, &alice, json!({ "name": "p" })).await;
     let path = graph_path(&pipeline);
     let save = |read: &Value| {
@@ -1144,7 +1147,7 @@ async fn save_graph_rejects_a_stale_canvas() {
 #[tokio::test]
 async fn save_graph_rejects_what_the_database_does_not_allow() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let pipeline = create(&h, &alice, json!({ "name": "p" })).await;
     let other = create(&h, &alice, json!({ "name": "other" })).await;
     let path = graph_path(&pipeline);
@@ -1228,7 +1231,7 @@ async fn save_graph_rejects_what_the_database_does_not_allow() {
 #[tokio::test]
 async fn save_graph_keeps_content_and_deletes_it_with_the_node() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let host = insert_host(&h).await;
     let pipeline = create(&h, &alice, json!({ "name": "p", "host_ids": [host] })).await;
     let seeded = seed_canvas(&h, &pipeline, host).await;
@@ -1349,15 +1352,20 @@ async fn save_graph_keeps_content_and_deletes_it_with_the_node() {
     assert_eq!(count(&h, "SELECT count(*) FROM sinks").await, 2);
 }
 
-/// Saving needs the pipeline to be visible and the canvas to be the pipeline's; otherwise 404.
-/// Anyone can save the graph of a public pipeline, not only its owner.
 #[tokio::test]
-async fn save_graph_follows_visibility() {
+async fn save_graph_and_node_require_edit_access() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let bob = h.user("bob").await;
+    let viewer = h.user("viewer").await;
     let private = create(&h, &alice, json!({ "name": "private" })).await;
-    let public = create(&h, &alice, json!({ "name": "public", "visibility": 1 })).await;
+    let public = create(&h, &alice, json!({ "name": "legacy public" })).await;
+    let id = public["pipeline_id"].as_str().unwrap();
+    sql(
+        &h,
+        &format!("UPDATE pipelines SET visibility = 1 WHERE pipeline_id = '{id}'"),
+    )
+    .await;
     let save = |p: &Value| {
         json!({ "last_updated": p["canvases"][0]["last_updated"],
                 "graph": { "nodes": [node(Uuid::now_v7(), "source", 0, 0)], "relations": [] } })
@@ -1376,9 +1384,29 @@ async fn save_graph_follows_visibility() {
     assert_eq!(body["error"]["title"], "Canvas not found");
     assert_eq!(count(&h, "SELECT count(*) FROM pipeline_nodes").await, 0);
 
-    let (status, body) = put_graph(&h, &bob, &graph_path(&public), save(&public)).await;
+    let path = graph_path(&public);
+    assert_eq!(
+        put_graph(&h, &bob, &path, save(&public)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    invite(&h, &public, &viewer, "viewer").await;
+    assert_eq!(
+        put_graph(&h, &viewer, &path, save(&public)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    invite(&h, &public, &bob, "editor").await;
+    let (status, body) = put_graph(&h, &bob, &path, save(&public)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(count(&h, "SELECT count(*) FROM pipeline_nodes").await, 1);
+    let node = node_path(&public, &body["data"]["graph"]["nodes"][0]["node_id"]);
+    let current = get_node(&h, &bob, &node).await;
+    let payload = json!({"last_updated": current["last_updated"], "kind": "source", "data": {"add": [], "remove": []}});
+    assert_eq!(
+        put_node(&h, &viewer, &node, payload.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, body) = put_node(&h, &bob, &node, payload).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 fn node_path(pipeline: &Value, node_id: &Value) -> String {
@@ -1401,7 +1429,7 @@ async fn get_node(h: &Harness, user: &TestUser, path: &str) -> Value {
 #[tokio::test]
 async fn node_content_by_kind() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let host = insert_host(&h).await;
     let pipeline = create(&h, &alice, json!({ "name": "p", "host_ids": [host] })).await;
     let seeded = seed_canvas(&h, &pipeline, host).await;
@@ -1556,8 +1584,8 @@ async fn node_content_by_kind() {
 #[tokio::test]
 async fn node_not_found_cases() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
-    let bob = h.user("bob").await;
+    let alice = h.user_with_role("alice", "operator").await;
+    let bob = h.user_with_role("bob", "operator").await;
     let host = insert_host(&h).await;
     let pipeline = create(&h, &alice, json!({ "name": "p", "host_ids": [host] })).await;
     let other = create(&h, &alice, json!({ "name": "other" })).await;
@@ -1654,7 +1682,7 @@ async fn save_nodes(h: &Harness, user: &TestUser, pipeline: &Value, nodes: Vec<V
 #[tokio::test]
 async fn save_source_adds_and_removes_items() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let (host_a, host_b) = (insert_host(&h).await, insert_host(&h).await);
     let pipeline = create(&h, &alice, json!({ "name": "p", "host_ids": [host_a] })).await;
     let [a1, a2, a3] = [
@@ -1779,7 +1807,7 @@ fn processor(id: Uuid, name: &str, adm_status: i32, config: Value) -> Value {
 #[tokio::test]
 async fn save_group_creates_updates_reorders_and_deletes_processors() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let pipeline = create(&h, &alice, json!({ "name": "p" })).await;
     let group = Uuid::now_v7();
     save_nodes(
@@ -1905,7 +1933,7 @@ async fn save_group_creates_updates_reorders_and_deletes_processors() {
 #[tokio::test]
 async fn save_group_rejects_bad_processors() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let pipeline = create(&h, &alice, json!({ "name": "p" })).await;
     let [group, other_group] = std::array::from_fn(|_| Uuid::now_v7());
     save_nodes(
@@ -2018,7 +2046,7 @@ async fn save_group_rejects_bad_processors() {
 #[tokio::test]
 async fn graph_and_node_saves_do_not_conflict() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let pipeline = create(&h, &alice, json!({ "name": "p" })).await;
     let group = Uuid::now_v7();
     let saved = save_nodes(
@@ -2082,7 +2110,7 @@ async fn graph_and_node_saves_do_not_conflict() {
 #[tokio::test]
 async fn save_sink_sets_and_clears_the_sink() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let [sink_a, sink_b, outside] = [
         insert_sink(&h).await,
         insert_sink(&h).await,
@@ -2280,7 +2308,7 @@ async fn save_node(
 #[tokio::test]
 async fn saving_wires_the_runtime_rows() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let host = insert_host(&h).await;
     let (k1, k2) = (insert_sink(&h).await, insert_sink(&h).await);
     let pipeline = create(
@@ -2450,7 +2478,7 @@ async fn saving_wires_the_runtime_rows() {
 #[tokio::test]
 async fn a_disabled_pipeline_has_no_gate_row() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let host = insert_host(&h).await;
     let k = insert_sink(&h).await;
     let pipeline = create(
@@ -2485,7 +2513,7 @@ async fn a_disabled_pipeline_has_no_gate_row() {
 #[tokio::test]
 async fn cycles_outside_the_canvas_do_not_block_saves() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let pipeline = create(&h, &alice, json!({ "name": "p" })).await;
     let [s, g] = std::array::from_fn(|_| Uuid::now_v7());
     save_nodes(
@@ -2602,7 +2630,7 @@ async fn put_pipeline_from_snapshot(
 ) -> (StatusCode, Value) {
     let id = read["pipeline_id"].as_str().unwrap();
     let mut body = json!({
-        "last_updated": read["last_updated"], "name": read["name"], "visibility": read["visibility"],
+        "last_updated": read["last_updated"], "name": read["name"],
         "adm_status": read["adm_status"], "host_ids": read["host_ids"], "sink_ids": read["sink_ids"],
     });
     for (key, value) in changes.as_object().unwrap() {
@@ -2620,7 +2648,7 @@ async fn put_pipeline_from_snapshot(
 #[tokio::test]
 async fn update_replaces_metadata_and_renames_hidden_processors() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let pipeline = create(&h, &alice, json!({ "name": "p" })).await;
     let s = Uuid::now_v7();
     save_nodes(&h, &alice, &pipeline, vec![node(s, "source", 0, 0)]).await;
@@ -2675,7 +2703,7 @@ async fn update_replaces_metadata_and_renames_hidden_processors() {
 #[tokio::test]
 async fn disable_and_enable_toggle_the_gate_row() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let host = insert_host(&h).await;
     let k = insert_sink(&h).await;
     let pipeline = create(
@@ -2715,44 +2743,33 @@ async fn disable_and_enable_toggle_the_gate_row() {
     assert_eq!(runtime_rows(&h).await, enabled);
 }
 
-/// Legacy writes allow anyone to edit a public pipeline, but only its owner can change visibility.
-/// A pipeline without an owner stays public.
 #[tokio::test]
-async fn only_the_owner_changes_visibility() {
+async fn editor_can_operate_but_cannot_change_available_hosts_or_sinks() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let bob = h.user("bob").await;
-    let public = create(&h, &alice, json!({ "name": "public", "visibility": 1 })).await;
+    let pipeline = create(&h, &alice, json!({ "name": "pipeline" })).await;
+    invite(&h, &pipeline, &bob, "editor").await;
+    let host = insert_host(&h).await;
+    let sink = insert_sink(&h).await;
 
-    let (status, body) =
-        put_pipeline_from_snapshot(&h, &bob, &public, json!({ "name": "by bob" })).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) =
-        put_pipeline_from_snapshot(&h, &bob, &body["data"], json!({ "visibility": 0 })).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(body["error"]["title"], "Not the owner");
-    let (status, body) = put_pipeline(&h, &alice, &public, json!({ "visibility": 0 })).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let mut orphan = body["data"].clone();
-    let id = public["pipeline_id"].as_str().unwrap();
-    assert_eq!(get(&h, &bob, id).await.0, StatusCode::NOT_FOUND);
-
-    sql(
+    for change in [json!({ "host_ids": [host] }), json!({ "sink_ids": [sink] })] {
+        let (status, body) = put_pipeline(&h, &bob, &pipeline, change).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    let (status, body) = put_pipeline(
         &h,
-        &format!(
-            "UPDATE pipelines SET visibility = 1 WHERE pipeline_id = '{id}'; \
-                      DELETE FROM users WHERE user_id = '{}';",
-            alice.user_id
-        ),
+        &bob,
+        &pipeline,
+        json!({ "name": "edited", "adm_status": 0, "visibility": 5 }),
     )
     .await;
-    orphan["visibility"] = json!(1);
-    let (status, _) =
-        put_pipeline_from_snapshot(&h, &bob, &orphan, json!({ "visibility": 0 })).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) =
-        put_pipeline_from_snapshot(&h, &bob, &orphan, json!({ "name": "anonymous" })).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["name"], "edited");
+    assert_eq!(body["data"]["adm_status"], 0);
+    assert_eq!(body["data"]["visibility"], 0);
+    assert_eq!(body["data"]["host_ids"], json!([]));
+    assert_eq!(body["data"]["sink_ids"], json!([]));
 }
 
 /// Dropping a host or sink still in use is a 409 that says which nodes and items use it.
@@ -2760,7 +2777,7 @@ async fn only_the_owner_changes_visibility() {
 #[tokio::test]
 async fn shrinking_subsets_in_use_needs_force() {
     let h = Harness::start().await;
-    let alice = h.user("alice").await;
+    let alice = h.user_with_role("alice", "operator").await;
     let (host_a, host_b) = (insert_host(&h).await, insert_host(&h).await);
     let (k1, k2) = (insert_sink(&h).await, insert_sink(&h).await);
     let pipeline = create(
