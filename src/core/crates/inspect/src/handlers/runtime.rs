@@ -3,7 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use patrolli::common::{self, internal_metrics::INTERNAL_METRICS};
+use patrolli::common::{
+    self,
+    internal_metrics::{ChannelKind, InternalMetrics},
+};
 use serde_json::{Value, json};
 
 pub fn status(ctx: &Context) -> Value {
@@ -51,27 +54,39 @@ pub fn summary(cache: &cache::Cache, deadline: Instant) -> Response {
     }
 }
 
-pub fn channels() -> Value {
-    let m = &*INTERNAL_METRICS;
-    let mut rows = vec![];
-    for (stage, metric) in [
-        ("processor", &m.processor_channel),
-        ("sink", &m.sink_channel),
-        ("forwarder", &m.forwarder_channel),
-    ] {
-        let snapshot = metric.load();
-        let age = snapshot.0.elapsed().as_millis();
-        for (topic, c) in &snapshot.1.channels {
-            rows.push(json!({
-                "stage": stage,
-                "topic": topic,
-                "kind": format!("{:?}", c.kind),
-                "length": c.queue_length(),
-                "capacity": c.capacity,
-                "snapshot_age_ms": age,
-            }));
-        }
-    }
-    rows.sort_by_key(|r| r["topic"].to_string());
-    Value::Array(rows)
+#[derive(serde::Serialize)]
+struct ChannelRow<'a> {
+    stage: &'static str,
+    topic: &'a str,
+    kind: &'static str,
+    length: u64,
+    capacity: u64,
+    snapshot_age_ms: u128,
+}
+
+pub fn channels(ctx: &Context, deadline: Instant, m: &InternalMetrics) -> Result<Response> {
+    let snapshots = [
+        ("processor", m.processor_channel.load()),
+        ("sink", m.sink_channel.load()),
+        ("forwarder", m.forwarder_channel.load()),
+    ];
+    let rows = snapshots.iter().flat_map(|(stage, snapshot)| {
+        let snapshot_age_ms = snapshot.0.elapsed().as_millis();
+        snapshot
+            .1
+            .channels
+            .iter()
+            .map(move |(topic, c)| ChannelRow {
+                stage,
+                topic,
+                kind: match c.kind {
+                    ChannelKind::Memory => "Memory",
+                    ChannelKind::Disk => "Disk",
+                },
+                length: c.queue_length(),
+                capacity: c.capacity,
+                snapshot_age_ms,
+            })
+    });
+    bounded_list(ctx, deadline, rows, |row| row.topic)
 }

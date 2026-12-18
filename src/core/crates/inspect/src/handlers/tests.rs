@@ -49,6 +49,47 @@ fn lookup_list_charges_escaped_names_separators_and_envelope() -> Result<()> {
 }
 
 #[test]
+fn channel_list_limits_the_combined_snapshots_and_respects_the_deadline() -> Result<()> {
+    use patrolli::common::internal_metrics::{Channel, ChannelKind, ChannelState, InternalMetrics};
+
+    let mut ctx = context();
+    let metrics = InternalMetrics::default();
+    let deadline = Instant::now() + ctx.cfg.request_timeout;
+    for (slot, topic) in [
+        (&metrics.processor_channel, "z"),
+        (&metrics.sink_channel, "a"),
+        (&metrics.forwarder_channel, "a"),
+    ] {
+        let mut channel = Channel::default();
+        channel.channels.insert(
+            topic.repeat(100),
+            ChannelState {
+                kind: ChannelKind::Disk,
+                capacity: 1024,
+                length: 600,
+                held_bytes: Some(400),
+            },
+        );
+        slot.store(Arc::new((Instant::now(), channel)));
+    }
+    let reply = runtime::channels(&ctx, deadline, &metrics)?;
+    let rows = reply.data.as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["stage"], "sink");
+    assert_eq!(rows[1]["stage"], "forwarder");
+    assert_eq!(rows[2]["stage"], "processor");
+    assert_eq!(rows[0]["length"], 400);
+    assert_eq!(rows[0]["kind"], "Disk");
+    assert_eq!(runtime::channels(&ctx, Instant::now(), &metrics)?.code, 7);
+
+    ctx.cfg.max_response_bytes = 512;
+    let over = runtime::channels(&ctx, deadline, &metrics)?;
+    assert_eq!(over.code, 7);
+    assert!(over.data.is_null());
+    Ok(())
+}
+
+#[test]
 fn summary_respects_the_deadline_while_reload_holds_a_cache_lock() {
     let ctx = context();
     let _write_lock = ctx.cache.host.write();

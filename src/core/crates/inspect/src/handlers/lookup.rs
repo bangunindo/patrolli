@@ -16,7 +16,7 @@ use config::lookup_table::Source;
 use patrolli::{common, payload::F64Num};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, io::Write as _, net::IpAddr};
+use std::{collections::BTreeMap, net::IpAddr};
 use uuid::Uuid;
 
 fn source(t: &Table) -> &'static str {
@@ -40,17 +40,10 @@ struct Summary<'a> {
 }
 
 fn list(ctx: &Context, deadline: Instant) -> Result<Response> {
-    // Charge the envelope and brackets once, then each comma and escaped row.
-    let mut budget = Limited(std::io::sink(), ctx.cfg.max_response_bytes);
-    serde_json::to_writer(&mut budget, &Response::ok(json!([])))?;
     let tables = ctx.cache.lookup_table.snapshot();
-    let mut rows = Vec::new();
-    for t in tables.values() {
-        if Instant::now() >= deadline {
-            return Ok(Response::error(7, "table list timed out"));
-        }
+    let rows = tables.values().map(|t| {
         let s = t.summary();
-        let row = Summary {
+        Summary {
             id: t.id(),
             name: &t.meta().name,
             source: source(t),
@@ -59,16 +52,9 @@ fn list(ctx: &Context, deadline: Instant) -> Result<Response> {
             rows: s.rows,
             index_entries: s.index_entries,
             max_rows: s.max_rows,
-        };
-        if (!rows.is_empty() && budget.write_all(b",").is_err())
-            || serde_json::to_writer(&mut budget, &row).is_err()
-        {
-            return Ok(Response::error(7, "response exceeds byte limit"));
         }
-        rows.push(row);
-    }
-    rows.sort_unstable_by_key(|row| row.id);
-    Ok(Response::ok(serde_json::to_value(rows)?))
+    });
+    bounded_list(ctx, deadline, rows, |row| row.id)
 }
 
 fn describe(t: &Table) -> Value {
