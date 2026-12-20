@@ -1224,8 +1224,22 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 
 			expect(wrapper.text()).toContain('Back to List')
 			expect(wrapper.text()).toContain('Viewing Record #2')
-			expect(wrapper.text()).toContain('2 Records')
-			expect(wrapper.text()).toContain('attribute lookup skipped a rule')
+			const diffToolbar = wrapper.find('[data-testid="preview-diff-toolbar"]')
+			expect(diffToolbar.text()).toContain('2 Records')
+			expect(diffToolbar.find('[data-testid="output-tab-1"]').exists()).toBe(true)
+			expect(diffToolbar.find('[data-testid="output-tab-all"]').exists()).toBe(true)
+			expect(wrapper.find('[data-testid="preview-record-error"]').text()).toContain(
+				'attribute lookup skipped a rule'
+			)
+			expect(wrapper.text()).toContain('"part": 1')
+			expect(wrapper.text()).not.toContain('"part": 2')
+
+			await wrapper.find('[data-testid="output-tab-1"]').trigger('click')
+			await wrapper.vm.$nextTick()
+			expect(wrapper.text()).toContain('"part": 2')
+
+			await wrapper.find('[data-testid="output-tab-all"]').trigger('click')
+			await wrapper.vm.$nextTick()
 			expect(wrapper.text()).toContain('"part": 1')
 			expect(wrapper.text()).toContain('"part": 2')
 
@@ -1409,6 +1423,147 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			wrapper.unmount()
 		} finally {
 			vi.useRealTimers()
+			vi.stubGlobal('WebSocket', OriginalWebSocket)
+		}
+	})
+
+	it('renders aligned JSON diff, supports Next/Prev Diff wrap-around, and syncs scroll between Before and After panes', async () => {
+		const OriginalWebSocket = globalThis.WebSocket
+		const sockets: any[] = []
+		class DiffMockWebSocket {
+			static OPEN = 1
+			url: string
+			readyState = 1
+			onopen: ((ev: any) => void) | null = null
+			onmessage: ((ev: any) => void) | null = null
+			onclose: ((ev: any) => void) | null = null
+			onerror: ((ev: any) => void) | null = null
+			send = vi.fn()
+			close = vi.fn()
+			constructor(url: string) {
+				this.url = url
+				sockets.push(this)
+			}
+		}
+		vi.stubGlobal('WebSocket', DiffMockWebSocket)
+
+		try {
+			const pinia = createPinia()
+			setActivePinia(pinia)
+			const store = usePipelineBuildStore(pinia)
+			store.pipelineId = 'pipe-diff-1'
+			store.canvasId = 'canvas-diff-1'
+			store.clusterUrl = '/patrolli'
+			const node = {
+				id: 'node-diff-1',
+				node_id: 'node-diff-1',
+				type: 'processor',
+				data: { name: 'Diff Group', processors: [] }
+			} as any
+			store.nodes = [node]
+			store.selectedNode = node
+			store.openPreviewDataModal('node-diff-1')
+
+			const wrapper = mount(PreviewDataModal, {
+				global: { plugins: [pinia], stubs: dropdownMenuStubs }
+			})
+			await flushPromises()
+
+			sockets[0].onmessage?.({
+				data: JSON.stringify({
+					type: 'record',
+					sample: 1,
+					before: { k1: 'old', same1: 1, same2: 2, k2: 'remove-me' },
+					after: [{ k1: 'new', same1: 1, same2: 2, k3: 'added' }],
+					error: null
+				})
+			})
+			await wrapper.vm.$nextTick()
+
+			const recordCard = wrapper
+				.findAll('.cursor-pointer')
+				.find((el) => el.text().includes('Record #1'))
+			await recordCard?.trigger('click')
+			await wrapper.vm.$nextTick()
+
+			const beforePane = wrapper.find('[data-testid="json-diff-pane-before"]')
+			const afterPane = wrapper.find('[data-testid="json-diff-pane-after"]')
+			expect(beforePane.exists()).toBe(true)
+			expect(afterPane.exists()).toBe(true)
+			expect(beforePane.classes()).toContain('relative')
+			expect(afterPane.classes()).toContain('relative')
+
+			const beforeEl = beforePane.element as HTMLElement
+			const afterEl = afterPane.element as HTMLElement
+
+			expect(beforePane.findAll('[data-diff-type="modified"]').length).toBeGreaterThan(0)
+			expect(afterPane.findAll('[data-diff-type="modified"]').length).toBeGreaterThan(0)
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('0 / 2 diffs')
+
+			const diffToolbar = wrapper.find('[data-testid="preview-diff-toolbar"]')
+			expect(diffToolbar.text()).toContain('Record #1')
+
+			const nextBtn = wrapper.find('[data-testid="diff-next-btn"]')
+			const prevBtn = wrapper.find('[data-testid="diff-prev-btn"]')
+
+			await nextBtn.trigger('click')
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('1 / 2 diffs')
+			expect(beforeEl.scrollTop).toBe(afterEl.scrollTop)
+
+			const activeRow = beforePane.find('[data-hunk-index="0"]')
+			expect(activeRow.exists()).toBe(true)
+			expect(activeRow.classes()).not.toContain('border-sky-500')
+			const activeGutter = activeRow.find('span.sticky')
+			expect(activeGutter.exists()).toBe(true)
+			expect(activeGutter.classes()).toContain('border-sky-500')
+			await nextBtn.trigger('click')
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('2 / 2 diffs')
+			expect(beforeEl.scrollTop).toBe(afterEl.scrollTop)
+			await nextBtn.trigger('click')
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('1 / 2 diffs')
+			await prevBtn.trigger('click')
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('2 / 2 diffs')
+			expect(beforeEl.scrollTop).toBe(afterEl.scrollTop)
+
+			// Programmatic jumpToDiff scroll must be ignored by handlePaneScroll before rAF reset
+			beforeEl.scrollLeft = 99
+			afterEl.scrollLeft = 10
+			await beforePane.trigger('scroll')
+			expect(afterEl.scrollLeft).toBe(10)
+
+			await new Promise((resolve) => setTimeout(resolve, 25))
+			beforeEl.scrollTop = 120
+			beforeEl.scrollLeft = 45
+			await beforePane.trigger('scroll')
+			expect(afterEl.scrollTop).toBe(120)
+			expect(afterEl.scrollLeft).toBe(45)
+
+			await new Promise((resolve) => setTimeout(resolve, 25))
+			afterEl.scrollTop = 200
+			afterEl.scrollLeft = 80
+			await afterPane.trigger('scroll')
+			expect(beforeEl.scrollTop).toBe(200)
+			expect(beforeEl.scrollLeft).toBe(80)
+
+			const syncToggle = wrapper.find('[data-testid="sync-scroll-toggle"]')
+			await syncToggle.trigger('click')
+			expect(syncToggle.text()).toContain('OFF')
+
+			await new Promise((resolve) => setTimeout(resolve, 25))
+			beforeEl.scrollTop = 10
+			beforeEl.scrollLeft = 5
+			await beforePane.trigger('scroll')
+			expect(afterEl.scrollTop).toBe(200)
+			expect(afterEl.scrollLeft).toBe(80)
+
+			// Clamps out-of-bounds selectedOutputIndex back to 0 so diff still computes against output[0]
+			;(wrapper.vm as any).selectedOutputIndex = 5
+			await wrapper.vm.$nextTick()
+			expect(beforePane.findAll('[data-diff-type="unchanged"]').length).toBeGreaterThan(0)
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toContain('/ 2 diffs')
+
+			wrapper.unmount()
+		} finally {
 			vi.stubGlobal('WebSocket', OriginalWebSocket)
 		}
 	})
