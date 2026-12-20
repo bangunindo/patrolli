@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
 	getProcessorModuleBadgeClass,
 	usePipelineBuildStore
@@ -36,6 +36,24 @@ const dragOverIndex = ref<number | null>(null)
 const processorsList = computed<IGroupProcessorItem[]>(() => {
 	return currentNode.value?.data?.processors || []
 })
+const processorSaveStates = computed(() => store.getProcessorSaveStates(nodeId.value))
+
+watch(nodeId, () => {
+	selectedProcessorIds.value = []
+})
+
+watch(
+	() => processorsList.value.map((p) => p.processor_id).join('|'),
+	() => {
+		const list = processorsList.value
+		if (selectedProcessorIds.value.length === 0) return
+		const validIds = new Set(list.map((p) => p.processor_id))
+		const nextSelected = selectedProcessorIds.value.filter((id) => validIds.has(id))
+		if (nextSelected.length !== selectedProcessorIds.value.length) {
+			selectedProcessorIds.value = nextSelected
+		}
+	}
+)
 
 const filteredProcessors = computed(() => {
 	let list = processorsList.value
@@ -106,6 +124,21 @@ function handleDeleteProcessor(item: IGroupProcessorItem) {
 		selectedProcessorIds.value = selectedProcessorIds.value.filter(
 			(id) => id !== item.processor_id
 		)
+	}
+}
+
+const selectedProcessors = computed(() =>
+	processorsList.value.filter((p) => selectedProcessorIds.value.includes(p.processor_id))
+)
+
+const hasSelectedDisabled = computed(() => selectedProcessors.value.some((p) => p.status === false))
+
+const hasSelectedActive = computed(() => selectedProcessors.value.some((p) => p.status !== false))
+
+function handleBulkEnable() {
+	if (nodeId.value && selectedProcessorIds.value.length > 0) {
+		store.bulkEnableProcessors(nodeId.value, selectedProcessorIds.value)
+		selectedProcessorIds.value = []
 	}
 }
 
@@ -225,50 +258,84 @@ function onDragEnd() {
 			</UiButton>
 		</div>
 
-		<!-- Bulk Action Toolbar matching Figma #1980:19284 -->
+		<!-- Contextual Bulk Action Toolbar -->
 		<div
-			class="px-5 py-2 flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 text-xs"
+			class="px-5 py-2 min-h-[40px] flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 text-xs"
 		>
 			<div
-				class="flex items-center gap-2 cursor-pointer select-none group"
+				:class="[
+					'flex items-center gap-2 select-none group',
+					processorsList.length === 0 ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+				]"
 				@click="toggleSelectAll"
 			>
 				<UiCheckbox
 					:checked="
 						isAllSelected
 							? true
-							: selectedProcessorIds.length > 0
+							: selectedProcessors.length > 0
 								? 'indeterminate'
 								: false
 					"
-					class="pointer-events-none"
+					:disabled="processorsList.length === 0"
+					@click.stop
+					@update:checked="toggleSelectAll"
 				/>
 				<span
 					class="font-medium text-slate-700 dark:text-slate-300 group-hover:text-slate-900 dark:group-hover:text-slate-100 transition-colors"
 				>
-					Select All Processor
+					{{
+						selectedProcessors.length > 0
+							? `${selectedProcessors.length} selected`
+							: 'Select all'
+					}}
 				</span>
 			</div>
 
-			<div class="flex items-center gap-2">
-				<UiButton
-					variant="ghost"
-					size="xs"
-					:disabled="selectedProcessorIds.length === 0"
-					class="h-6 text-xs px-2"
-					@click="handleBulkDisable"
-				>
-					Disable Selected
-				</UiButton>
-				<UiButton
-					variant="ghost"
-					size="xs"
-					:disabled="selectedProcessorIds.length === 0"
-					class="h-6 text-xs px-2 text-destructive hover:text-destructive hover:bg-destructive/10"
-					@click="handleBulkDelete"
-				>
-					Delete Selected
-				</UiButton>
+			<div v-if="selectedProcessors.length > 0" class="shrink-0">
+				<UiDropdownMenu>
+					<UiDropdownMenuTrigger as-child>
+						<button
+							type="button"
+							data-testid="bulk-actions-trigger"
+							class="w-6 h-6 flex items-center justify-center rounded text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+							aria-label="Bulk actions"
+							title="Bulk actions"
+							@click.stop
+						>
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+								<circle cx="12" cy="5" r="2" />
+								<circle cx="12" cy="12" r="2" />
+								<circle cx="12" cy="19" r="2" />
+							</svg>
+						</button>
+					</UiDropdownMenuTrigger>
+					<UiDropdownMenuContent
+						align="end"
+						class="w-36 z-[60] py-1.5 text-xs font-medium"
+					>
+						<UiDropdownMenuItem
+							v-if="hasSelectedDisabled"
+							class="px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100"
+							@select="handleBulkEnable"
+						>
+							Enable
+						</UiDropdownMenuItem>
+						<UiDropdownMenuItem
+							v-if="hasSelectedActive"
+							class="px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100"
+							@select="handleBulkDisable"
+						>
+							Disable
+						</UiDropdownMenuItem>
+						<UiDropdownMenuItem
+							class="px-3.5 py-2 text-xs text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400 focus:bg-red-50 dark:focus:bg-red-950/40"
+							@select="handleBulkDelete"
+						>
+							Delete
+						</UiDropdownMenuItem>
+					</UiDropdownMenuContent>
+				</UiDropdownMenu>
 			</div>
 		</div>
 
@@ -351,22 +418,31 @@ function onDragEnd() {
 					<div class="cursor-pointer" @click.stop="toggleSelect(item.processor_id)">
 						<UiCheckbox
 							:checked="selectedProcessorIds.includes(item.processor_id)"
-							class="pointer-events-none"
+							@click.stop
+							@update:checked="toggleSelect(item.processor_id)"
 						/>
 					</div>
 
 					<!-- Processor Name -->
-					<span
-						:class="[
-							'text-xs font-medium truncate flex-1 min-w-0 transition-colors',
-							item.status === false
-								? 'text-slate-400 dark:text-slate-500 line-through'
-								: 'text-slate-800 dark:text-slate-100'
-						]"
-						:title="item.name"
-					>
-						{{ item.name }}
-					</span>
+					<div class="flex flex-col min-w-0 flex-1">
+						<span
+							:class="[
+								'text-xs font-medium truncate transition-colors',
+								item.status === false
+									? 'text-slate-400 dark:text-slate-500 line-through'
+									: 'text-slate-800 dark:text-slate-100'
+							]"
+							:title="item.name"
+						>
+							{{ item.name }}
+						</span>
+						<span
+							data-testid="processor-save-state"
+							class="text-[10px] font-normal text-slate-500 dark:text-slate-400 leading-tight"
+						>
+							({{ processorSaveStates[item.processor_id] ?? 'draft' }})
+						</span>
+					</div>
 
 					<!-- Disabled Status Badge -->
 					<span

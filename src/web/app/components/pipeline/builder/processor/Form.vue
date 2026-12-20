@@ -125,7 +125,7 @@ const handleFormSubmit = async (validFormData: any) => {
 		}
 
 		const payload: any = {
-			adm_status: validFormData.adm_status,
+			adm_status: Number(validFormData.adm_status ?? 1) === 1 ? 1 : 0,
 			name: validFormData.name,
 			config: {
 				type: procType,
@@ -186,7 +186,7 @@ const setDefaultFormEdit = () => {
 	const rawConfig = currentProcessor.value?.config as any
 	const procType = rawConfig?.type ?? rawConfig?.module ?? 'null'
 	form.value.name = currentProcessor.value?.name ?? ''
-	form.value.adm_status = Number(currentProcessor.value?.adm_status ?? 1) as 0 | 1
+	form.value.adm_status = Number(currentProcessor.value?.adm_status ?? 1) === 1 ? 1 : 0
 	form.value.config = rawConfig
 		? {
 				type: procType,
@@ -301,7 +301,7 @@ watch(
 					class="animate-spin mr-1.5"
 					size="14px"
 				/>
-				Save
+				{{ processorFormMode === FormMode.ADD ? 'Add' : 'Apply' }}
 			</UiButton>
 		</div>
 	</div>
