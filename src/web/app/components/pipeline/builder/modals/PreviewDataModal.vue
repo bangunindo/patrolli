@@ -63,7 +63,6 @@ const selectedRecordIndex = ref(0)
 const viewMode = ref<'list' | 'detail'>('list')
 
 const selectedProcessorIds = ref<string[]>([])
-const activeMenuProcessorId = ref<string | null>(null)
 const draggedIndex = ref<number | null>(null)
 const dragOverIndex = ref<number | null>(null)
 
@@ -103,11 +102,6 @@ function toggleSelectProcessor(id: string, event: Event) {
 	} else {
 		selectedProcessorIds.value.push(id)
 	}
-}
-
-function toggleMenu(id: string, event: MouseEvent) {
-	event.stopPropagation()
-	activeMenuProcessorId.value = activeMenuProcessorId.value === id ? null : id
 }
 
 function startNoDataTimer() {
@@ -386,7 +380,6 @@ function backToList() {
 
 function handleClose() {
 	stopCapture()
-	activeMenuProcessorId.value = null
 	store.closePreviewDataModal()
 }
 
@@ -397,19 +390,16 @@ function handleAddProcessor() {
 
 async function handleEditProcessor(item: IGroupProcessorItem) {
 	if (!nodeId.value) return
-	activeMenuProcessorId.value = null
 	await store.openEditProcessorFormModal(nodeId.value, item)
 }
 
 function handleToggleStatus(item: IGroupProcessorItem) {
-	activeMenuProcessorId.value = null
 	if (nodeId.value) {
 		store.toggleProcessorStatus(nodeId.value, item.processor_id)
 	}
 }
 
 function handleDeleteProcessor(item: IGroupProcessorItem) {
-	activeMenuProcessorId.value = null
 	if (nodeId.value) {
 		store.removeProcessorFromGroup(nodeId.value, item.processor_id)
 		selectedProcessorIds.value = selectedProcessorIds.value.filter(
@@ -521,7 +511,6 @@ function getStatusBadgeClass(statusType: string) {
 	>
 		<div
 			class="w-full max-w-[1240px] h-[85vh] bg-white dark:bg-slate-900 rounded-[16px] border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
-			@click="activeMenuProcessorId = null"
 		>
 			<div
 				class="flex items-center justify-between px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0"
@@ -976,52 +965,53 @@ function getStatusBadgeClass(statusType: string) {
 											{{ (proc.module || 'null').replace(/_/g, ' ') }}
 										</span>
 
-										<button
-											type="button"
-											class="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-											title="More Actions"
-											@click="toggleMenu(proc.processor_id, $event)"
-										>
-											<svg
-												width="14"
-												height="14"
-												viewBox="0 0 24 24"
-												fill="currentColor"
+										<UiDropdownMenu>
+											<UiDropdownMenuTrigger as-child>
+												<button
+													type="button"
+													class="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+													title="More Actions"
+													@click.stop
+												>
+													<svg
+														width="14"
+														height="14"
+														viewBox="0 0 24 24"
+														fill="currentColor"
+													>
+														<circle cx="12" cy="5" r="1.75" />
+														<circle cx="12" cy="12" r="1.75" />
+														<circle cx="12" cy="19" r="1.75" />
+													</svg>
+												</button>
+											</UiDropdownMenuTrigger>
+											<UiDropdownMenuContent
+												align="end"
+												class="w-36 z-[60] py-1 text-xs"
 											>
-												<circle cx="12" cy="5" r="1.75" />
-												<circle cx="12" cy="12" r="1.75" />
-												<circle cx="12" cy="19" r="1.75" />
-											</svg>
-										</button>
-									</div>
-
-									<div
-										v-if="activeMenuProcessorId === proc.processor_id"
-										class="absolute right-2 top-9 z-30 w-36 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl py-1 text-xs animate-in fade-in zoom-in-95 duration-100"
-										@click.stop
-									>
-										<button
-											type="button"
-											class="w-full px-3 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-											@click="handleEditProcessor(proc)"
-										>
-											View / Edit
-										</button>
-										<button
-											type="button"
-											class="w-full px-3 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-											@click="handleToggleStatus(proc)"
-										>
-											{{ proc.status === false ? 'Enable' : 'Disable' }}
-										</button>
-										<div class="h-px bg-slate-100 dark:bg-slate-800 my-1" />
-										<button
-											type="button"
-											class="w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center gap-2"
-											@click="handleDeleteProcessor(proc)"
-										>
-											Delete
-										</button>
+												<UiDropdownMenuItem
+													class="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200"
+													@select="handleEditProcessor(proc)"
+												>
+													View / Edit
+												</UiDropdownMenuItem>
+												<UiDropdownMenuItem
+													class="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200"
+													@select="handleToggleStatus(proc)"
+												>
+													{{
+														proc.status === false ? 'Enable' : 'Disable'
+													}}
+												</UiDropdownMenuItem>
+												<UiDropdownMenuSeparator />
+												<UiDropdownMenuItem
+													class="px-3 py-1.5 text-xs text-rose-600 focus:text-rose-600 focus:bg-rose-50 dark:focus:bg-rose-950/50"
+													@select="handleDeleteProcessor(proc)"
+												>
+													Delete
+												</UiDropdownMenuItem>
+											</UiDropdownMenuContent>
+										</UiDropdownMenu>
 									</div>
 								</div>
 

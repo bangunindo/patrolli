@@ -6,7 +6,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onClickOutside } from '@vueuse/core'
 import {
 	getProcessorModuleBadgeClass,
 	usePipelineBuildStore
@@ -29,16 +28,10 @@ const nodeId = computed(() => currentNode.value?.id)
 
 const searchQuery = ref('')
 const selectedProcessorIds = ref<string[]>([])
-const activeMenuProcessorId = ref<string | null>(null)
-const menuRef = ref<HTMLElement | null>(null)
 
 // Drag-and-drop state
 const draggedIndex = ref<number | null>(null)
 const dragOverIndex = ref<number | null>(null)
-
-onClickOutside(menuRef, () => {
-	activeMenuProcessorId.value = null
-})
 
 const processorsList = computed<IGroupProcessorItem[]>(() => {
 	return currentNode.value?.data?.processors || []
@@ -98,19 +91,16 @@ function handleOpenAddProcessor() {
 
 async function handleEditProcessor(item: IGroupProcessorItem) {
 	if (!nodeId.value) return
-	activeMenuProcessorId.value = null
 	await store.openEditProcessorFormModal(nodeId.value, item)
 }
 
 function handleToggleStatus(item: IGroupProcessorItem) {
-	activeMenuProcessorId.value = null
 	if (nodeId.value) {
 		store.toggleProcessorStatus(nodeId.value, item.processor_id)
 	}
 }
 
 function handleDeleteProcessor(item: IGroupProcessorItem) {
-	activeMenuProcessorId.value = null
 	if (nodeId.value) {
 		store.removeProcessorFromGroup(nodeId.value, item.processor_id)
 		selectedProcessorIds.value = selectedProcessorIds.value.filter(
@@ -136,15 +126,6 @@ function handleBulkDelete() {
 function handleOpenPreviewData() {
 	if (nodeId.value) {
 		store.openPreviewDataModal(nodeId.value)
-	}
-}
-
-function toggleMenu(id: string, event: MouseEvent) {
-	event.stopPropagation()
-	if (activeMenuProcessorId.value === id) {
-		activeMenuProcessorId.value = null
-	} else {
-		activeMenuProcessorId.value = id
 	}
 }
 
@@ -407,59 +388,46 @@ function onDragEnd() {
 				</div>
 
 				<!-- 3-Dots Action Menu matching Figma #2065:131285 -->
-				<div
-					class="relative shrink-0 ml-1.5"
-					:ref="
-						(el) => {
-							if (activeMenuProcessorId === item.processor_id)
-								menuRef = el as HTMLElement
-						}
-					"
-				>
-					<button
-						type="button"
-						class="w-6 h-6 flex items-center justify-center rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-						title="Actions"
-						@click="toggleMenu(item.processor_id, $event)"
-					>
-						<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-							<circle cx="12" cy="5" r="2" />
-							<circle cx="12" cy="12" r="2" />
-							<circle cx="12" cy="19" r="2" />
-						</svg>
-					</button>
-
-					<!-- Floating Dropdown Menu matching Figma #2065:131108 -->
-					<div
-						v-if="activeMenuProcessorId === item.processor_id"
-						class="absolute right-0 top-full mt-1 w-36 bg-white dark:bg-slate-800 rounded-lg shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100 text-xs font-medium"
-					>
-						<button
-							type="button"
-							class="w-full px-3.5 py-2 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700/60 text-left transition-colors"
-							@click="handleEditProcessor(item)"
+				<div class="shrink-0 ml-1.5">
+					<UiDropdownMenu>
+						<UiDropdownMenuTrigger as-child>
+							<button
+								type="button"
+								class="w-6 h-6 flex items-center justify-center rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+								title="Actions"
+								@click.stop
+							>
+								<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+									<circle cx="12" cy="5" r="2" />
+									<circle cx="12" cy="12" r="2" />
+									<circle cx="12" cy="19" r="2" />
+								</svg>
+							</button>
+						</UiDropdownMenuTrigger>
+						<UiDropdownMenuContent
+							align="end"
+							class="w-36 z-[60] py-1.5 text-xs font-medium"
 						>
-							View / Edit
-						</button>
-
-						<!-- Disable / Enable -->
-						<button
-							type="button"
-							class="w-full px-3.5 py-2 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700/60 text-left transition-colors"
-							@click="handleToggleStatus(item)"
-						>
-							{{ item.status === false ? 'Enable' : 'Disable' }}
-						</button>
-
-						<!-- Delete -->
-						<button
-							type="button"
-							class="w-full px-3.5 py-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-left transition-colors"
-							@click="handleDeleteProcessor(item)"
-						>
-							Delete
-						</button>
-					</div>
+							<UiDropdownMenuItem
+								class="px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100"
+								@select="handleEditProcessor(item)"
+							>
+								View / Edit
+							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100"
+								@select="handleToggleStatus(item)"
+							>
+								{{ item.status === false ? 'Enable' : 'Disable' }}
+							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="px-3.5 py-2 text-xs text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400 focus:bg-red-50 dark:focus:bg-red-950/40"
+								@select="handleDeleteProcessor(item)"
+							>
+								Delete
+							</UiDropdownMenuItem>
+						</UiDropdownMenuContent>
+					</UiDropdownMenu>
 				</div>
 			</div>
 		</div>

@@ -20,6 +20,18 @@ import BuilderSinkNode from '@/components/pipeline/builder/nodes/BuilderSinkNode
 import BuilderCanvas from '@/components/pipeline/builder/BuilderCanvas.vue'
 import PreviewDataModal from '@/components/pipeline/builder/modals/PreviewDataModal.vue'
 
+const dropdownMenuStubs = {
+	UiDropdownMenu: { template: '<div class="ui-dropdown-menu"><slot /></div>' },
+	UiDropdownMenuTrigger: { template: '<div class="ui-dropdown-menu-trigger"><slot /></div>' },
+	UiDropdownMenuContent: { template: '<div class="ui-dropdown-menu-content"><slot /></div>' },
+	UiDropdownMenuItem: {
+		emits: ['select'],
+		template:
+			'<button type="button" class="ui-dropdown-menu-item" @click="$emit(\'select\', $event)"><slot /></button>'
+	},
+	UiDropdownMenuSeparator: { template: '<hr />' }
+}
+
 describe('Pipeline Builder - Processor Group Feature', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())
@@ -431,7 +443,8 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 							'<div class="b-checkbox-stub"><input type="checkbox" :checked="checked !== undefined ? checked : modelValue" /></div>',
 						props: ['modelValue', 'checked']
 					},
-					AppInputText: true
+					AppInputText: true,
+					...dropdownMenuStubs
 				}
 			}
 		})
@@ -440,12 +453,12 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 
 		const actionButton = wrapper.find('button[title="Actions"]')
 		expect(actionButton.exists()).toBe(true)
-		await actionButton.trigger('click')
-		await flushPromises()
 
-		const updatedMenuButtons = wrapper.findAll('.shadow-xl button')
+		const updatedMenuButtons = wrapper.findAll('.ui-dropdown-menu-item')
 		expect(updatedMenuButtons.length).toBe(3)
 		expect(updatedMenuButtons.some((b) => b.text().includes('Preview Data'))).toBe(false)
+		expect(updatedMenuButtons.some((b) => b.text().includes('Disable'))).toBe(true)
+		expect(updatedMenuButtons.some((b) => b.text().includes('Delete'))).toBe(true)
 		const viewEditBtn = updatedMenuButtons.find((b) => b.text().includes('View / Edit'))
 		expect(viewEditBtn).toBeDefined()
 
@@ -472,7 +485,8 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			global: {
 				stubs: {
 					'b-checkbox': true,
-					AppInputText: true
+					AppInputText: true,
+					...dropdownMenuStubs
 				}
 			}
 		})
@@ -950,7 +964,7 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(procNode?.data.activeCount).toBe(1)
 	})
 
-	it('renders Disabled badge and line-through text in ProcessorGroupDrawer for disabled processor', () => {
+	it('renders Disabled badge and line-through text in ProcessorGroupDrawer for disabled processor', async () => {
 		const store = usePipelineBuildStore()
 
 		const procNode = {
@@ -976,13 +990,15 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			}
 		}
 
+		store.nodes = [procNode as any]
 		store.selectedNode = procNode as any
 
 		const wrapper = mount(ProcessorGroupDrawer, {
 			global: {
 				stubs: {
 					AppInputText: true,
-					'b-checkbox': true
+					'b-checkbox': true,
+					...dropdownMenuStubs
 				}
 			}
 		})
@@ -998,6 +1014,18 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		const disabledSpan = nameSpans.find((el) => el.text().includes('Disabled Processor'))
 		expect(disabledSpan).toBeDefined()
 		expect(disabledSpan?.classes()).toContain('line-through')
+
+		// Verify disabled processor action dropdown shows Enable and toggles status back to active
+		const menus = wrapper.findAll('.ui-dropdown-menu-content')
+		expect(menus.length).toBe(2)
+		const disabledMenuButtons = menus[1]!.findAll('.ui-dropdown-menu-item')
+		const enableBtn = disabledMenuButtons.find((b) => b.text().trim() === 'Enable')
+		expect(enableBtn).toBeDefined()
+
+		await enableBtn!.trigger('click')
+		await flushPromises()
+
+		expect(procNode.data.processors[1]!.status).toBe(true)
 	})
 
 	it('connects PreviewDataModal to Nitro BFF pipeline node preview WebSocket endpoint and handles PR #61 protocol', async () => {
@@ -1090,7 +1118,8 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 
 			const wrapper = mount(PreviewDataModal, {
 				global: {
-					plugins: [pinia]
+					plugins: [pinia],
+					stubs: dropdownMenuStubs
 				}
 			})
 
@@ -1359,7 +1388,8 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 
 			const wrapper = mount(PreviewDataModal, {
 				global: {
-					plugins: [pinia]
+					plugins: [pinia],
+					stubs: dropdownMenuStubs
 				}
 			})
 
