@@ -589,24 +589,6 @@ export const useHostsStore = defineStore(
 			currentHost.value = host
 		}
 
-		const setDetailCanvas = async (payload) => {
-			hostFormMode.value = FormMode.UPDATE
-
-			try {
-				const response = await hostsApi.getHosts({ name: payload.name })
-
-				if (response?.success) {
-					const { hosts } = response.data
-					const host = hosts.find((h) => h.host_id == payload.host_id) ?? null
-					currentHost.value = host
-				}
-			} catch (err: any) {
-				error.value = err.message || 'Failed to fetch hosts'
-			} finally {
-				loading.table = false
-			}
-		}
-
 		return {
 			filter,
 			pagination,
@@ -633,8 +615,7 @@ export const useHostsStore = defineStore(
 			fetchTemplates,
 			fetchFilterTemplates,
 			fetchNodes,
-			fetchFormNodes,
-			setDetailCanvas
+			fetchFormNodes
 		}
 	},
 	{ persist: false }

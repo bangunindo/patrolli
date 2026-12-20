@@ -385,34 +385,5 @@ describe('Multicluster CRUD for Listeners Feature', () => {
 			expect(store.listeners).toHaveLength(1)
 			expect(store.listeners[0].listener_id).toBe('lis-c1-active')
 		})
-
-		it('setDetailCanvas populates currentListener by listener_id and name', async () => {
-			const store = useListenerStore()
-
-			const mockListener = {
-				listener_id: 'lis-target-99',
-				name: 'Target Listener',
-				adm_status: 1,
-				labels: '{}',
-				worker_count: 1,
-				disable_cluster_forwarding: false,
-				last_updated: new Date().toISOString(),
-				config: { type: 'dummy', config: { messages_per_batch: 1, speed: 1 } },
-				cluster_url: cluster1
-			}
-
-			vi.spyOn(listenersApi, 'getListeners').mockResolvedValueOnce({
-				status_code: 200,
-				success: true,
-				data: {
-					listeners: [mockListener],
-					total: 1
-				}
-			} as any)
-
-			await store.setDetailCanvas({ name: 'Target Listener', listener_id: 'lis-target-99' })
-
-			expect(store.currentListener).toEqual(mockListener)
-		})
 	})
 })
