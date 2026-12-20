@@ -46,6 +46,13 @@ export const ApplyTemplatesRequest = zod.object({
 export type ApplyTemplatesRequest = zod.input<typeof ApplyTemplatesRequest>
 export type ApplyTemplatesRequestOutput = zod.output<typeof ApplyTemplatesRequest>
 
+export const AssignUserRoleRequest = zod.object({
+	role_id: zod.uuid()
+})
+
+export type AssignUserRoleRequest = zod.input<typeof AssignUserRoleRequest>
+export type AssignUserRoleRequestOutput = zod.output<typeof AssignUserRoleRequest>
+
 export const AttributeCollectAction = zod
 	.enum(['upsert', 'delete', 'delete_partition'])
 	.describe(
@@ -2685,8 +2692,6 @@ export const createProcessorRequestAdmStatusDefault = 1
 export const CreateProcessorRequest = zod.object({
 	adm_status: zod.int().default(createProcessorRequestAdmStatusDefault),
 	config: ProcessorConfig,
-	input_items: zod.array(zod.uuid()).optional(),
-	input_processors: zod.array(zod.uuid()).optional(),
 	name: zod.string()
 })
 
@@ -2966,10 +2971,6 @@ export const CreateSinkRequest = zod.object({
 	batch: Batch,
 	channel: Channel,
 	config: SinkConfig,
-	inputs: zod
-		.array(zod.uuid())
-		.optional()
-		.describe('List of processor IDs that are inputs to this sink.'),
 	labels: zod.unknown(),
 	name: zod.string(),
 	retry: Retry.optional().describe('Omitted takes every default.'),
@@ -3074,22 +3075,32 @@ export const CreateUserRequest = zod.object({
 	display_name: zod.string().nullish(),
 	email: zod.string().nullish(),
 	password: zod.string().nullish(),
+	role_id: zod.uuid().nullish().describe('Omission selects the builtin Member role.'),
 	username: zod.string()
 })
 
 export type CreateUserRequest = zod.input<typeof CreateUserRequest>
 export type CreateUserRequestOutput = zod.output<typeof CreateUserRequest>
 
-export const CreateUserResponse = zod.object({
-	adm_status: zod.int(),
-	allow_sso: zod.boolean(),
-	display_name: zod.string().nullish(),
-	email: zod.string().nullish(),
-	last_updated: zod.iso.datetime({ offset: true }),
-	sso_linked: zod.boolean(),
-	user_id: zod.uuid(),
-	username: zod.string()
-})
+export const UserResponse = zod
+	.object({
+		adm_status: zod.int(),
+		allow_sso: zod.boolean().optional(),
+		display_name: zod.string().nullish(),
+		email: zod.string().nullish(),
+		last_updated: zod.iso.datetime({ offset: true }),
+		role_id: zod.uuid(),
+		role_name: zod.string(),
+		sso_linked: zod.boolean().optional(),
+		user_id: zod.uuid(),
+		username: zod.string()
+	})
+	.describe('The outer email option distinguishes a hidden key from an authorized SQL NULL.')
+
+export type UserResponse = zod.input<typeof UserResponse>
+export type UserResponseOutput = zod.output<typeof UserResponse>
+
+export const CreateUserResponse = UserResponse
 
 export type CreateUserResponse = zod.input<typeof CreateUserResponse>
 export type CreateUserResponseOutput = zod.output<typeof CreateUserResponse>
@@ -3457,16 +3468,7 @@ export const GetTemplateResponse = zod.object({
 export type GetTemplateResponse = zod.input<typeof GetTemplateResponse>
 export type GetTemplateResponseOutput = zod.output<typeof GetTemplateResponse>
 
-export const GetUserResponse = zod.object({
-	adm_status: zod.int(),
-	allow_sso: zod.boolean(),
-	display_name: zod.string().nullish(),
-	email: zod.string().nullish(),
-	last_updated: zod.iso.datetime({ offset: true }),
-	sso_linked: zod.boolean(),
-	user_id: zod.uuid(),
-	username: zod.string()
-})
+export const GetUserResponse = UserResponse
 
 export type GetUserResponse = zod.input<typeof GetUserResponse>
 export type GetUserResponseOutput = zod.output<typeof GetUserResponse>
@@ -4496,16 +4498,7 @@ export const ListTemplateResponse = zod.object({
 export type ListTemplateResponse = zod.input<typeof ListTemplateResponse>
 export type ListTemplateResponseOutput = zod.output<typeof ListTemplateResponse>
 
-export const ListUserResponseInner = zod.object({
-	adm_status: zod.int(),
-	allow_sso: zod.boolean(),
-	display_name: zod.string().nullish(),
-	email: zod.string().nullish(),
-	last_updated: zod.iso.datetime({ offset: true }),
-	sso_linked: zod.boolean(),
-	user_id: zod.uuid(),
-	username: zod.string()
-})
+export const ListUserResponseInner = UserResponse
 
 export type ListUserResponseInner = zod.input<typeof ListUserResponseInner>
 export type ListUserResponseInnerOutput = zod.output<typeof ListUserResponseInner>
@@ -4911,18 +4904,7 @@ export const responseDataCreateUserResponseStatusCodeMin = 0
 
 export const ResponseDataCreateUserResponse = zod
 	.object({
-		data: zod
-			.object({
-				adm_status: zod.int(),
-				allow_sso: zod.boolean(),
-				display_name: zod.string().nullish(),
-				email: zod.string().nullish(),
-				last_updated: zod.iso.datetime({ offset: true }),
-				sso_linked: zod.boolean(),
-				user_id: zod.uuid(),
-				username: zod.string()
-			})
-			.optional(),
+		data: UserResponse.optional(),
 		status_code: zod.int().min(responseDataCreateUserResponseStatusCodeMin),
 		success: zod.boolean()
 	})
@@ -5058,18 +5040,7 @@ export const responseDataGetUserResponseStatusCodeMin = 0
 
 export const ResponseDataGetUserResponse = zod
 	.object({
-		data: zod
-			.object({
-				adm_status: zod.int(),
-				allow_sso: zod.boolean(),
-				display_name: zod.string().nullish(),
-				email: zod.string().nullish(),
-				last_updated: zod.iso.datetime({ offset: true }),
-				sso_linked: zod.boolean(),
-				user_id: zod.uuid(),
-				username: zod.string()
-			})
-			.optional(),
+		data: UserResponse.optional(),
 		status_code: zod.int().min(responseDataGetUserResponseStatusCodeMin),
 		success: zod.boolean()
 	})
@@ -5880,18 +5851,7 @@ export const responseDataUpdateUserResponseStatusCodeMin = 0
 
 export const ResponseDataUpdateUserResponse = zod
 	.object({
-		data: zod
-			.object({
-				adm_status: zod.int(),
-				allow_sso: zod.boolean(),
-				display_name: zod.string().nullish(),
-				email: zod.string().nullish(),
-				last_updated: zod.iso.datetime({ offset: true }),
-				sso_linked: zod.boolean(),
-				user_id: zod.uuid(),
-				username: zod.string()
-			})
-			.optional(),
+		data: UserResponse.optional(),
 		status_code: zod.int().min(responseDataUpdateUserResponseStatusCodeMin),
 		success: zod.boolean()
 	})
@@ -5912,7 +5872,7 @@ export const ResponseDataUserSummaryResponse = zod
 	.object({
 		data: zod
 			.object({
-				allow_sso: zod.int().min(responseDataUserSummaryResponseDataAllowSsoMin),
+				allow_sso: zod.int().min(responseDataUserSummaryResponseDataAllowSsoMin).optional(),
 				disabled: zod.int().min(responseDataUserSummaryResponseDataDisabledMin),
 				total: zod.int().min(responseDataUserSummaryResponseDataTotalMin)
 			})
@@ -6230,8 +6190,6 @@ export const updateProcessorRequestAdmStatusDefault = 1
 export const UpdateProcessorRequest = zod.object({
 	adm_status: zod.int().default(updateProcessorRequestAdmStatusDefault),
 	config: ProcessorConfig,
-	input_items: zod.array(zod.uuid()).optional(),
-	input_processors: zod.array(zod.uuid()).optional(),
 	name: zod.string()
 })
 
@@ -6259,12 +6217,6 @@ export const UpdateSinkRequest = zod.object({
 	batch: Batch,
 	channel: Channel,
 	config: SinkConfig,
-	inputs: zod
-		.array(zod.uuid())
-		.optional()
-		.describe(
-			'List of processor IDs that are inputs to this sink.\nIf empty, the sink will have no inputs and will not receive any data.'
-		),
 	labels: zod.unknown(),
 	name: zod.string(),
 	retry: Retry.optional().describe('Omitted takes every default.'),
@@ -6340,28 +6292,21 @@ export type UpdateTemplateResponseOutput = zod.output<typeof UpdateTemplateRespo
 
 export const UpdateUserRequest = zod
 	.object({
-		adm_status: zod.int(),
+		adm_status: zod.int().nullish(),
 		allow_sso: zod.boolean().nullish(),
 		display_name: zod.string().nullish(),
 		email: zod.string().nullish(),
 		password: zod.string().nullish(),
 		username: zod.string().nullish()
 	})
-	.describe('Fields left out are kept as they are.')
+	.describe(
+		'Omitted and null fields keep their values. Supplied nulls still require field authorization.'
+	)
 
 export type UpdateUserRequest = zod.input<typeof UpdateUserRequest>
 export type UpdateUserRequestOutput = zod.output<typeof UpdateUserRequest>
 
-export const UpdateUserResponse = zod.object({
-	adm_status: zod.int(),
-	allow_sso: zod.boolean(),
-	display_name: zod.string().nullish(),
-	email: zod.string().nullish(),
-	last_updated: zod.iso.datetime({ offset: true }),
-	sso_linked: zod.boolean(),
-	user_id: zod.uuid(),
-	username: zod.string()
-})
+export const UpdateUserResponse = UserResponse
 
 export type UpdateUserResponse = zod.input<typeof UpdateUserResponse>
 export type UpdateUserResponseOutput = zod.output<typeof UpdateUserResponse>
@@ -6378,7 +6323,7 @@ export const userSummaryResponseDisabledMin = 0
 export const userSummaryResponseTotalMin = 0
 
 export const UserSummaryResponse = zod.object({
-	allow_sso: zod.int().min(userSummaryResponseAllowSsoMin),
+	allow_sso: zod.int().min(userSummaryResponseAllowSsoMin).optional(),
 	disabled: zod.int().min(userSummaryResponseDisabledMin),
 	total: zod.int().min(userSummaryResponseTotalMin)
 })

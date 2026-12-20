@@ -45,6 +45,8 @@ describe('UserTable & Store Bulk Selection', () => {
 			adm_status: 1,
 			allow_sso: true,
 			sso_linked: false,
+			role_id: 'role-1',
+			role_name: 'Member',
 			last_updated: '2026-10-08T00:00:00Z',
 			cluster_url: 'http://test-cluster'
 		},
@@ -56,6 +58,8 @@ describe('UserTable & Store Bulk Selection', () => {
 			adm_status: 0,
 			allow_sso: false,
 			sso_linked: false,
+			role_id: 'role-1',
+			role_name: 'Member',
 			last_updated: '2026-10-07T00:00:00Z',
 			cluster_url: 'http://test-cluster'
 		}
