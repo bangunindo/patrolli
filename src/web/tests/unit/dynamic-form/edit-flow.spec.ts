@@ -14,23 +14,10 @@ import { useListenerStore } from '@/stores/listeners.store'
 import { useSinksStore } from '@/stores/sinks.store'
 import { FormMode } from '@@/shared/types/app.type'
 
-describe('Edit Flow Tests for Endpoints, Listeners, Processors, and Sinks', () => {
+describe('Edit Flow Tests for Endpoints, Listeners, and Sinks', () => {
 	const commonStubs = {
-		'b-card': {
-			template: '<div><slot name="header"/><slot/><slot name="footer"/></div>'
-		},
-		'b-icon': true,
-		'b-heading': true,
-		'b-flex': { template: '<div><slot/></div>' },
-		'b-flex-item': { template: '<div><slot/></div>' },
-		'b-button': {
-			template: '<button type="button"><slot/></button>'
-		},
-		'b-alert': true,
 		AppInputCluster: true,
 		AppInputHost: true,
-		AppInputItem: true,
-		AppInputProcessor: true,
 		AppInputLabel: true
 	}
 
@@ -152,7 +139,7 @@ describe('Edit Flow Tests for Endpoints, Listeners, Processors, and Sinks', () =
 		expect(updatedPayload.payload.labels).toEqual({ env: 'production', role: 'ingest' })
 	})
 
-	it('SinkForm loads existing sink in UPDATE mode and does not wipe inputs', async () => {
+	it('SinkForm loads existing sink in UPDATE mode without inputs field', async () => {
 		const pinia = createPinia()
 		setActivePinia(pinia)
 		const store = useSinksStore()
@@ -165,7 +152,6 @@ describe('Edit Flow Tests for Endpoints, Listeners, Processors, and Sinks', () =
 			worker_count: 2,
 			cluster_name: 'Cluster-Delta',
 			cluster_url: 'http://cluster-delta.local:8080',
-			inputs: ['pipeline-output-1', 'pipeline-output-2'],
 			batch: {
 				batch_size: 500,
 				batch_timeout: 2000
@@ -183,10 +169,9 @@ describe('Edit Flow Tests for Endpoints, Listeners, Processors, and Sinks', () =
 			}
 		} as any
 
+		vi.spyOn(store, 'fetchSinkById').mockResolvedValue(store.currentSink as any)
+
 		const wrapper = mount(SinkForm, {
-			props: {
-				formInputs: ['pipeline-output-1', 'pipeline-output-2']
-			},
 			global: {
 				plugins: [pinia],
 				stubs: commonStubs
@@ -197,7 +182,7 @@ describe('Edit Flow Tests for Endpoints, Listeners, Processors, and Sinks', () =
 
 		const vm = wrapper.vm as any
 		expect(vm.form.name).toBe('Kafka Export Sink')
-		expect(vm.form.inputs).toEqual(['pipeline-output-1', 'pipeline-output-2'])
+		expect(vm.form.inputs).toBeUndefined()
 		expect(vm.form.worker_count).toBe(2)
 		expect(vm.form.batch.batch_size).toBe(500)
 		expect(vm.form.batch.batch_timeout).toBe(2000)
@@ -217,7 +202,7 @@ describe('Edit Flow Tests for Endpoints, Listeners, Processors, and Sinks', () =
 		expect(store.updateSink).toHaveBeenCalled()
 		expect(updatedPayload.id).toBe('sink-777')
 		expect(updatedPayload.payload.name).toBe('Updated Kafka Export Sink')
-		expect(updatedPayload.payload.inputs).toEqual(['pipeline-output-1', 'pipeline-output-2'])
+		expect(updatedPayload.payload.inputs).toBeUndefined()
 		expect(updatedPayload.payload.config.type).toBe('kafka')
 	})
 

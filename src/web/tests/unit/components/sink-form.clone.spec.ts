@@ -34,7 +34,6 @@ describe('SinkForm CLONE initialization guard', () => {
 			name: 'Kafka Sink',
 			adm_status: 1,
 			worker_count: 1,
-			inputs: ['proc-1'],
 			cluster_url: 'http://cluster-secondary',
 			config: { type: 'debug', config: {} }
 		}
@@ -51,7 +50,6 @@ describe('SinkForm CLONE initialization guard', () => {
 					DynamicZodForm: true,
 					CloneWarningBanner: true,
 					AppInputCluster: true,
-					AppInputProcessor: true,
 					AppInputText: true,
 					AppInputLabel: true,
 					UiButton: true,
@@ -67,10 +65,19 @@ describe('SinkForm CLONE initialization guard', () => {
 		errorSpy.mockRestore()
 
 		const vm = wrapper.vm as any
-		vm.form.inputs = ['proc-1']
-		vm.selectedCluster = 'http://cluster-other'
+		vm.form.config = {
+			type: 'kafka',
+			config: {
+				security: { protocol: 'plaintext' },
+				ssl: null,
+				sasl: null
+			}
+		}
 		await nextTick()
 
-		expect(vm.form.inputs).toEqual([])
+		vm.form.config.config.security.protocol = 'ssl'
+		await nextTick()
+
+		expect(vm.form.config.config.ssl).toMatchObject({ ca_cert_path: '' })
 	})
 })
