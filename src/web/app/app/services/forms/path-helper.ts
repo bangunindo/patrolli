@@ -266,13 +266,14 @@ export function safeClone<T>(val: T): T {
  */
 export function isFieldVisible(
 	hint: UiHint | undefined,
-	rootData: Record<string, any> = {}
+	rootData: Record<string, any> = {},
+	path?: string
 ): boolean {
 	if (hint?.hidden) return false
 	const vw = hint?.visibleWhen
 	if (typeof vw === 'function') {
 		try {
-			return Boolean(vw(rootData))
+			return Boolean(vw(rootData, path))
 		} catch {
 			return true
 		}

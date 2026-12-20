@@ -9,6 +9,8 @@
  */
 
 /** Widget type supported by the registry */
+export type PrimitiveScalarType = 'string' | 'number' | 'boolean' | 'null'
+
 export type FieldWidgetType =
 	| 'text'
 	| 'number'
@@ -21,6 +23,7 @@ export type FieldWidgetType =
 	| 'json'
 	| 'discriminated-union'
 	| 'attribute-filter'
+	| 'primitive-union'
 	| 'custom'
 	| (string & {})
 
@@ -60,7 +63,7 @@ export interface UiHint {
 	groupVariant?: 'card' | 'section'
 
 	/** Conditional visibility rule (expression string or callback function) */
-	visibleWhen?: string | ((draft: Record<string, any>) => boolean)
+	visibleWhen?: string | ((draft: Record<string, any>, path?: string) => boolean)
 
 	/** Static dropdown options or asynchronous fetch function */
 	options?:
@@ -169,10 +172,13 @@ export interface FieldDescriptor {
 	options?: Array<{ label: string; value: any }>
 	children?: FieldDescriptor[]
 	resolveChildren?: () => FieldDescriptor[]
+	elementDescriptor?: FieldDescriptor
 	unionDiscriminator?: string
 	unionTagMode?: 'internal' | 'external'
 	unionNoneMode?: 'branch' | 'null' | 'undefined'
 	unionBranches?: Record<string, FieldDescriptor[]>
+	unionPreserveKeys?: string[]
+	primitiveUnionTypes?: PrimitiveScalarType[]
 	hints?: UiHint
 }
 

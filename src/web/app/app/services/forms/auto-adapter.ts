@@ -9,9 +9,17 @@ import {
 	unwrapZodType,
 	extractLiteralValue,
 	extractObjectShape,
-	flattenUnionOptions
+	flattenUnionOptions,
+	detectUnionDiscriminatorKey,
+	extractPrimitiveUnionTypes
 } from './zod-introspector'
-import { pathToString, formatFieldLabel, getValueByPath, safeClone } from './path-helper'
+import {
+	pathToString,
+	formatFieldLabel,
+	getValueByPath,
+	resolveHintForPath,
+	safeClone
+} from './path-helper'
 import { validateFormat, type ValidationContext } from './format-registry'
 import { isSensitiveSchema, isSensitiveSetObject } from './sensitive.utils'
 import type { FormValidationResult, UiHint } from '@@/shared/types/dynamic-form.type'
@@ -588,6 +596,19 @@ export class AutoFormAdapter {
 		const root = rootDraft || draft
 		const unwrapped = unwrapZodType(schema)
 
+		if (unwrapped.typeName === 'intersection') {
+			const def = getZodDef(unwrapped.innerType)
+			if (
+				def?.left &&
+				def?.right &&
+				(unwrapZodType(def.left).typeName === 'union' ||
+					unwrapZodType(def.right).typeName === 'union')
+			) {
+				const leftDraft = this.toDraft(def.left, entity, hints, currentPath, root)
+				return this.toDraft(def.right, leftDraft, hints, currentPath, root)
+			}
+		}
+
 		if (unwrapped.typeName === 'object' || unwrapped.typeName === 'intersection') {
 			const shape = extractObjectShape(unwrapped.innerType)
 
@@ -678,6 +699,23 @@ export class AutoFormAdapter {
 						const allowsNull = hasNullBranch || fieldUnwrapped.isNullable
 						const allowsEmpty =
 							allowsNull || hasUndefinedBranch || fieldUnwrapped.isOptional
+						const primTypes = extractPrimitiveUnionTypes(fieldUnwrapped.innerType)
+						if (primTypes) {
+							if (!allowsEmpty) {
+								const first = primTypes[0]
+								draft[key] =
+									first === 'string'
+										? ''
+										: first === 'number'
+											? 0
+											: first === 'boolean'
+												? false
+												: null
+							} else if (allowsNull) {
+								draft[key] = null
+							}
+							continue
+						}
 						const nonNullOptions = rawOptions.filter(
 							(opt) =>
 								unwrapZodType(opt).typeName !== 'null' &&
@@ -751,18 +789,10 @@ export class AutoFormAdapter {
 					} else if (fieldUnwrapped.typeName === 'union') {
 						// Find option matching current discriminator
 						const rawOptions = flattenUnionOptions(fieldUnwrapped.innerType)
-						const discKey =
-							'type' in draft[key]
-								? 'type'
-								: 'module' in draft[key]
-									? 'module'
-									: 'kind' in draft[key]
-										? 'kind'
-										: 'method' in draft[key]
-											? 'method'
-											: 'strategy' in draft[key]
-												? 'strategy'
-												: undefined
+						const discKey = detectUnionDiscriminatorKey(rawOptions, {
+							value: draft[key],
+							minOptions: 2
+						})
 						if (discKey && draft[key][discKey]) {
 							const matchedOpt = rawOptions.find((opt: z.ZodType) => {
 								const optShape = extractObjectShape(opt)
@@ -825,6 +855,22 @@ export class AutoFormAdapter {
 
 		if (unwrapped.typeName === 'union') {
 			const rawOptions = flattenUnionOptions(unwrapped.innerType)
+			if (entity && typeof entity === 'object') {
+				const discKey = detectUnionDiscriminatorKey(rawOptions, {
+					value: entity,
+					minOptions: 2
+				})
+				if (discKey && entity[discKey]) {
+					const matchedOpt = rawOptions.find((opt: z.ZodType) => {
+						const optShape = extractObjectShape(opt)
+						const discProp = optShape[discKey]
+						return discProp && extractLiteralValue(discProp) === entity[discKey]
+					})
+					if (matchedOpt) {
+						return this.toDraft(matchedOpt, entity, hints, currentPath, root)
+					}
+				}
+			}
 			if (rawOptions.length > 0) {
 				return this.toDraft(rawOptions[0] as z.ZodType, entity, hints, currentPath, root)
 			}
@@ -849,6 +895,12 @@ export class AutoFormAdapter {
 		if (!hint) {
 			const normalizedKey = currentPath.filter((p) => isNaN(Number(p))).join('.')
 			hint = hints[normalizedKey]
+		}
+		if (root) {
+			const pathHint = resolveHintForPath(pathKey, hints, root)
+			if (pathHint) {
+				hint = { ...pathHint, ...hint }
+			}
 		}
 		if (currentPath.length > 2 && root) {
 			const resolved = resolveBranchAliasPath(root, currentPath)
@@ -928,9 +980,45 @@ export class AutoFormAdapter {
 			return isNaN(num) ? val : num
 		}
 
-		// 3. Recurse into Objects & Intersections
+		// 3. Recurse into Intersections (sanitize left & right separately so union branches are preserved)
 		if (
-			(unwrapped.typeName === 'object' || unwrapped.typeName === 'intersection') &&
+			unwrapped.typeName === 'intersection' &&
+			typeof val === 'object' &&
+			val !== null &&
+			!Array.isArray(val)
+		) {
+			if (unwrapped.isOptional && Object.keys(val).length === 0) {
+				return undefined
+			}
+			const def = getZodDef(unwrapped.innerType)
+			const leftCleaned = def?.left
+				? this.deepSanitize(val, def.left, currentPath, hints, root)
+				: {}
+			const rightCleaned = def?.right
+				? this.deepSanitize(val, def.right, currentPath, hints, root)
+				: {}
+			const cleaned: Record<string, any> = {
+				...(typeof leftCleaned === 'object' && leftCleaned !== null ? leftCleaned : {}),
+				...(typeof rightCleaned === 'object' && rightCleaned !== null ? rightCleaned : {})
+			}
+			if (hint?.emptyPolicy === 'null') {
+				const isAllEmpty = Object.values(cleaned).every((v) => {
+					if (v === null || v === undefined || v === '') return true
+					if (Array.isArray(v) && v.length === 0) return true
+					if (typeof v === 'boolean' && v === false) return true
+					if (typeof v === 'object' && Object.keys(v).length === 0) return true
+					return false
+				})
+				if (isAllEmpty) {
+					return null
+				}
+			}
+			return cleaned
+		}
+
+		// 3b. Recurse into Objects
+		if (
+			unwrapped.typeName === 'object' &&
 			typeof val === 'object' &&
 			val !== null &&
 			!Array.isArray(val)
@@ -1004,18 +1092,10 @@ export class AutoFormAdapter {
 			}
 
 			// Find option matching discriminator value in val
-			const discKey =
-				'type' in val
-					? 'type'
-					: 'module' in val
-						? 'module'
-						: 'kind' in val
-							? 'kind'
-							: 'method' in val
-								? 'method'
-								: 'strategy' in val
-									? 'strategy'
-									: undefined
+			const discKey = detectUnionDiscriminatorKey(rawOptions, {
+				value: val,
+				minOptions: 2
+			})
 			if (discKey && val[discKey]) {
 				const matchingOpt = rawOptions.find((opt: z.ZodType) => {
 					const optShape = extractObjectShape(opt)

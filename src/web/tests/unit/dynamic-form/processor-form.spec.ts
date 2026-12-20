@@ -10,8 +10,13 @@ import ProcessorForm from '@/components/configuration/processor/Form.vue'
 import AppInputAttributeFilter from '@/components/app/input/AttributeFilter.vue'
 import { useProcessorStore } from '@/stores/processors.store'
 import { FormMode } from '@@/shared/types/app.type'
+import { introspectZodSchema } from '@/app/services/forms/zod-introspector'
 import { AutoFormAdapter } from '@/app/services/forms/auto-adapter'
-import { AddAttributes, CreateProcessorRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
+import {
+	AddAttributes,
+	CreateProcessorRequest,
+	MaskAttributes
+} from '@@/shared/generated/patrolliAPI.schemas.type'
 import { processorHints } from '@/app/services/forms/ui-hints/processor.hints'
 
 describe('Processor DynamicZodForm Integration', () => {
@@ -436,5 +441,319 @@ describe('Processor DynamicZodForm Integration', () => {
 				}
 			]
 		})
+	})
+
+	it('should introspect MaskAttributes as array-object with distributed union and primitive-union mask_with', () => {
+		const fields = introspectZodSchema(CreateProcessorRequest, [], processorHints)
+		const configField = fields.find((f) => f.name === 'config')
+		const maskConfigDesc = configField?.unionBranches?.mask_attributes?.find(
+			(f) => f.name === 'config'
+		)
+		const masksField = maskConfigDesc?.children?.find((f) => f.name === 'masks')
+
+		expect(masksField?.widget).toBe('array-object')
+		expect(masksField?.elementDescriptor?.widget).toBe('discriminated-union')
+		expect(masksField?.elementDescriptor?.unionDiscriminator).toBe('operation')
+		expect(masksField?.elementDescriptor?.unionPreserveKeys).toEqual(
+			expect.arrayContaining(['table', 'attribute_key', 'preserve_length', 'length'])
+		)
+
+		const fullBranch = masksField?.elementDescriptor?.unionBranches?.full || []
+		const partialBranch = masksField?.elementDescriptor?.unionBranches?.partial || []
+		const fullMaskWith = fullBranch.find((f) => f.name === 'mask_with')
+		const partialMaskWith = partialBranch.find((f) => f.name === 'mask_with')
+		const partialRegex = partialBranch.find((f) => f.name === 'value_regex')
+
+		expect(fullMaskWith?.widget).toBe('primitive-union')
+		expect(fullMaskWith?.primitiveUnionTypes).toEqual(['string', 'number', 'null'])
+		expect(partialMaskWith?.widget).toBe('text')
+		expect(partialRegex?.widget).toBe('text')
+
+		// Direct MaskAttributes introspection also works
+		const directFields = introspectZodSchema(MaskAttributes)
+		expect(directFields[0]?.widget).toBe('array-object')
+		expect(directFields[0]?.elementDescriptor?.unionDiscriminator).toBe('operation')
+	})
+
+	it('should sanitize MaskAttributes typed mask_with values and strip value_regex on full operation', () => {
+		for (const maskWith of ['*', '', 'null', 0, 2.5, null]) {
+			const res = AutoFormAdapter.toRequest(
+				CreateProcessorRequest,
+				{
+					adm_status: 1,
+					name: 'mask-proc',
+					config: {
+						type: 'mask_attributes',
+						config: {
+							masks: [
+								{
+									operation: 'full',
+									table: 'record',
+									attribute_key: 'email',
+									mask_with: maskWith,
+									value_regex: 'stale-regex',
+									preserve_length: false
+								}
+							]
+						}
+					}
+				},
+				processorHints
+			)
+			expect(res.success).toBe(true)
+			const rule = (res.data?.config as any)?.config?.masks?.[0]
+			expect(rule?.operation).toBe('full')
+			expect(rule?.mask_with).toBe(maskWith)
+			expect(rule?.value_regex).toBeUndefined()
+		}
+
+		const partialRes = AutoFormAdapter.toRequest(
+			CreateProcessorRequest,
+			{
+				adm_status: 1,
+				name: 'mask-partial',
+				config: {
+					type: 'mask_attributes',
+					config: {
+						masks: [
+							{
+								operation: 'partial',
+								table: 'scope',
+								attribute_key: 'token',
+								value_regex: 'secret=([^&]+)',
+								mask_with: '*',
+								preserve_length: true,
+								length: 4
+							}
+						]
+					}
+				}
+			},
+			processorHints
+		)
+		expect(partialRes.success).toBe(true)
+		expect((partialRes.data?.config as any)?.config?.masks?.[0]).toEqual({
+			operation: 'partial',
+			table: 'scope',
+			attribute_key: 'token',
+			value_regex: 'secret=([^&]+)',
+			mask_with: '*',
+			preserve_length: true,
+			length: 4
+		})
+	})
+
+	it('should support mask_attributes in ADD mode, preserve common fields across operation switch, toggle length visibility, and validate rules', async () => {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const store = useProcessorStore()
+		store.processorFormMode = FormMode.ADD
+		store.hideInputItemsAndProcessors = true
+		const createSpy = vi.fn().mockResolvedValue({ success: true })
+		store.createProcessor = createSpy
+
+		const wrapper = mount(ProcessorForm, {
+			global: {
+				plugins: [pinia],
+				stubs: {
+					...commonStubs,
+					UiIcon: true,
+					UiButton: { template: '<button type="button"><slot/></button>' },
+					UiSwitch: {
+						name: 'UiSwitch',
+						props: ['checked', 'disabled'],
+						emits: ['update:checked'],
+						template:
+							'<input type="checkbox" :checked="checked" @change="$emit(\'update:checked\', $event.target.checked)" />'
+					},
+					UiInput: true,
+					UiCheckbox: true
+				}
+			}
+		})
+
+		await flushPromises()
+		const dynForm = wrapper.findComponent({ name: 'DynamicZodForm' })
+		const union = wrapper.findComponent({ name: 'UnionControl' })
+
+		;(union.vm as any).onBranchChange('mask_attributes')
+		await flushPromises()
+
+		const vm = wrapper.vm as any
+		expect(vm.form.config.type).toBe('mask_attributes')
+
+		// Add a mask rule via ArrayControl
+		const arrayControl = wrapper.findComponent({ name: 'ArrayControl' })
+		expect(arrayControl.exists()).toBe(true)
+		;(arrayControl.vm as any).addObjectItem()
+		await flushPromises()
+
+		expect(vm.form.config.config.masks).toHaveLength(1)
+		expect(vm.form.config.config.masks[0]).toMatchObject({
+			operation: 'full',
+			table: 'record',
+			mask_with: '*',
+			preserve_length: false
+		})
+
+		// Length field should be hidden when preserve_length is false
+		expect(wrapper.text()).not.toContain('Omit to mask entire match')
+
+		// Set attribute_key and enable preserve_length
+		vm.form.name = 'mask-pii'
+		vm.form.config.config.masks[0].attribute_key = 'user.email'
+		vm.form.config.config.masks[0].preserve_length = true
+		await flushPromises()
+
+		// Switch operation from full -> partial via the inner UnionControl
+		const unions = wrapper.findAllComponents({ name: 'UnionControl' })
+		const ruleUnion = unions[1]
+		expect(ruleUnion).toBeTruthy()
+		;(ruleUnion.vm as any).onBranchChange('partial')
+		await flushPromises()
+
+		expect(vm.form.config.config.masks[0].operation).toBe('partial')
+		expect(vm.form.config.config.masks[0].table).toBe('record')
+		expect(vm.form.config.config.masks[0].attribute_key).toBe('user.email')
+		expect(vm.form.config.config.masks[0].preserve_length).toBe(true)
+
+		// Validation: multi-char mask_with with preserve_length=true and empty value_regex should fail
+		vm.form.config.config.masks[0].mask_with = '***'
+		vm.form.config.config.masks[0].value_regex = ''
+		await vm.handleFormSubmit(vm.form)
+		await flushPromises()
+		expect(createSpy).not.toHaveBeenCalled()
+		expect((dynForm.vm as any).issues['config.config.masks.0.mask_with']).toBeTruthy()
+		expect((dynForm.vm as any).issues['config.config.masks.0.value_regex']).toBeTruthy()
+
+		// Fix rule and add a duplicate (table, attribute_key) -> should fail duplicate check
+		vm.form.config.config.masks[0].mask_with = '*'
+		vm.form.config.config.masks[0].value_regex = '([^@]+)'
+		;(arrayControl.vm as any).addObjectItem()
+		await flushPromises()
+		vm.form.config.config.masks[1].attribute_key = 'user.email'
+		await vm.handleFormSubmit(vm.form)
+		await flushPromises()
+		expect(createSpy).not.toHaveBeenCalled()
+		expect((dynForm.vm as any).issues['config.config.masks.1.attribute_key']).toContain(
+			'Duplicate'
+		)
+
+		// Fix duplicate and submit -> should succeed
+		vm.form.config.config.masks[1].attribute_key = 'user.phone'
+		vm.form.config.config.masks[1].mask_with = null
+		await vm.handleFormSubmit(vm.form)
+		await flushPromises()
+		expect(createSpy).toHaveBeenCalledTimes(1)
+	})
+
+	it('should render mask_attributes in UPDATE mode with existing full and partial rules', async () => {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const store = useProcessorStore()
+		store.processorFormMode = FormMode.UPDATE
+		store.hideInputItemsAndProcessors = true
+		store.currentProcessor = {
+			processor_id: 'proc-mask-1',
+			name: 'existing-mask',
+			adm_status: 1,
+			input_items: [],
+			input_processors: [],
+			config: {
+				type: 'mask_attributes',
+				module: 'mask_attributes',
+				config: {
+					masks: [
+						{
+							table: 'record',
+							attribute_key: 'ssn',
+							operation: 'full',
+							mask_with: 0,
+							preserve_length: false
+						},
+						{
+							table: 'resource',
+							attribute_key: 'api_key',
+							operation: 'partial',
+							value_regex: 'key_(.+)',
+							mask_with: 'x',
+							preserve_length: true,
+							length: 6
+						}
+					]
+				}
+			}
+		} as any
+
+		const wrapper = mount(ProcessorForm, {
+			global: {
+				plugins: [pinia],
+				stubs: {
+					...commonStubs,
+					UiIcon: true,
+					UiButton: { template: '<button type="button"><slot/></button>' },
+					UiSwitch: true,
+					UiInput: true,
+					UiCheckbox: true
+				}
+			}
+		})
+
+		await flushPromises()
+		const vm = wrapper.vm as any
+		expect(vm.form.config.type).toBe('mask_attributes')
+		expect(vm.form.config.config.masks).toHaveLength(2)
+		expect(vm.form.config.config.masks[0].mask_with).toBe(0)
+		expect(vm.form.config.config.masks[1].value_regex).toBe('key_(.+)')
+		expect(vm.form.config.config.masks[1].length).toBe(6)
+	})
+
+	it('should strip stale length via transformFormData during full validateAndSubmit when preserve_length is false', async () => {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const store = useProcessorStore()
+		store.processorFormMode = FormMode.ADD
+		store.hideInputItemsAndProcessors = true
+		const createSpy = vi.fn().mockResolvedValue({ success: true })
+		store.createProcessor = createSpy
+
+		const wrapper = mount(ProcessorForm, {
+			global: {
+				plugins: [pinia],
+				stubs: {
+					...commonStubs,
+					UiIcon: true,
+					UiButton: { template: '<button type="button"><slot/></button>' },
+					UiSwitch: true,
+					UiInput: true,
+					UiCheckbox: true
+				}
+			}
+		})
+
+		await flushPromises()
+		const dynForm = wrapper.findComponent({ name: 'DynamicZodForm' })
+		const union = wrapper.findComponent({ name: 'UnionControl' })
+		;(union.vm as any).onBranchChange('mask_attributes')
+		await flushPromises()
+
+		const arrayControl = wrapper.findComponent({ name: 'ArrayControl' })
+		;(arrayControl.vm as any).addObjectItem()
+		await flushPromises()
+
+		const vm = wrapper.vm as any
+		vm.form.name = 'mask-strip-length'
+		vm.form.config.config.masks[0].attribute_key = 'user.email'
+		vm.form.config.config.masks[0].preserve_length = false
+		vm.form.config.config.masks[0].length = 6
+		await flushPromises()
+
+		await (dynForm.vm as any).validateAndSubmit()
+		await flushPromises()
+
+		expect(createSpy).toHaveBeenCalledTimes(1)
+		const submittedPayload = createSpy.mock.calls[0]?.[0]
+		expect(submittedPayload?.config?.config?.masks?.[0]?.length).toBeUndefined()
+		expect(submittedPayload?.config?.config?.masks?.[0]?.preserve_length).toBe(false)
 	})
 })
