@@ -8,7 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { useProcessorStore } from '@/stores/processors.store'
 import { storeToRefs } from 'pinia'
 
-import ProcessorForm from '@/components/configuration/processor/Form.vue'
+import ProcessorForm from '@/components/pipeline/builder/processor/Form.vue'
 
 const processorStore = useProcessorStore()
 

@@ -7,8 +7,8 @@ import type {
 	ListProcessorsQueryParams
 } from '@@/shared/generated/processors.type'
 import {
-	AttributeFilter,
 	ListProcessorResponseInner,
+	type AttributeFilter,
 	type AddAttributes,
 	type AttributeCollect,
 	type DnsLookup,
@@ -19,7 +19,6 @@ import {
 } from '@@/shared/generated/patrolliAPI.schemas.type'
 import type z from 'zod'
 import type { IBaseResponse, IFilterParam } from '@@/shared/types/api.type'
-import type { ISelectOption } from '@@/shared/types/app.type'
 
 export type AttributeLookupCast = 'bool' | 'integer' | 'string' | 'ip'
 
@@ -61,12 +60,6 @@ export type ProcessorConfigMap = {
 	mask_attributes: MaskAttributes
 }
 
-export interface IProcessorConfig<T extends keyof ProcessorConfigMap = keyof ProcessorConfigMap> {
-	type?: T
-	module?: T
-	config: ProcessorConfigMap[T]
-}
-
 export interface IProcessor<
 	T extends keyof ProcessorConfigMap = keyof ProcessorConfigMap
 > extends Omit<z.infer<typeof ListProcessorResponseInner>, 'adm_status' | 'config'> {
@@ -93,46 +86,3 @@ export interface IProcessorListResponse extends IBaseResponse {
 		total: number
 	}
 }
-
-export interface IProcessorResponse extends IBaseResponse {
-	data?: IProcessor
-}
-
-export interface IProcessorSelect extends IProcessor, ISelectOption {}
-
-// Processor Config Module Type
-export type ProcessorType = keyof ProcessorConfigMap
-
-export const ProcessorType: Record<string, ProcessorType> = {
-	NULL: 'null',
-	ATTRIBUTE_FILTER: 'attribute_filter',
-	DROP_ATTRIBUTES: 'drop_attributes',
-	ADD_ATTRIBUTES: 'add_attributes',
-	RENAME_ATTRIBUTES: 'rename_attributes',
-	ATTRIBUTE_LOOKUP: 'attribute_lookup',
-	ATTRIBUTE_COLLECT: 'attribute_collect',
-	TRANSFORM: 'transform',
-	DNS_LOOKUP: 'dns_lookup',
-	MASK_ATTRIBUTES: 'mask_attributes'
-}
-
-export const ProcessorTypeLabels: Record<ProcessorType, string> = {
-	null: 'Null / Passthrough',
-	attribute_filter: 'Attribute Filter',
-	drop_attributes: 'Drop Attributes',
-	add_attributes: 'Add Attributes',
-	rename_attributes: 'Rename Attributes',
-	attribute_lookup: 'Attribute Lookup (Data Enrichment)',
-	attribute_collect: 'Attribute Collect',
-	transform: 'Transform (OPL)',
-	dns_lookup: 'DNS Lookup',
-	mask_attributes: 'Mask Attributes'
-}
-
-// Attribute Filter
-type KeysOfUnion<T> = T extends any ? keyof T : never
-const attributeFilter = AttributeFilter as any
-export type ProcessorAttributeFilter = KeysOfUnion<AttributeFilter>
-export const ProcessorAttributeFilter = attributeFilter.options.flatMap((option: any) => {
-	return Object.keys(option.shape)
-})

@@ -184,8 +184,6 @@ describe('Processor Record Fields Dynamic Form Integration', () => {
 			const payload = {
 				adm_status: 1,
 				name: 'Drop Attributes Processor',
-				input_items: [],
-				input_processors: [],
 				config: {
 					type: 'drop_attributes',
 					config: {
@@ -211,8 +209,6 @@ describe('Processor Record Fields Dynamic Form Integration', () => {
 			const payload = {
 				adm_status: 1,
 				name: 'Rename Attributes Processor',
-				input_items: [],
-				input_processors: [],
 				config: {
 					type: 'rename_attributes',
 					config: {
@@ -240,8 +236,6 @@ describe('Processor Record Fields Dynamic Form Integration', () => {
 			const payload = {
 				adm_status: 1,
 				name: 'Add Attributes Processor',
-				input_items: [],
-				input_processors: [],
 				config: {
 					type: 'add_attributes',
 					config: {

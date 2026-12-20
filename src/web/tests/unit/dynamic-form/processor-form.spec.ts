@@ -6,7 +6,7 @@ import '@/prototypes/array.prototype'
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import ProcessorForm from '@/components/configuration/processor/Form.vue'
+import ProcessorForm from '@/components/pipeline/builder/processor/Form.vue'
 import AppInputAttributeFilter from '@/components/app/input/AttributeFilter.vue'
 import { useProcessorStore } from '@/stores/processors.store'
 import { FormMode } from '@@/shared/types/app.type'
@@ -21,19 +21,7 @@ import { processorHints } from '@/app/services/forms/ui-hints/processor.hints'
 
 describe('Processor DynamicZodForm Integration', () => {
 	const commonStubs = {
-		'b-card': {
-			template: '<div><slot name="header"/><slot/><slot name="footer"/></div>'
-		},
-		'b-icon': true,
-		'b-heading': true,
-		'b-flex': { template: '<div><slot/></div>' },
-		'b-flex-item': { template: '<div><slot/></div>' },
-		'b-button': {
-			template: '<button type="button"><slot/></button>'
-		},
 		AppInputCluster: true,
-		AppInputItem: true,
-		AppInputProcessor: true,
 		AppInputText: true
 	}
 
@@ -69,8 +57,6 @@ describe('Processor DynamicZodForm Integration', () => {
 			adm_status: 1,
 			cluster_name: 'Test-Cluster',
 			cluster_url: 'http://test-cluster:8080',
-			input_items: ['item-uuid-1'],
-			input_processors: ['pipe-uuid-1'],
 			config: {
 				module: 'drop_attributes',
 				config: {
@@ -82,10 +68,11 @@ describe('Processor DynamicZodForm Integration', () => {
 		} as any
 
 		let submittedPayload: any = null
-		store.updateProcessor = vi.fn().mockImplementation((id, payload, clusters) => {
-			submittedPayload = { id, payload, clusters }
+		const submitSpy = vi.fn().mockImplementation((payload) => {
+			submittedPayload = payload
 			return Promise.resolve({ success: true })
 		})
+		store.customSubmitHandler = submitSpy
 
 		const wrapper = mount(ProcessorForm, {
 			global: {
@@ -98,8 +85,6 @@ describe('Processor DynamicZodForm Integration', () => {
 
 		const vm = wrapper.vm as any
 		expect(vm.form.name).toBe('Drop Meta Attributes')
-		expect(vm.form.input_items).toEqual(['item-uuid-1'])
-		expect(vm.form.input_processors).toEqual(['pipe-uuid-1'])
 		expect(vm.form.config.module).toBe('drop_attributes')
 		expect(vm.form.config.config.keys).toEqual({ record: ['debug.info'] })
 
@@ -107,11 +92,10 @@ describe('Processor DynamicZodForm Integration', () => {
 		await vm.handleFormSubmit(vm.form)
 		await flushPromises()
 
-		expect(store.updateProcessor).toHaveBeenCalled()
-		expect(submittedPayload.id).toBe('proc-test-1')
-		expect(submittedPayload.payload.name).toBe('Drop Meta Attributes')
-		expect(submittedPayload.payload.config.module).toBe('drop_attributes')
-		expect(submittedPayload.payload.config.config.keys).toEqual({ record: ['debug.info'] })
+		expect(submitSpy).toHaveBeenCalled()
+		expect(submittedPayload.name).toBe('Drop Meta Attributes')
+		expect(submittedPayload.config.module).toBe('drop_attributes')
+		expect(submittedPayload.config.config.keys).toEqual({ record: ['debug.info'] })
 	})
 
 	it('should render ProcessorForm with attribute_filter module in UPDATE mode', async () => {
@@ -162,8 +146,6 @@ describe('Processor DynamicZodForm Integration', () => {
 			{
 				name: 'Enrich Logs Processor',
 				adm_status: 1,
-				input_items: [],
-				input_processors: [],
 				config: {
 					type: 'add_attributes',
 					config: {
@@ -192,10 +174,7 @@ describe('Processor DynamicZodForm Integration', () => {
 		expect(trueResult.data?.overwrite).toBe(true)
 	})
 
-	async function mountTransformForm(
-		opl: string,
-		updateImpl?: (id: any, payload: any, clusters: any) => Promise<any>
-	) {
+	async function mountTransformForm(opl: string, submitImpl?: (payload: any) => Promise<any>) {
 		const pinia = createPinia()
 		setActivePinia(pinia)
 		const store = useProcessorStore()
@@ -210,7 +189,8 @@ describe('Processor DynamicZodForm Integration', () => {
 			}
 		} as any
 
-		store.updateProcessor = updateImpl ? vi.fn().mockImplementation(updateImpl) : vi.fn()
+		const submitSpy = submitImpl ? vi.fn().mockImplementation(submitImpl) : vi.fn()
+		store.customSubmitHandler = submitSpy
 
 		const wrapper = mount(ProcessorForm, {
 			global: {
@@ -227,15 +207,15 @@ describe('Processor DynamicZodForm Integration', () => {
 		})
 
 		await flushPromises()
-		return { wrapper, store, vm: wrapper.vm as any }
+		return { wrapper, store, submitSpy, vm: wrapper.vm as any }
 	}
 
 	it('should render ProcessorForm with transform (OPL) module in UPDATE mode and submit successfully', async () => {
 		let submittedPayload: any = null
-		const { store, vm } = await mountTransformForm(
+		const { submitSpy, vm } = await mountTransformForm(
 			'metrics | where name == "http_requests_total" | set attributes["environment"] = "production"',
-			(id, payload, clusters) => {
-				submittedPayload = { id, payload, clusters }
+			(payload) => {
+				submittedPayload = payload
 				return Promise.resolve({ success: true })
 			}
 		)
@@ -246,19 +226,19 @@ describe('Processor DynamicZodForm Integration', () => {
 		await vm.handleFormSubmit(vm.form)
 		await flushPromises()
 
-		expect(store.updateProcessor).toHaveBeenCalled()
-		expect(submittedPayload.payload.config.config.opl).toBe(
+		expect(submitSpy).toHaveBeenCalled()
+		expect(submittedPayload.config.config.opl).toBe(
 			'metrics | where name == "http_requests_total" | set attributes["environment"] = "production"'
 		)
 	})
 
 	it('should block transform processor submit if OPL code is empty or whitespace-only', async () => {
-		const { store, vm } = await mountTransformForm('   \n\t  ')
+		const { submitSpy, vm } = await mountTransformForm('   \n\t  ')
 
 		await vm.handleFormSubmit(vm.form)
 		await flushPromises()
 
-		expect(store.updateProcessor).not.toHaveBeenCalled()
+		expect(submitSpy).not.toHaveBeenCalled()
 		expect(vm.dynamicFormRef.issues['config.config.opl']).toBe('OPL Program is required')
 
 		const zodCheck = vm.dynamicFormRef.validate()
@@ -267,16 +247,16 @@ describe('Processor DynamicZodForm Integration', () => {
 
 	it('should allow non-empty transform OPL submit without client-side syntax validation', async () => {
 		let submittedPayload: any = null
-		const { store, vm } = await mountTransformForm('logs | where', (id, payload, clusters) => {
-			submittedPayload = { id, payload, clusters }
+		const { submitSpy, vm } = await mountTransformForm('logs | where', (payload) => {
+			submittedPayload = payload
 			return Promise.resolve({ success: true })
 		})
 
 		await vm.handleFormSubmit(vm.form)
 		await flushPromises()
 
-		expect(store.updateProcessor).toHaveBeenCalled()
-		expect(submittedPayload.payload.config.config.opl).toBe('logs | where')
+		expect(submitSpy).toHaveBeenCalled()
+		expect(submittedPayload.config.config.opl).toBe('logs | where')
 	})
 
 	it('should switch to attribute_lookup in ADD mode without triggering recursive updates', async () => {
@@ -284,7 +264,6 @@ describe('Processor DynamicZodForm Integration', () => {
 		setActivePinia(pinia)
 		const store = useProcessorStore()
 		store.processorFormMode = FormMode.ADD
-		store.hideInputItemsAndProcessors = true
 
 		const wrapper = mount(ProcessorForm, {
 			global: {
@@ -332,7 +311,6 @@ describe('Processor DynamicZodForm Integration', () => {
 		setActivePinia(pinia)
 		const store = useProcessorStore()
 		store.processorFormMode = FormMode.ADD
-		store.hideInputItemsAndProcessors = true
 
 		const wrapper = mount(ProcessorForm, {
 			global: {
@@ -548,9 +526,8 @@ describe('Processor DynamicZodForm Integration', () => {
 		setActivePinia(pinia)
 		const store = useProcessorStore()
 		store.processorFormMode = FormMode.ADD
-		store.hideInputItemsAndProcessors = true
 		const createSpy = vi.fn().mockResolvedValue({ success: true })
-		store.createProcessor = createSpy
+		store.customSubmitHandler = createSpy
 
 		const wrapper = mount(ProcessorForm, {
 			global: {
@@ -652,13 +629,10 @@ describe('Processor DynamicZodForm Integration', () => {
 		setActivePinia(pinia)
 		const store = useProcessorStore()
 		store.processorFormMode = FormMode.UPDATE
-		store.hideInputItemsAndProcessors = true
 		store.currentProcessor = {
 			processor_id: 'proc-mask-1',
 			name: 'existing-mask',
 			adm_status: 1,
-			input_items: [],
-			input_processors: [],
 			config: {
 				type: 'mask_attributes',
 				module: 'mask_attributes',
@@ -713,9 +687,8 @@ describe('Processor DynamicZodForm Integration', () => {
 		setActivePinia(pinia)
 		const store = useProcessorStore()
 		store.processorFormMode = FormMode.ADD
-		store.hideInputItemsAndProcessors = true
 		const createSpy = vi.fn().mockResolvedValue({ success: true })
-		store.createProcessor = createSpy
+		store.customSubmitHandler = createSpy
 
 		const wrapper = mount(ProcessorForm, {
 			global: {
@@ -755,5 +728,38 @@ describe('Processor DynamicZodForm Integration', () => {
 		const submittedPayload = createSpy.mock.calls[0]?.[0]
 		expect(submittedPayload?.config?.config?.masks?.[0]?.length).toBeUndefined()
 		expect(submittedPayload?.config?.config?.masks?.[0]?.preserve_length).toBe(false)
+	})
+
+	it('warns, resets loading, and keeps modal open when submitting without customSubmitHandler', async () => {
+		const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		try {
+			const pinia = createPinia()
+			setActivePinia(pinia)
+			const store = useProcessorStore()
+			store.processorModalShow = true
+			store.processorFormMode = FormMode.ADD
+			store.customSubmitHandler = null
+
+			const wrapper = mount(ProcessorForm, {
+				global: {
+					plugins: [pinia],
+					stubs: commonStubs
+				}
+			})
+
+			await flushPromises()
+			const vm = wrapper.vm as any
+			vm.form.name = 'orphan-processor'
+			await vm.handleFormSubmit(vm.form)
+			await flushPromises()
+
+			expect(warnSpy).toHaveBeenCalledWith(
+				'[ProcessorForm] Missing customSubmitHandler on submit'
+			)
+			expect(store.loading.form).toBe(false)
+			expect(store.processorModalShow).toBe(true)
+		} finally {
+			warnSpy.mockRestore()
+		}
 	})
 })
