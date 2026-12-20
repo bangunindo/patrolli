@@ -338,19 +338,9 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		expect(store.error).toContain('Failed to read node before saving')
 	})
 
-	it('auto-repairs processor IDs when a processor has an ID from an existing cluster processor', async () => {
+	it('assigns a fresh UUID when a new processor has source_processor_id or missing processor_id without calling processorsApi.get', async () => {
 		const collidingClusterId = '01a16240-2860-7913-a282-45a5e923db01'
-		vi.spyOn(processorsApi, 'get').mockResolvedValue({
-			success: true,
-			data: {
-				processors: [
-					{
-						processor_id: collidingClusterId,
-						name: 'Cluster Processor'
-					}
-				]
-			}
-		} as any)
+		const procGetSpy = vi.spyOn(processorsApi, 'get')
 
 		store.nodes = [
 			{
@@ -363,6 +353,7 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 					processors: [
 						{
 							processor_id: collidingClusterId,
+							source_processor_id: collidingClusterId,
 							name: 'Cloned Processor',
 							module: 'null',
 							status: true
@@ -400,6 +391,7 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		const result = await store.saveGraph()
 
 		expect(result).toBe(true)
+		expect(procGetSpy).not.toHaveBeenCalled()
 		expect(sentPayload).not.toBeNull()
 		const sentProcessorId = sentPayload.data.processors[0].processor_id
 		expect(sentProcessorId).not.toBe(collidingClusterId)
@@ -670,7 +662,7 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		expect(appStore.notificationItems.some((n: any) => n.type === 'error')).toBe(true)
 	})
 
-	it('fetches cluster processors lazily at most once per saveGraph() and skips when editing existing processors', async () => {
+	it('does not call processorsApi.get when saving existing or newly added processors', async () => {
 		const existingId = '01a16240-2860-7913-a282-45b5ed0645a1'
 		const newId1 = '01a16240-2860-7913-a282-45b5ed0645a2'
 		const newId2 = '01a16240-2860-7913-a282-45b5ed0645a3'
@@ -710,7 +702,7 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		await store.saveGraph()
 		expect(procGetSpy).not.toHaveBeenCalled()
 
-		// Case 2: Multiple processor groups with new processors -> only 1 shared processorsApi.get call
+		// Case 2: Multiple processor groups with new processors -> 0 calls to processorsApi.get
 		store.nodes = [
 			makeProcessorNode(
 				'group-1',
@@ -734,7 +726,24 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		} as any)
 
 		await store.saveGraph()
-		expect(procGetSpy).toHaveBeenCalledTimes(1)
+		expect(procGetSpy).not.toHaveBeenCalled()
+
+		// Case 3: Adding a new processor via openCreateProcessorFormModal on a backend-existing node -> 0 calls
+		mockBackendGraphNodes(['group-1'])
+		store.nodes = [makeProcessorNode('group-1', 'Group 1', [])] as any
+		store.openCreateProcessorFormModal('group-1')
+		const processorStore = useProcessorStore()
+		const added = await processorStore.customSubmitHandler!({
+			name: 'Added OPL',
+			adm_status: 1,
+			config: {
+				type: 'transform',
+				module: 'transform',
+				config: { opl: 'logs | where severity_number >= 17' }
+			}
+		})
+		expect(added).toBe(true)
+		expect(procGetSpy).not.toHaveBeenCalled()
 	})
 
 	it('saves per-node via saveNodeContent() without calling updatePipelineGraph when node exists in backend', async () => {
