@@ -304,9 +304,13 @@ async fn invitation_listing_requires_pipeline_view_and_returns_only_safe_fields(
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["data"], expected);
     }
-    let target = format!("{path}/{}", viewer.user_id);
     assert_eq!(
-        send(h.request(Method::DELETE, &target, &owner)).await.0,
+        send(
+            h.request(Method::PATCH, &path, &owner)
+                .json(&json!({"remove": [viewer.user_id]}))
+        )
+        .await
+        .0,
         StatusCode::NO_CONTENT
     );
     assert_eq!(list_invitations(&viewer).await.0, StatusCode::NOT_FOUND);
@@ -331,12 +335,10 @@ async fn pipeline_invitation_permissions_and_lifecycle() {
     let pipe = create(&h, &owner, json!({"name": "private"})).await;
     let id = pipe["pipeline_id"].as_str().unwrap();
     let collection = format!("{PATH}/{id}/invitations");
-    let invite_user = |caller, user_id, role| {
-        send(
-            h.request(Method::POST, &collection, caller)
-                .json(&json!({"user_id": user_id, "role": role})),
-        )
-    };
+    let patch =
+        |caller, body: Value| send(h.request(Method::PATCH, &collection, caller).json(&body));
+    let invite_user =
+        |caller, user_id, role| patch(caller, json!({"add": [{"user_id": user_id, "role": role}]}));
 
     assert_eq!(
         invite_user(&editor, viewer.user_id, "viewer").await.0,
@@ -356,7 +358,7 @@ async fn pipeline_invitation_permissions_and_lifecycle() {
     );
     assert_eq!(
         invite_user(&owner, editor.user_id, "editor").await.0,
-        StatusCode::CREATED
+        StatusCode::NO_CONTENT
     );
 
     let (first, second) = tokio::join!(
@@ -365,7 +367,7 @@ async fn pipeline_invitation_permissions_and_lifecycle() {
     );
     let mut statuses = [first.0, second.0];
     statuses.sort();
-    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    assert_eq!(statuses, [StatusCode::NO_CONTENT, StatusCode::CONFLICT]);
     assert_eq!(get(&h, &viewer, id).await.0, StatusCode::OK);
     assert_eq!(
         invite_user(&viewer, disabled.user_id, "viewer").await.0,
@@ -373,7 +375,7 @@ async fn pipeline_invitation_permissions_and_lifecycle() {
     );
     assert_eq!(
         invite_user(&editor, disabled.user_id, "editor").await.0,
-        StatusCode::CREATED
+        StatusCode::NO_CONTENT
     );
     assert_eq!(
         count(
@@ -387,43 +389,109 @@ async fn pipeline_invitation_permissions_and_lifecycle() {
         1
     );
 
-    let target = format!("{collection}/{}", viewer.user_id);
     let change = |caller| {
-        send(
-            h.request(Method::PUT, &target, caller)
-                .json(&json!({"role": "editor"})),
+        patch(
+            caller,
+            json!({"update": [{"user_id": viewer.user_id, "role": "editor"}]}),
         )
     };
+    let revoke = |caller| patch(caller, json!({"remove": [viewer.user_id]}));
     assert_eq!(
         invite_user(&editor, viewer.user_id, "editor").await.0,
         StatusCode::CONFLICT
     );
     assert_eq!(change(&editor).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(
-        send(h.request(Method::DELETE, &target, &editor)).await.0,
-        StatusCode::FORBIDDEN
-    );
+    assert_eq!(revoke(&editor).await.0, StatusCode::FORBIDDEN);
     assert_eq!(
         invite_user(&viewer, viewer.user_id, "editor").await.0,
         StatusCode::FORBIDDEN
     );
 
-    let (status, body) = change(&admin).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body["data"],
-        json!({"user_id": viewer.user_id, "role": "editor"})
-    );
+    assert_eq!(change(&admin).await.0, StatusCode::NO_CONTENT);
     assert_eq!(
         invite_user(&viewer, disabled.user_id, "viewer").await.0,
         StatusCode::CONFLICT
     );
-    assert_eq!(
-        send(h.request(Method::DELETE, &target, &owner)).await.0,
-        StatusCode::NO_CONTENT
-    );
+    assert_eq!(revoke(&owner).await.0, StatusCode::NO_CONTENT);
     assert_eq!(get(&h, &viewer, id).await.0, StatusCode::NOT_FOUND);
     assert_eq!(change(&admin).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn pipeline_invitation_batch_is_atomic_and_leaves_omitted_users_untouched() {
+    let h = Harness::start().await;
+    let owner = h.user_with_role("owner", "operator").await;
+    let editor = h.user("editor").await;
+    let viewer = h.user("viewer").await;
+    let added = h.user("added").await;
+    let removed = h.user("removed").await;
+    let untouched = h.user("untouched").await;
+    let pipe = create(&h, &owner, json!({"name": "bulk"})).await;
+    let id = pipe["pipeline_id"].as_str().unwrap();
+    let path = format!("{PATH}/{id}/invitations");
+    let patch = |caller, body: Value| send(h.request(Method::PATCH, &path, caller).json(&body));
+    let entry = |user_id: Uuid, role| json!({"user_id": user_id, "role": role});
+    let (status, body) = patch(&owner, json!({"add": [entry(editor.user_id, "editor"), entry(viewer.user_id, "viewer"), entry(removed.user_id, "viewer"), entry(untouched.user_id, "viewer")]})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        patch(
+            &editor,
+            json!({"add": [entry(added.user_id, "viewer")], "remove": [viewer.user_id]})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        patch(
+            &owner,
+            json!({"update": [entry(viewer.user_id, "editor")], "remove": [viewer.user_id]})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let missing = Uuid::now_v7();
+    let changes = |remove| json!({"add": [entry(added.user_id, "editor")], "update": [entry(viewer.user_id, "editor")], "remove": [remove]});
+    let (status, body) = patch(&owner, changes(missing)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(
+        body["error"]["data"],
+        json!({"operation": "remove", "user_id": missing})
+    );
+    let list = || send(h.request(Method::GET, &path, &owner));
+    let invitation_role = |body: &Value, user_id: Uuid| {
+        body["data"]["invitations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["user_id"] == json!(user_id))
+            .map(|entry| entry["role"].as_str().unwrap().to_owned())
+    };
+    let (_, before) = list().await;
+    assert_eq!(invitation_role(&before, added.user_id), None);
+    assert_eq!(
+        invitation_role(&before, viewer.user_id).as_deref(),
+        Some("viewer")
+    );
+
+    let (status, body) = patch(&owner, changes(removed.user_id)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (_, after) = list().await;
+    assert_eq!(
+        invitation_role(&after, added.user_id).as_deref(),
+        Some("editor")
+    );
+    assert_eq!(
+        invitation_role(&after, viewer.user_id).as_deref(),
+        Some("editor")
+    );
+    assert_eq!(
+        invitation_role(&after, untouched.user_id).as_deref(),
+        Some("viewer")
+    );
+    assert_eq!(invitation_role(&after, removed.user_id), None);
 }
 
 #[tokio::test]

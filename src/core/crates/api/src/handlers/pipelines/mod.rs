@@ -22,10 +22,7 @@ pub use delete_pipeline::delete_pipeline;
 pub use get_pipeline::get_pipeline;
 pub use get_pipeline_graph::get_pipeline_graph;
 pub use get_pipeline_node::get_pipeline_node;
-pub use invitations::{
-    create_pipeline_invitation, delete_pipeline_invitation, list_pipeline_invitations,
-    update_pipeline_invitation,
-};
+pub use invitations::{list_pipeline_invitations, patch_pipeline_invitations};
 pub use list_pipelines::{PipelineOrderBy, list_pipelines};
 pub use transfer_pipeline_ownership::transfer_pipeline_ownership;
 pub use update_pipeline::update_pipeline;
@@ -76,9 +73,7 @@ const PIPELINE_COLUMNS: [Pipelines; 6] = [
         get_pipeline_node::get_pipeline_node,
         update_pipeline_node::update_pipeline_node,
         invitations::list_pipeline_invitations::list_pipeline_invitations,
-        invitations::create_pipeline_invitation::create_pipeline_invitation,
-        invitations::update_pipeline_invitation::update_pipeline_invitation,
-        invitations::delete_pipeline_invitation::delete_pipeline_invitation,
+        invitations::patch_pipeline_invitations::patch_pipeline_invitations,
         transfer_pipeline_ownership::transfer_pipeline_ownership,
     ),
     components(schemas(
@@ -193,22 +188,25 @@ async fn find_viewable_pipeline(
     query_pipeline(client, pipeline_id, viewable_pipelines(actor), false).await
 }
 
-async fn lock_pipeline_recipient(
+async fn lock_pipeline_recipients(
     tx: &deadpool_postgres::Transaction<'_>,
-    user_id: Uuid,
-) -> Result<bool, ResponseError> {
-    // Account deletion locks the user before touching their pipelines. Use the same order.
+    user_ids: &[Uuid],
+) -> Result<HashSet<Uuid>, ResponseError> {
+    // Account removal locks users in UUID order before touching their pipelines.
     let (sql, values) = DbQuery::select()
         .column(Users::UserId)
         .from(Users::Table)
-        .and_where(Expr::col(Users::UserId).eq(user_id))
+        .and_where(Expr::col(Users::UserId).is_in(user_ids.iter().copied()))
+        .order_by(Users::UserId, Order::Asc)
         .lock(LockType::KeyShare)
         .build_postgres(PostgresQueryBuilder);
-    Ok(tx
-        .query_opt(&sql, &values.as_params())
+    tx.query(&sql, &values.as_params())
         .await
-        .ctx("lock pipeline recipient")?
-        .is_some())
+        .ctx("lock pipeline recipients")?
+        .iter()
+        .map(|row| row.try_get(0))
+        .collect::<Result<_, _>>()
+        .ctx("read pipeline recipients")
 }
 
 fn parse_pipeline_role(role: &str) -> anyhow::Result<PipelineRole> {
@@ -224,6 +222,15 @@ async fn authorize_pipeline_write(
     pipeline_id: Uuid,
     actor: &Actor,
     action: Action,
+) -> Result<(ManagedPipeline, Resource<'static>), ResponseError> {
+    authorize_pipeline_actions(tx, pipeline_id, actor, &[action]).await
+}
+
+async fn authorize_pipeline_actions(
+    tx: &deadpool_postgres::Transaction<'_>,
+    pipeline_id: Uuid,
+    actor: &Actor,
+    actions: &[Action],
 ) -> Result<(ManagedPipeline, Resource<'static>), ResponseError> {
     let pipeline = query_pipeline(tx, pipeline_id, Cond::all(), true).await?;
     // Read invitations after any wait for the parent lock.
@@ -248,12 +255,14 @@ async fn authorize_pipeline_write(
         owner_user_id: pipeline.owner_user_id,
         invitation,
     });
-    if let Err(denied) = require(actor, action, resource) {
-        return Err(if actor.allows(Action::PipelinesView, resource) {
-            denied
-        } else {
-            not_found(pipeline_id)
-        });
+    for &action in actions {
+        if let Err(denied) = require(actor, action, resource) {
+            return Err(if actor.allows(Action::PipelinesView, resource) {
+                denied
+            } else {
+                not_found(pipeline_id)
+            });
+        }
     }
     Ok((pipeline, resource))
 }

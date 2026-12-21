@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
-use crate::handlers::pipelines::{authorize_pipeline_write, lock_pipeline_recipient};
+use crate::handlers::pipelines::{authorize_pipeline_write, lock_pipeline_recipients};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -50,11 +50,11 @@ pub async fn transfer_pipeline_ownership(
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start transaction")?;
 
-    let recipient_exists = lock_pipeline_recipient(&tx, payload.owner_user_id).await?;
+    let recipients = lock_pipeline_recipients(&tx, &[payload.owner_user_id]).await?;
     let (pipeline, _) =
         authorize_pipeline_write(&tx, pipeline_id, &actor, Action::PipelinesTransferOwnership)
             .await?;
-    if !recipient_exists {
+    if !recipients.contains(&payload.owner_user_id) {
         return Err(ResponseError::from_status(StatusCode::NOT_FOUND)
             .with_title("New pipeline owner not found"));
     }
