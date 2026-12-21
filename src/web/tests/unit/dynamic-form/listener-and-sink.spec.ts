@@ -165,9 +165,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 				},
 				global: {
 					stubs: {
-						'b-icon': true,
-						'b-button': true,
-						'b-alert': true,
 						'b-switch': true
 					}
 				}
@@ -255,9 +252,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 					schema: OptionalOnlySchema,
 					hints: optionalOrderHints,
 					initialData: {}
-				},
-				global: {
-					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
 				}
 			})
 			await flushPromises()
@@ -291,9 +285,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 				props: {
 					schema: NoneBranchWithFieldsSchema,
 					initialData: { policy: { method: 'none', reason: 'bypass' } }
-				},
-				global: {
-					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
 				}
 			})
 			await flushPromises()
@@ -305,9 +296,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 					schema: OptionalOnlySchema,
 					hints: optionalOrderHints,
 					initialData: { strategy: null }
-				},
-				global: {
-					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
 				}
 			})
 			await flushPromises()
@@ -346,9 +334,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 				props: {
 					schema: NullableOnlySchema,
 					initialData: {}
-				},
-				global: {
-					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
 				}
 			})
 			await flushPromises()
@@ -363,9 +348,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 				props: {
 					schema: NullableOnlySchema,
 					initialData: { strategy: {} }
-				},
-				global: {
-					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
 				}
 			})
 			await flushPromises()
@@ -390,9 +372,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 				props: {
 					schema: OptionalOnlySchema,
 					initialData: { strategy: {} }
-				},
-				global: {
-					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
 				}
 			})
 			await flushPromises()
@@ -414,9 +393,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 						}
 					},
 					initialData: {}
-				},
-				global: {
-					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
 				}
 			})
 			await flushPromises()
@@ -439,9 +415,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 				props: {
 					schema: ExternalNoneBranchSchema,
 					initialData: { policy: { none: { reason: 'bypass' } } }
-				},
-				global: {
-					stubs: { 'b-icon': true, 'b-button': true, 'b-alert': true }
 				}
 			})
 			await flushPromises()
@@ -872,15 +845,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 			const wrapper = mount(SinkForm, {
 				global: {
 					stubs: {
-						'b-card': {
-							template: '<div><slot name="header"/><slot/><slot name="footer"/></div>'
-						},
-						'b-icon': true,
-						'b-heading': true,
-						'b-flex': { template: '<div><slot/></div>' },
-						'b-flex-item': { template: '<div><slot/></div>' },
-						'b-button': true,
-						'b-alert': true,
 						'b-switch': true,
 						BCheckbox: {
 							name: 'BCheckbox',
@@ -895,7 +859,6 @@ describe('Collector Module Listener & Sink Form Dynamic Form Integration', () =>
 							props: ['modelValue', 'label', 'disabled']
 						},
 						AppInputCluster: true,
-						AppInputProcessor: true,
 						AppInputText: true,
 						AppInputLabel: true
 					}

@@ -23,7 +23,6 @@ import {
 
 import appHelper from '@/app/helpers/app.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
-import AppInputProcessor from '@/components/app/input/AppInputProcessor.vue'
 import AppInputText from '@/components/app/input/AppInputText.vue'
 import AppInputLabel from '@/components/app/input/Label.vue'
 import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue'
@@ -35,14 +34,11 @@ const props = withDefaults(
 		showTitle?: boolean
 		showCancel?: boolean
 		footerFull?: boolean
-		showInputs?: boolean
-		formInputs?: string[]
 	}>(),
 	{
 		showTitle: true,
 		showCancel: true,
-		footerFull: false,
-		showInputs: true
+		footerFull: false
 	}
 )
 
@@ -57,7 +53,6 @@ const selectedCluster = ref(appHelper.getDefaultClusterValue())
 const form = ref<Record<string, any>>({
 	adm_status: 1,
 	name: '',
-	inputs: [] as any[],
 	labels: JSON.stringify({}),
 	worker_count: 1,
 	batch: {
@@ -139,7 +134,7 @@ const closeFormModal = () => {
 	emits('cancel')
 }
 
-const setDefaultFormEdit = (inputs: string[] = []) => {
+const setDefaultFormEdit = () => {
 	if (!currentSink.value) return
 	const rawBatch = currentSink.value?.batch
 	const rawChannel = currentSink.value?.channel
@@ -155,7 +150,6 @@ const setDefaultFormEdit = (inputs: string[] = []) => {
 			? JSON.stringify(currentSink.value?.labels)
 			: ((currentSink.value?.labels as unknown as string) ?? JSON.stringify({}))
 	form.value.worker_count = currentSink.value?.worker_count || 1
-	form.value.inputs = [...(currentSink.value?.inputs ?? []), ...inputs].noDuplicate()
 	form.value.config = rawConfig
 		? isCloneMode.value
 			? stripSensitiveValues(rawConfig, sinkHints)
@@ -172,27 +166,21 @@ const isInitializing = ref(true)
 
 onMounted(async () => {
 	try {
-		const inputs: string[] = props.formInputs ?? []
-
 		const activeClusterURL = appHelper.getDefaultClusterValue()
 		selectedCluster.value = appHelper.getClusterValue(
 			currentSink.value?.cluster_name || currentSink.value?.cluster_url || activeClusterURL
 		)
 
 		if (isEditOrCloneMode(sinkFormMode.value)) {
-			if (props.formInputs === undefined) {
-				if (currentSink.value?.sink_id) {
-					const clusterUrl = currentSink.value?.cluster_url
-					await sinksStore.fetchSinkById(
-						currentSink.value.sink_id,
-						clusterUrl ? [clusterUrl] : undefined
-					)
-				}
+			if (currentSink.value?.sink_id) {
+				const clusterUrl = currentSink.value?.cluster_url
+				await sinksStore.fetchSinkById(
+					currentSink.value.sink_id,
+					clusterUrl ? [clusterUrl] : undefined
+				)
 			} else {
-				setDefaultFormEdit(inputs)
+				setDefaultFormEdit()
 			}
-		} else {
-			form.value.inputs = inputs
 		}
 	} catch (err) {
 		console.error('[SinkForm] Failed to initialize sink form:', err)
@@ -205,15 +193,9 @@ onMounted(async () => {
 sinksStore.$onAction((context) => {
 	context.after(async () => {
 		if (context.name === 'fetchSinkById') {
-			setDefaultFormEdit(sinksStore.currentSink?.inputs)
+			setDefaultFormEdit()
 		}
 	})
-})
-
-watch(selectedCluster, (newVal, oldVal) => {
-	if (!isInitializing.value && newVal !== oldVal) {
-		form.value.inputs = []
-	}
 })
 
 // Auto-check/uncheck SSL & SASL based on Kafka security protocol
@@ -295,7 +277,7 @@ watch(
 				@submit="handleFormSubmit"
 			>
 				<template #field:name="{ error, updateModelValue }">
-					<div class="flex flex-col gap-2">
+					<div class="flex flex-col gap-4">
 						<AppInputText
 							v-model="form.name"
 							@update:model-value="(val: any) => updateModelValue?.(val)"
@@ -320,17 +302,6 @@ watch(
 							@update:model-value="(val: any) => updateModelValue?.(val)"
 							label="Labels"
 							required
-						/>
-					</div>
-				</template>
-
-				<template #field:inputs="{ updateModelValue }">
-					<div class="flex flex-col gap-2">
-						<AppInputProcessor
-							v-model="form.inputs"
-							@update:model-value="(val: any) => updateModelValue?.(val)"
-							show-label
-							:cluster-url="selectedCluster"
 						/>
 					</div>
 				</template>

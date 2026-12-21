@@ -10,7 +10,6 @@ export const sinkHints: Record<string, UiHint> = {
 	adm_status: { order: 2, label: 'Status', widget: 'switch' },
 	worker_count: { order: 3, label: 'Worker Count', placeholder: 'Worker Count' },
 	labels: { order: 4, label: 'Labels', widget: 'label', emptyPolicy: 'empty-object' },
-	inputs: { order: 5, label: 'Inputs' },
 	batch: { order: 6, label: 'Batching Configuration', hideGroup: true },
 	'batch.batch_size': { label: 'Batch Size', placeholder: 'Batch size' },
 	'batch.batch_timeout': { label: 'Batch Timeout', placeholder: 'Batch timeout' },

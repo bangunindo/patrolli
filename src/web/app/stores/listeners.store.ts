@@ -311,24 +311,6 @@ export const useListenerStore = defineStore(
 			currentListener.value = listener
 		}
 
-		const setDetailCanvas = async (payload) => {
-			listenerFormMode.value = FormMode.UPDATE
-
-			try {
-				const response = await listenersApi.getListeners({ name: payload.name })
-
-				if (response?.success) {
-					const { listeners } = response.data
-					const data = listeners.find((h) => h.listener_id == payload.listener_id) ?? null
-					currentListener.value = data
-				}
-			} catch (err: any) {
-				error.value = err.message || 'Failed to fetch hosts'
-			} finally {
-				loading.table = false
-			}
-		}
-
 		return {
 			filter,
 			pagination,
@@ -348,8 +330,7 @@ export const useListenerStore = defineStore(
 			bulkDeleteListeners,
 			listenerModalShow,
 			listenerFormMode,
-			toggleListenerModalForm,
-			setDetailCanvas
+			toggleListenerModalForm
 		}
 	},
 	{ persist: false }

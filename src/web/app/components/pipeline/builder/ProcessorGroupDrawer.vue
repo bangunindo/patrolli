@@ -13,7 +13,7 @@ import {
 import type { IGroupProcessorItem } from '@/stores/pipeline.builder.store'
 import { useProcessorStore } from '@/stores/processors.store'
 import AppInputText from '@/components/app/input/AppInputText.vue'
-import ModalProcessorForm from '@/components/configuration/processor/ModalForm.vue'
+import ModalProcessorForm from '@/components/pipeline/builder/processor/ModalForm.vue'
 
 const store = usePipelineBuildStore()
 const processorStore = useProcessorStore()

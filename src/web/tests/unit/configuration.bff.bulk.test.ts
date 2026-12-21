@@ -162,7 +162,7 @@ describe('BFF Bulk Endpoints for Endpoints, Listeners, Sinks, and Templates', ()
 		expect(delRes.data?.succeeded).toEqual([{ listener_id: 'ln-1', cluster_url: '/beta' }])
 	})
 
-	it('handles sink bulk-status via GET then PUT preserving inputs and propagating 401', async () => {
+	it('handles sink bulk-status via GET then PUT without inputs and propagating 401', async () => {
 		const event = {} as any
 		vi.mocked(h3.readBody).mockResolvedValueOnce({
 			items: [
@@ -218,7 +218,6 @@ describe('BFF Bulk Endpoints for Endpoints, Listeners, Sinks, and Templates', ()
 			channel: { type: 'memory' },
 			config: { type: 'clickhouse' },
 			labels: { env: 'prod' },
-			inputs: ['proc-1', 'proc-2'],
 			retry: { max_retries: 3 },
 			worker_count: 4
 		})

@@ -14,9 +14,6 @@ const tableOptions = [
 export const processorHints: Record<string, UiHint> = {
 	name: { order: 1, placeholder: 'Name of processor' },
 	adm_status: { order: 2, label: 'Status', widget: 'switch' },
-	input_items: { order: 3, label: 'Input Items' },
-	input_processors: { order: 4, label: 'Input Processors' },
-	input_pipelines: { order: 4, label: 'Input Processors' },
 	config: {
 		order: 5,
 		label: 'Config',

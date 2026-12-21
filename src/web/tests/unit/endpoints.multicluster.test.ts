@@ -346,31 +346,5 @@ describe('Multicluster CRUD for Endpoints Feature', () => {
 			expect(store.endpoints).toHaveLength(1)
 			expect(store.endpoints[0].endpoint_id).toBe('ep-c1-active')
 		})
-
-		it('setDetailCanvas populates currentEndpoint by endpoint_id and name', async () => {
-			const store = useEndpointsStore()
-
-			const mockEndpoint = {
-				endpoint_id: 'ep-target-99',
-				name: 'Target Endpoint',
-				host_id: hostId1,
-				host_name: 'Host 1',
-				adm_status: 1,
-				cluster_url: cluster1
-			}
-
-			vi.spyOn(endpointsApi, 'getEndpoints').mockResolvedValueOnce({
-				status_code: 200,
-				success: true,
-				data: {
-					endpoints: [mockEndpoint],
-					total: 1
-				}
-			} as any)
-
-			await store.setDetailCanvas({ name: 'Target Endpoint', endpoint_id: 'ep-target-99' })
-
-			expect(store.currentEndpoint).toEqual(mockEndpoint)
-		})
 	})
 })

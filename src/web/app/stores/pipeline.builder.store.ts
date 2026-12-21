@@ -1389,8 +1389,7 @@ export const usePipelineBuildStore = defineStore(
 					})
 				},
 				{
-					lockedCluster: currentCluster,
-					hideInputItemsAndProcessors: true
+					lockedCluster: currentCluster
 				}
 			)
 		}
@@ -1432,8 +1431,7 @@ export const usePipelineBuildStore = defineStore(
 					})
 				},
 				{
-					lockedCluster: currentCluster,
-					hideInputItemsAndProcessors: true
+					lockedCluster: currentCluster
 				}
 			)
 		}

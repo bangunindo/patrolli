@@ -72,9 +72,7 @@ const currentItemStatsEntry = computed(() =>
 	itemStatsSocket.getItemStatsEntry(itemsStore.currentItem?.item_id, currentItemCluster.value)
 )
 
-const currentItemStats = computed(
-	() => currentItemStatsEntry.value?.stats ?? itemsStore.currentItem?.stats ?? null
-)
+const currentItemStats = computed(() => currentItemStatsEntry.value?.stats ?? null)
 
 const currentItemConnectionState = computed<ItemStatsConnectionState>(() =>
 	itemStatsSocket.getClusterConnectionState(currentItemCluster.value)

@@ -185,11 +185,6 @@ export interface IExecuteNowResult {
 	failedNodes?: number
 }
 
-export interface IItemSelect extends IItem {
-	label: string
-	value: string
-}
-
 export interface IStateMeta {
 	label: string
 	sublabel: string

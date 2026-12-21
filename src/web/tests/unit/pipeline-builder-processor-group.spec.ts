@@ -14,7 +14,7 @@ import pipelinesApi from '@/app/api/pipelines.api'
 import processorsApi from '@/app/api/processors.api'
 import EdgeItemsModal from '@/components/pipeline/builder/modals/EdgeItemsModal.vue'
 import ProcessorGroupDrawer from '@/components/pipeline/builder/ProcessorGroupDrawer.vue'
-import Form from '@/components/configuration/processor/Form.vue'
+import Form from '@/components/pipeline/builder/processor/Form.vue'
 import BuilderProcessorNode from '@/components/pipeline/builder/nodes/BuilderProcessorNode.vue'
 import BuilderSinkNode from '@/components/pipeline/builder/nodes/BuilderSinkNode.vue'
 import BuilderCanvas from '@/components/pipeline/builder/BuilderCanvas.vue'
@@ -501,7 +501,6 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(processorStore.processorModalShow).toBe(true)
 		expect(processorStore.processorFormMode).toBe(FormMode.ADD)
 		expect(typeof processorStore.customSubmitHandler).toBe('function')
-		expect(processorStore.hideInputItemsAndProcessors).toBe(true)
 		expect(processorStore.lockedCluster).toBeDefined()
 
 		// Simulate form submit
@@ -524,7 +523,7 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		)
 	})
 
-	it('Processor Form locks cluster (read-only) and hides input_items & input_processors when hideInputItemsAndProcessors is enabled', async () => {
+	it('Processor Form locks cluster (read-only) and submits valid payload', async () => {
 		const pinia = createPinia()
 		setActivePinia(pinia)
 		const processorStore = useProcessorStore()
@@ -539,41 +538,19 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 				return true
 			},
 			{
-				lockedCluster: 'http://test-pipeline-cluster.local:8080',
-				hideInputItemsAndProcessors: true
+				lockedCluster: 'http://test-pipeline-cluster.local:8080'
 			}
 		)
 
 		const wrapper = mount(Form, {
-			props: {
-				showCancel: true
-			},
 			global: {
 				plugins: [pinia],
 				stubs: {
-					'b-card': {
-						template: '<div><slot name="header"/><slot/><slot name="footer"/></div>'
-					},
-					'b-icon': true,
-					'b-heading': true,
-					'b-flex': { template: '<div><slot/></div>' },
-					'b-flex-item': { template: '<div><slot/></div>' },
-					'b-button': {
-						template: '<button type="button"><slot/></button>'
-					},
 					AppInputCluster: {
 						name: 'AppInputCluster',
 						template:
 							'<div class="app-input-cluster-stub" :data-disabled="disabled" :data-cluster="modelValue"></div>',
 						props: ['modelValue', 'disabled']
-					},
-					AppInputItem: {
-						name: 'AppInputItem',
-						template: '<div class="app-input-item-stub"></div>'
-					},
-					AppInputProcessor: {
-						name: 'AppInputProcessor',
-						template: '<div class="app-input-processor-stub"></div>'
 					},
 					AppInputText: true
 				}
@@ -590,17 +567,11 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			'http://test-pipeline-cluster.local:8080'
 		)
 
-		// 2. Input items and input processors slots are NOT rendered
-		expect(wrapper.find('.app-input-item-stub').exists()).toBe(false)
-		expect(wrapper.find('.app-input-processor-stub').exists()).toBe(false)
-
-		// 3. Trigger submit via DynamicZodForm
+		// 2. Trigger submit via DynamicZodForm
 		const dynamicForm = wrapper.findComponent({ name: 'DynamicZodForm' })
 		dynamicForm.vm.$emit('submit', {
 			name: 'Test Processor',
 			adm_status: 1,
-			input_items: ['item-1'],
-			input_processors: ['proc-1'],
 			config: {
 				type: 'drop_attributes',
 				config: {}
@@ -608,9 +579,15 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		})
 		await flushPromises()
 
-		expect(submittedPayload).not.toBeNull()
-		expect(submittedPayload.input_items).toEqual([])
-		expect(submittedPayload.input_processors).toEqual([])
+		expect(submittedPayload).toEqual({
+			name: 'Test Processor',
+			adm_status: 1,
+			config: {
+				type: 'drop_attributes',
+				module: 'drop_attributes',
+				config: {}
+			}
+		})
 	})
 
 	it('BuilderProcessorNode + Processor button opens modal form and saves processor into processor group', async () => {
@@ -647,7 +624,6 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(processorStore.processorModalShow).toBe(true)
 		expect(processorStore.processorFormMode).toBe(FormMode.ADD)
 		expect(typeof processorStore.customSubmitHandler).toBe('function')
-		expect(processorStore.hideInputItemsAndProcessors).toBe(true)
 
 		// Submit form
 		await processorStore.customSubmitHandler!({
