@@ -395,7 +395,6 @@ pub enum Pipelines {
     Table,
     PipelineId,
     Name,
-    Visibility,
     OwnerUserId,
     AdmStatus,
     CreatedAt,

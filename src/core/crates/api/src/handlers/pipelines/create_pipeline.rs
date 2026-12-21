@@ -11,7 +11,7 @@ use crate::state::AppState;
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use patrolli::authz::Actor;
 use patrolli::db::schema::{
-    AdmStatus, Hosts, PipelineCanvases, PipelineHosts, PipelineSinks, Pipelines, Sinks, Visibility,
+    AdmStatus, Hosts, PipelineCanvases, PipelineHosts, PipelineSinks, Pipelines, Sinks,
     default_adm_status,
 };
 use sea_query::{PostgresQueryBuilder, Query as DbQuery};
@@ -100,7 +100,6 @@ pub async fn create_pipeline(
         .columns([
             Pipelines::PipelineId,
             Pipelines::Name,
-            Pipelines::Visibility,
             Pipelines::OwnerUserId,
             Pipelines::AdmStatus,
             Pipelines::CreatedAt,
@@ -109,7 +108,6 @@ pub async fn create_pipeline(
         .values([
             pipeline_id.into(),
             payload.name.into(),
-            (Visibility::Private as i16).into(),
             actor.user_id().into(),
             (payload.adm_status as i16).into(),
             now.into(),

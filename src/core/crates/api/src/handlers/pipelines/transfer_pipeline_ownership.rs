@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use patrolli::authz::{Action, Actor};
-use patrolli::db::schema::{PipelineUserRoles, Pipelines, Visibility};
+use patrolli::db::schema::{PipelineUserRoles, Pipelines};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query};
 use sea_query_postgres::PostgresBinder;
 use serde::Deserialize;
@@ -63,7 +63,6 @@ pub async fn transfer_pipeline_ownership(
         let (sql, values) = Query::update()
             .table(Pipelines::Table)
             .value(Pipelines::OwnerUserId, payload.owner_user_id)
-            .value(Pipelines::Visibility, Visibility::Private as i16)
             .value(Pipelines::LastUpdated, Expr::current_timestamp())
             .and_where(Expr::col(Pipelines::PipelineId).eq(pipeline_id))
             .build_postgres(PostgresQueryBuilder);

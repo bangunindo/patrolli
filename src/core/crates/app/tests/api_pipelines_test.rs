@@ -564,8 +564,10 @@ async fn unowned_pipeline_is_hidden_from_uninvited_readers() {
     let alice = h.user_with_role("alice", "operator").await;
     let bob = h.user_with_role("bob", "operator").await;
     let admin = h.user_with_role("admin", "admin").await;
+    let viewer = h.user("viewer").await;
     let private = create(&h, &alice, json!({ "name": "alice private" })).await;
     let id = private["pipeline_id"].as_str().unwrap();
+    invite(&h, &private, &viewer, "viewer").await;
 
     let (status, _) = send(h.request(
         Method::DELETE,
@@ -580,6 +582,8 @@ async fn unowned_pipeline_is_hidden_from_uninvited_readers() {
     let (status, body) = get(&h, &admin, id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["owner_user_id"], Value::Null);
+    assert_eq!(body["data"]["adm_status"], private["adm_status"]);
+    assert_eq!(get(&h, &viewer, id).await.0, StatusCode::OK);
     assert_eq!(body["data"]["visibility"], 0);
     assert_eq!(list(&h, &admin, "").await["pipelines"][0]["visibility"], 0);
     assert_eq!(delete(&h, &bob, id).await.0, StatusCode::NOT_FOUND);
@@ -1806,11 +1810,10 @@ async fn save_graph_and_node_require_edit_access() {
     let bob = h.user("bob").await;
     let viewer = h.user("viewer").await;
     let private = create(&h, &alice, json!({ "name": "private" })).await;
-    let public = create(&h, &alice, json!({ "name": "legacy public" })).await;
-    let id = public["pipeline_id"].as_str().unwrap();
-    sql(
+    let public = create(
         &h,
-        &format!("UPDATE pipelines SET visibility = 1 WHERE pipeline_id = '{id}'"),
+        &alice,
+        json!({ "name": "legacy public", "visibility": 1 }),
     )
     .await;
     let save = |p: &Value| {
