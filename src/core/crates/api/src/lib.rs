@@ -480,6 +480,12 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
             pipelines::transfer_pipeline_ownership,
         )
         .route(
+            MethodFilter::GET,
+            "/api/v1/pipelines/{pipeline_id}/invitations",
+            ResourceScoped,
+            pipelines::list_pipeline_invitations,
+        )
+        .route(
             MethodFilter::POST,
             "/api/v1/pipelines/{pipeline_id}/invitations",
             ResourceScoped,

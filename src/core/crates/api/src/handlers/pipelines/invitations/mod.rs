@@ -4,10 +4,12 @@
 
 pub(super) mod create_pipeline_invitation;
 pub(super) mod delete_pipeline_invitation;
+pub(super) mod list_pipeline_invitations;
 pub(super) mod update_pipeline_invitation;
 
 pub use create_pipeline_invitation::create_pipeline_invitation;
 pub use delete_pipeline_invitation::delete_pipeline_invitation;
+pub use list_pipeline_invitations::list_pipeline_invitations;
 pub use update_pipeline_invitation::update_pipeline_invitation;
 
 use crate::response::ResponseError;

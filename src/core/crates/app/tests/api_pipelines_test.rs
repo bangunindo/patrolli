@@ -269,6 +269,50 @@ async fn invite(h: &Harness, pipeline: &Value, user: &TestUser, role: &str) {
 }
 
 #[tokio::test]
+async fn invitation_listing_requires_pipeline_view_and_returns_only_safe_fields() {
+    let h = Harness::start().await;
+    let owner = h.user_with_role("owner", "operator").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let editor = h.user("editor").await;
+    let viewer = h.user("viewer").await;
+    let outsider = h.user("outsider").await;
+    let pipe = create(&h, &owner, json!({"name": "invitation list"})).await;
+    let path = format!(
+        "{PATH}/{}/invitations",
+        pipe["pipeline_id"].as_str().unwrap()
+    );
+    let list_invitations = |caller| send(h.request(Method::GET, &path, caller));
+
+    let (status, body) = list_invitations(&owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"], json!({"invitations": []}));
+    assert_eq!(list_invitations(&outsider).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(h.unauthenticated_request(Method::GET, &path)).await.0,
+        StatusCode::UNAUTHORIZED,
+    );
+    invite(&h, &pipe, &viewer, "viewer").await;
+    invite(&h, &pipe, &editor, "editor").await;
+    sql(&h, &format!("UPDATE users SET display_name = 'Pipeline Editor', email = 'editor@example.test' WHERE user_id = '{}'", editor.user_id)).await;
+
+    let expected = json!({"invitations": [
+        {"user_id": editor.user_id, "username": "editor", "display_name": "Pipeline Editor", "role": "editor"},
+        {"user_id": viewer.user_id, "username": "viewer", "display_name": null, "role": "viewer"},
+    ]});
+    for caller in [&owner, &editor, &viewer, &admin] {
+        let (status, body) = list_invitations(caller).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"], expected);
+    }
+    let target = format!("{path}/{}", viewer.user_id);
+    assert_eq!(
+        send(h.request(Method::DELETE, &target, &owner)).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(list_invitations(&viewer).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn pipeline_invitation_permissions_and_lifecycle() {
     let h = Harness::start().await;
     let owner = h.user_with_role("owner", "operator").await;

@@ -23,7 +23,8 @@ pub use get_pipeline::get_pipeline;
 pub use get_pipeline_graph::get_pipeline_graph;
 pub use get_pipeline_node::get_pipeline_node;
 pub use invitations::{
-    create_pipeline_invitation, delete_pipeline_invitation, update_pipeline_invitation,
+    create_pipeline_invitation, delete_pipeline_invitation, list_pipeline_invitations,
+    update_pipeline_invitation,
 };
 pub use list_pipelines::{PipelineOrderBy, list_pipelines};
 pub use transfer_pipeline_ownership::transfer_pipeline_ownership;
@@ -74,6 +75,7 @@ const PIPELINE_COLUMNS: [Pipelines; 6] = [
         update_pipeline_graph::update_pipeline_graph,
         get_pipeline_node::get_pipeline_node,
         update_pipeline_node::update_pipeline_node,
+        invitations::list_pipeline_invitations::list_pipeline_invitations,
         invitations::create_pipeline_invitation::create_pipeline_invitation,
         invitations::update_pipeline_invitation::update_pipeline_invitation,
         invitations::delete_pipeline_invitation::delete_pipeline_invitation,
@@ -209,6 +211,14 @@ async fn lock_pipeline_recipient(
         .is_some())
 }
 
+fn parse_pipeline_role(role: &str) -> anyhow::Result<PipelineRole> {
+    match role {
+        "viewer" => Ok(PipelineRole::Viewer),
+        "editor" => Ok(PipelineRole::Editor),
+        _ => anyhow::bail!("unknown pipeline invitation role"),
+    }
+}
+
 async fn authorize_pipeline_write(
     tx: &deadpool_postgres::Transaction<'_>,
     pipeline_id: Uuid,
@@ -230,17 +240,9 @@ async fn authorize_pipeline_write(
             .query_opt(sql.as_str(), &values.as_params())
             .await
             .ctx("query pipeline invitation")?;
-        let role = row
-            .map(|row| row.try_get::<_, String>(0))
+        row.map(|row| parse_pipeline_role(row.try_get(0)?))
             .transpose()
-            .ctx("read pipeline invitation")?;
-        match role.as_deref() {
-            None => None,
-            Some("viewer") => Some(PipelineRole::Viewer),
-            Some("editor") => Some(PipelineRole::Editor),
-            Some(_) => Err(anyhow::anyhow!("unknown pipeline invitation role"))
-                .ctx("read pipeline invitation")?,
-        }
+            .ctx("read pipeline invitation")?
     };
     let resource = Resource::Pipeline(PipelineAccess {
         owner_user_id: pipeline.owner_user_id,

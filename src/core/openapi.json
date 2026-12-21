@@ -3761,6 +3761,72 @@
       }
     },
     "/api/v1/pipelines/{pipeline_id}/invitations": {
+      "get": {
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "List the Editor and Viewer invitations for a pipeline the caller can view.",
+        "operationId": "list_pipeline_invitations",
+        "parameters": [
+          {
+            "name": "pipeline_id",
+            "in": "path",
+            "description": "Pipeline UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pipeline invitations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_ListPipelineInvitationsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pipeline not found or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "pipelines"
@@ -11417,6 +11483,20 @@
           }
         }
       },
+      "ListPipelineInvitationsResponse": {
+        "type": "object",
+        "required": [
+          "invitations"
+        ],
+        "properties": {
+          "invitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineInvitationEntry"
+            }
+          }
+        }
+      },
       "ListPipelineResponse": {
         "type": "object",
         "required": [
@@ -13162,6 +13242,33 @@
           }
         },
         "additionalProperties": false
+      },
+      "PipelineInvitationEntry": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "username",
+          "display_name",
+          "role"
+        ],
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/PipelineRole"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
       },
       "PipelineOrderBy": {
         "type": "string",
@@ -15037,6 +15144,39 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/ResponseClusterNode"
+                }
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResponseData_ListPipelineInvitationsResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "invitations"
+            ],
+            "properties": {
+              "invitations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PipelineInvitationEntry"
                 }
               }
             }
