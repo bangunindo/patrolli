@@ -10,8 +10,12 @@ import {
 	AttributeFilter,
 	ListProcessorResponseInner,
 	type AddAttributes,
+	type AttributeCollect,
+	type DnsLookup,
 	type DropAttributes,
-	type RenameAttributes
+	type MaskAttributes,
+	type RenameAttributes,
+	type Transform
 } from '@@/shared/generated/patrolliAPI.schemas.type'
 import type z from 'zod'
 import type { IBaseResponse, IFilterParam } from '@@/shared/types/api.type'
@@ -51,6 +55,10 @@ export type ProcessorConfigMap = {
 	add_attributes: AddAttributes
 	rename_attributes: RenameAttributes
 	attribute_lookup: IAttributeLookup
+	attribute_collect: AttributeCollect
+	transform: Transform
+	dns_lookup: DnsLookup
+	mask_attributes: MaskAttributes
 }
 
 export interface IProcessorConfig<T extends keyof ProcessorConfigMap = keyof ProcessorConfigMap> {
@@ -101,7 +109,11 @@ export const ProcessorType: Record<string, ProcessorType> = {
 	DROP_ATTRIBUTES: 'drop_attributes',
 	ADD_ATTRIBUTES: 'add_attributes',
 	RENAME_ATTRIBUTES: 'rename_attributes',
-	ATTRIBUTE_LOOKUP: 'attribute_lookup'
+	ATTRIBUTE_LOOKUP: 'attribute_lookup',
+	ATTRIBUTE_COLLECT: 'attribute_collect',
+	TRANSFORM: 'transform',
+	DNS_LOOKUP: 'dns_lookup',
+	MASK_ATTRIBUTES: 'mask_attributes'
 }
 
 export const ProcessorTypeLabels: Record<ProcessorType, string> = {
@@ -110,7 +122,11 @@ export const ProcessorTypeLabels: Record<ProcessorType, string> = {
 	drop_attributes: 'Drop Attributes',
 	add_attributes: 'Add Attributes',
 	rename_attributes: 'Rename Attributes',
-	attribute_lookup: 'Attribute Lookup (Data Enrichment)'
+	attribute_lookup: 'Attribute Lookup (Data Enrichment)',
+	attribute_collect: 'Attribute Collect',
+	transform: 'Transform (OPL)',
+	dns_lookup: 'DNS Lookup',
+	mask_attributes: 'Mask Attributes'
 }
 
 // Attribute Filter

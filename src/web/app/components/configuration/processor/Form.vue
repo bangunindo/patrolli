@@ -96,6 +96,55 @@ const saveOrUpdate = async (validFormData: any) => {
 	return res
 }
 
+const validateMaskAttributes = (masks: unknown): Record<string, string> => {
+	const maskIssues: Record<string, string> = {}
+
+	if (!Array.isArray(masks) || masks.length === 0) {
+		maskIssues['config.config.masks'] = 'At least one mask rule is required'
+		return maskIssues
+	}
+
+	const seen = new Set<string>()
+	masks.forEach((rule: any, i: number) => {
+		const attrKey = typeof rule?.attribute_key === 'string' ? rule.attribute_key : ''
+		if (!attrKey.trim()) {
+			maskIssues[`config.config.masks.${i}.attribute_key`] = 'Attribute key must not be empty'
+		} else {
+			const pairKey = `${rule?.table ?? 'record'}::${attrKey}`
+			if (seen.has(pairKey)) {
+				maskIssues[`config.config.masks.${i}.attribute_key`] =
+					'Duplicate attribute key for this table'
+			} else {
+				seen.add(pairKey)
+			}
+		}
+
+		if (
+			rule?.operation === 'partial' &&
+			(typeof rule?.value_regex !== 'string' || !rule.value_regex)
+		) {
+			maskIssues[`config.config.masks.${i}.value_regex`] = 'Value regex is required'
+		}
+
+		if (rule?.preserve_length) {
+			if (typeof rule?.mask_with !== 'string' || Array.from(rule.mask_with).length !== 1) {
+				maskIssues[`config.config.masks.${i}.mask_with`] =
+					'Must be a single character when preserve length is enabled'
+			}
+			if (
+				rule?.length !== undefined &&
+				rule?.length !== null &&
+				(!Number.isInteger(Number(rule.length)) || Number(rule.length) < 1)
+			) {
+				maskIssues[`config.config.masks.${i}.length`] =
+					'Length must be an integer greater than 0'
+			}
+		}
+	})
+
+	return maskIssues
+}
+
 const handleFormSubmit = async (validFormData: any) => {
 	loading.value.form = true
 	try {
@@ -110,6 +159,17 @@ const handleFormSubmit = async (validFormData: any) => {
 					dynamicFormRef.value.issues = {
 						'config.config.opl': 'OPL Program is required'
 					}
+				}
+				loading.value.form = false
+				return
+			}
+		}
+
+		if (procType === 'mask_attributes') {
+			const maskIssues = validateMaskAttributes(validFormData.config?.config?.masks)
+			if (Object.keys(maskIssues).length > 0) {
+				if (dynamicFormRef.value) {
+					dynamicFormRef.value.issues = maskIssues
 				}
 				loading.value.form = false
 				return
@@ -150,6 +210,20 @@ const transformFormData = (rawData: Record<string, any>) => {
 	if (procType === 'transform' && typeof rawData?.config?.config?.opl === 'string') {
 		if (!rawData.config.config.opl.trim()) {
 			rawData.config.config.opl = ''
+		}
+	}
+	if (procType === 'mask_attributes' && Array.isArray(rawData?.config?.config?.masks)) {
+		for (const rule of rawData.config.config.masks) {
+			if (
+				rule &&
+				typeof rule === 'object' &&
+				(!rule.preserve_length ||
+					rule.length === '' ||
+					rule.length === null ||
+					rule.length === undefined)
+			) {
+				delete rule.length
+			}
 		}
 	}
 	return rawData

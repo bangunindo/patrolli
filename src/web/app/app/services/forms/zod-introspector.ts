@@ -4,7 +4,12 @@
 
 import { toRaw } from 'vue'
 import { z } from 'zod'
-import type { FieldDescriptor, FieldPath, UiHint } from '@@/shared/types/dynamic-form.type'
+import type {
+	FieldDescriptor,
+	FieldPath,
+	PrimitiveScalarType,
+	UiHint
+} from '@@/shared/types/dynamic-form.type'
 import { formatFieldLabel, pathToString } from './path-helper'
 import { isSensitiveSchema } from './sensitive.utils'
 
@@ -199,6 +204,174 @@ function sortSelectOptions(
 }
 
 /**
+ * Detects a union of scalar primitive types (e.g. string | int | number | null)
+ * and returns normalized UI type categories in option order.
+ */
+export function extractPrimitiveUnionTypes(unionSchema: z.ZodType): PrimitiveScalarType[] | null {
+	const rawOptions = flattenUnionOptions(unionSchema)
+	if (rawOptions.length < 2) return null
+
+	const types: PrimitiveScalarType[] = []
+	for (const opt of rawOptions) {
+		const t = unwrapZodType(opt).typeName
+		if (t === 'string') {
+			if (!types.includes('string')) types.push('string')
+		} else if (t === 'int' || t === 'number') {
+			if (!types.includes('number')) types.push('number')
+		} else if (t === 'boolean') {
+			if (!types.includes('boolean')) types.push('boolean')
+		} else if (t === 'null') {
+			if (!types.includes('null')) types.push('null')
+		} else {
+			return null
+		}
+	}
+
+	return types.length >= 2 ? types : null
+}
+
+/**
+ * Distributes a ZodIntersection of (discriminated union) & (object) into a
+ * single discriminated-union FieldDescriptor whose branches include common object fields.
+ */
+function resolveIntersectionWithUnion(
+	key: string,
+	intersectionSchema: z.ZodType,
+	basePath: FieldPath,
+	hints: Record<string, UiHint>,
+	isNullable = false,
+	isOptional = false
+): FieldDescriptor | null {
+	const def = getZodDef(intersectionSchema)
+	if (!def?.left || !def?.right) return null
+
+	const leftUnwrapped = unwrapZodType(def.left)
+	const rightUnwrapped = unwrapZodType(def.right)
+
+	let unionSide: z.ZodType | null = null
+	let objectSide: z.ZodType | null = null
+
+	if (
+		leftUnwrapped.typeName === 'union' &&
+		(rightUnwrapped.typeName === 'object' || rightUnwrapped.typeName === 'intersection')
+	) {
+		unionSide = leftUnwrapped.innerType
+		objectSide = rightUnwrapped.innerType
+	} else if (
+		rightUnwrapped.typeName === 'union' &&
+		(leftUnwrapped.typeName === 'object' || leftUnwrapped.typeName === 'intersection')
+	) {
+		unionSide = rightUnwrapped.innerType
+		objectSide = leftUnwrapped.innerType
+	}
+
+	if (!unionSide || !objectSide) return null
+
+	const path = [...basePath, key]
+	const pathKey = pathToString(path)
+	const hint = hints[pathKey] || {}
+
+	const resolved = resolveUnion(unionSide, path, hints, isNullable, isOptional)
+	if (resolved.options.length === 0) return null
+
+	const commonShape = extractObjectShape(objectSide)
+	const commonKeys = Object.keys(commonShape)
+	const commonDescriptors = commonKeys.map((propKey) =>
+		introspectField(propKey, commonShape[propKey], path, hints)
+	)
+
+	const mergedBranches: Record<string, FieldDescriptor[]> = {}
+	for (const [branchKey, branchFields] of Object.entries(resolved.branches)) {
+		const seen = new Set(branchFields.map((f) => f.name))
+		const combined = [...commonDescriptors.filter((f) => !seen.has(f.name)), ...branchFields]
+		combined.sort((a, b) => (a.hints?.order ?? 9999) - (b.hints?.order ?? 9999))
+		mergedBranches[branchKey] = combined
+	}
+
+	return {
+		name: key,
+		path,
+		pathKey,
+		label: hint.label || formatFieldLabel(key),
+		widget: 'discriminated-union',
+		zodType: 'intersection',
+		required: !isOptional && !isNullable,
+		isOptional,
+		isNullable,
+		options: resolved.options,
+		unionDiscriminator: resolved.discriminator,
+		unionTagMode: resolved.tagMode,
+		unionNoneMode: resolved.noneMode,
+		unionBranches: mergedBranches,
+		unionPreserveKeys: commonKeys,
+		hints: hint
+	}
+}
+
+const KNOWN_DISCRIMINATOR_KEYS = [
+	'type',
+	'module',
+	'kind',
+	'method',
+	'strategy',
+	'operation'
+] as const
+
+export function detectUnionDiscriminatorKey(
+	rawOptions: z.ZodType[],
+	options?: {
+		preferredKey?: string
+		value?: Record<string, any>
+		minOptions?: number
+	}
+): string | undefined {
+	const nonNullOptions = rawOptions.filter(
+		(opt) =>
+			unwrapZodType(opt).typeName !== 'null' && unwrapZodType(opt).typeName !== 'undefined'
+	)
+	const minOptions = options?.minOptions ?? 1
+	if (nonNullOptions.length < minOptions || nonNullOptions.length === 0) {
+		return undefined
+	}
+
+	const optShapes: Record<string, z.ZodType>[] = []
+	for (const opt of nonNullOptions) {
+		const unwrapped = unwrapZodType(opt)
+		if (unwrapped.typeName !== 'object' && unwrapped.typeName !== 'intersection') {
+			return undefined
+		}
+		optShapes.push(extractObjectShape(unwrapped.innerType))
+	}
+
+	const isDiscriminatorKey = (k: string): boolean => {
+		if (options?.value && (!(k in options.value) || options.value[k] === undefined)) {
+			return false
+		}
+		return optShapes.every((shape) => k in shape && extractLiteralValue(shape[k]) !== undefined)
+	}
+
+	const candidates = [options?.preferredKey, ...KNOWN_DISCRIMINATOR_KEYS].filter(
+		Boolean
+	) as string[]
+	for (const cand of candidates) {
+		if (isDiscriminatorKey(cand)) {
+			return cand
+		}
+	}
+
+	if (nonNullOptions.length > 1) {
+		const fallbackKeys = options?.value ? Object.keys(options.value) : Object.keys(optShapes[0])
+		for (const cand of fallbackKeys) {
+			if (isDiscriminatorKey(cand)) {
+				return cand
+			}
+		}
+	}
+
+	return undefined
+}
+
+/**
  * Resolves discriminated unions (both internal and external tagged)
  * into discriminator options and branch descriptors.
  */
@@ -230,33 +403,10 @@ function resolveUnion(
 	const allowsNull = hasNullBranch || isNullableUnion
 	const allowsEmpty = allowsNull || hasUndefinedBranch || isOptionalUnion
 
-	// 1. Check if this is an internally tagged discriminated union (has discriminator fields like 'type', 'module', 'kind', 'method', 'strategy')
-	const candidateDiscriminators = [
-		parentHint.discriminatorField,
-		'type',
-		'module',
-		'kind',
-		'method',
-		'strategy'
-	].filter(Boolean) as string[]
-
-	let foundDiscKey: string | undefined
-	for (const cand of candidateDiscriminators) {
-		const allMatch =
-			nonNullOptions.length > 0 &&
-			nonNullOptions.every((opt: z.ZodType) => {
-				const unwrapped = unwrapZodType(opt)
-				if (unwrapped.typeName === 'object' || unwrapped.typeName === 'intersection') {
-					const shape = extractObjectShape(unwrapped.innerType)
-					return cand in shape && extractLiteralValue(shape[cand]) !== undefined
-				}
-				return false
-			})
-		if (allMatch) {
-			foundDiscKey = cand
-			break
-		}
-	}
+	const foundDiscKey = detectUnionDiscriminatorKey(rawOptions, {
+		preferredKey: parentHint.discriminatorField,
+		minOptions: 1
+	})
 
 	if (foundDiscKey) {
 		const discriminator = foundDiscKey
@@ -509,10 +659,13 @@ export function introspectField(
 	let options: Array<{ label: string; value: any }> | undefined
 	let children: FieldDescriptor[] | undefined
 	let resolveChildren: (() => FieldDescriptor[]) | undefined
+	let elementDescriptor: FieldDescriptor | undefined
 	let unionDiscriminator: string | undefined
 	let unionTagMode: 'internal' | 'external' | undefined
 	let unionNoneMode: 'branch' | 'null' | 'undefined' | undefined
 	let unionBranches: Record<string, FieldDescriptor[]> | undefined
+	let unionPreserveKeys: string[] | undefined
+	let primitiveUnionTypes: PrimitiveScalarType[] | undefined
 	let isNullable = unwrapped.isNullable
 	let isOptional = unwrapped.isOptional
 
@@ -603,6 +756,34 @@ export function introspectField(
 					path,
 					hints
 				)
+			} else if (elemUnwrapped.typeName === 'intersection') {
+				const distributed = resolveIntersectionWithUnion(
+					key,
+					elemUnwrapped.innerType,
+					basePath,
+					hints,
+					elemUnwrapped.isNullable,
+					elemUnwrapped.isOptional
+				)
+				if (distributed) {
+					widget = 'array-object'
+					elementDescriptor = distributed
+				} else {
+					widget = 'array-object'
+					const elemShape = extractObjectShape(elemUnwrapped.innerType)
+					children = Object.entries(elemShape).map(([propKey, propSchema]) =>
+						introspectField(propKey, propSchema, path, hints)
+					)
+					children.sort((a, b) => (a.hints?.order ?? 9999) - (b.hints?.order ?? 9999))
+				}
+			} else if (elemUnwrapped.typeName === 'union') {
+				const elemDesc = introspectField(key, elemUnwrapped.innerType, basePath, hints)
+				if (elemDesc.widget === 'discriminated-union') {
+					widget = 'array-object'
+					elementDescriptor = elemDesc
+				} else {
+					widget = 'array-string'
+				}
 			} else if (elemUnwrapped.typeName === 'lazy') {
 				const getter = getZodDef(elemUnwrapped.innerType)?.getter
 				const resolvedTarget = typeof getter === 'function' ? unwrapZodType(getter()) : null
@@ -675,13 +856,31 @@ export function introspectField(
 		}
 
 		case 'intersection': {
-			widget = 'custom'
-			const shape = extractObjectShape(inner)
-			children = []
-			for (const [propKey, propSchema] of Object.entries(shape)) {
-				children.push(introspectField(propKey, propSchema, path, hints))
+			const distributed = resolveIntersectionWithUnion(
+				key,
+				inner,
+				basePath,
+				hints,
+				isNullable,
+				isOptional
+			)
+			if (distributed) {
+				widget = 'discriminated-union'
+				unionDiscriminator = distributed.unionDiscriminator
+				unionTagMode = distributed.unionTagMode
+				unionNoneMode = distributed.unionNoneMode
+				options = distributed.options
+				unionBranches = distributed.unionBranches
+				unionPreserveKeys = distributed.unionPreserveKeys
+			} else {
+				widget = 'custom'
+				const shape = extractObjectShape(inner)
+				children = []
+				for (const [propKey, propSchema] of Object.entries(shape)) {
+					children.push(introspectField(propKey, propSchema, path, hints))
+				}
+				children.sort((a, b) => (a.hints?.order ?? 9999) - (b.hints?.order ?? 9999))
 			}
-			children.sort((a, b) => (a.hints?.order ?? 9999) - (b.hints?.order ?? 9999))
 			break
 		}
 
@@ -764,7 +963,24 @@ export function introspectField(
 					children = resolved.branches.enabled
 				}
 			} else {
-				widget = 'json'
+				const primTypes = extractPrimitiveUnionTypes(inner)
+				if (primTypes) {
+					widget = 'primitive-union'
+					primitiveUnionTypes = primTypes
+					if (defaultValue === undefined && hint.defaultValue === undefined) {
+						const first = primTypes[0]
+						defaultValue =
+							first === 'string'
+								? ''
+								: first === 'number'
+									? 0
+									: first === 'boolean'
+										? false
+										: null
+					}
+				} else {
+					widget = 'json'
+				}
 			}
 			break
 		}
@@ -821,10 +1037,13 @@ export function introspectField(
 					: options,
 		children,
 		resolveChildren,
+		elementDescriptor,
 		unionDiscriminator,
 		unionTagMode,
 		unionNoneMode,
 		unionBranches,
+		unionPreserveKeys,
+		primitiveUnionTypes,
 		hints: hint
 	}
 }

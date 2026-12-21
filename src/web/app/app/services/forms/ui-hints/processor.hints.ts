@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { UiHint } from '@@/shared/types/dynamic-form.type'
+import { getValueByPath } from '@/app/services/forms/path-helper'
 
 const tableOptions = [
 	{ label: 'RECORD', value: 'record' },
@@ -123,5 +124,52 @@ export const processorHints: Record<string, UiHint> = {
 		label: 'OPL Program',
 		placeholder:
 			'// e.g. logs | where severity_number >= 17 | set attributes["critical"] = true'
+	},
+
+	// 7. Mask Attributes
+	'config.mask_attributes.config': { hideGroup: true },
+	'config.mask_attributes.config.masks': {
+		label: 'Mask Rules',
+		discriminatorLabel: 'Operation',
+		discriminatorDefault: 'full',
+		hideGroup: true
+	},
+	'config.mask_attributes.config.masks.table': {
+		order: 1,
+		label: 'Table',
+		defaultValue: 'record'
+	},
+	'config.mask_attributes.config.masks.attribute_key': {
+		order: 2,
+		label: 'Attribute Key',
+		placeholder: 'e.g. user.email'
+	},
+	'config.mask_attributes.config.masks.value_regex': {
+		order: 3,
+		label: 'Value Regex',
+		placeholder: 'e.g. ([^@]+)@.*'
+	},
+	'config.mask_attributes.config.masks.mask_with': {
+		order: 4,
+		label: 'Mask With',
+		placeholder: 'e.g. *',
+		emptyPolicy: 'empty-string',
+		defaultValue: '*'
+	},
+	'config.mask_attributes.config.masks.preserve_length': {
+		order: 5,
+		label: 'Preserve Length',
+		defaultValue: false
+	},
+	'config.mask_attributes.config.masks.length': {
+		order: 6,
+		label: 'Length',
+		placeholder: 'Omit to mask entire match',
+		visibleWhen: (draft, path) => {
+			if (!path) return false
+			const parentPath = path.split('.').slice(0, -1)
+			const rule = getValueByPath(draft, parentPath)
+			return Boolean(rule?.preserve_length)
+		}
 	}
 }
