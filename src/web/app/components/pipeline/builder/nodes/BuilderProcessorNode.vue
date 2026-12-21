@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onClickOutside } from '@vueuse/core'
 import { Handle, Position } from '@vue-flow/core'
 import type { IProcessorNodeData } from '@/stores/pipeline.builder.store'
@@ -17,6 +17,8 @@ const props = defineProps<{
 }>()
 
 const store = usePipelineBuildStore()
+const targetNodeId = computed(() => props.id || props.data?.id || props.data?.node_id)
+const hasUnsavedChanges = computed(() => store.hasUnsavedProcessorChanges(targetNodeId.value))
 const showMenu = ref(false)
 const menuRef = ref<HTMLElement | null>(null)
 
@@ -194,6 +196,13 @@ function handleAddSink() {
 							: (data.processCount ?? 0))
 					}}
 					Active Processor
+				</span>
+				<span
+					v-if="hasUnsavedChanges"
+					data-testid="node-unsaved-indicator"
+					class="text-[10px] font-normal text-slate-500 dark:text-slate-400 leading-none"
+				>
+					(unsaved)
 				</span>
 			</div>
 		</div>

@@ -494,7 +494,7 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		} as any
 	}
 
-	it('triggers full saveGraph() when creating a processor in modal and clears isDirty on success', async () => {
+	it('stages processor create locally without auto-saving until saveGraph() is called', async () => {
 		store.isDirty = false
 		store.nodes = [makeProcessorNode('proc-group-node-1', 'Transform Group')] as any
 
@@ -502,7 +502,7 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 			success: true,
 			data: { last_updated: '2026-10-22T10:00:00Z' }
 		} as any)
-		vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue({
+		const getNodeSpy = vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue({
 			success: true,
 			data: {
 				node_id: 'proc-group-node-1',
@@ -531,122 +531,47 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		})
 
 		expect(result).toBe(true)
-		expect(graphSpy).toHaveBeenCalledTimes(1)
-		expect(nodeSpy).toHaveBeenCalledTimes(1)
-		expect(store.isDirty).toBe(false)
+		expect(graphSpy).not.toHaveBeenCalled()
+		expect(getNodeSpy).not.toHaveBeenCalled()
+		expect(nodeSpy).not.toHaveBeenCalled()
+		expect(store.isDirty).toBe(true)
 		expect(store.nodes[0].data.processors).toHaveLength(1)
 		expect(store.nodes[0].data.processors[0].name).toBe('Critical Logs OPL')
 		expect(store.nodes[0].data.processCount).toBe(1)
+
+		const saved = await store.saveGraph()
+		expect(saved).toBe(true)
+		expect(graphSpy).toHaveBeenCalledTimes(1)
+		expect(getNodeSpy).toHaveBeenCalledTimes(1)
+		expect(nodeSpy).toHaveBeenCalledTimes(1)
+		expect(store.isDirty).toBe(false)
 	})
 
-	it('rolls back local processor change and returns false when saveGraph() fails on create or edit', async () => {
-		const existingProc = {
-			processor_id: 'proc-existing-1',
-			name: 'Existing Transform',
-			module: 'transform',
-			status: true,
-			config: {
-				type: 'transform',
-				module: 'transform',
-				config: { opl: 'logs | where severity_number >= 10' }
-			}
-		}
-
+	it('stages processor create and edit on backend-existing node without calling APIs until manual saveGraph()', async () => {
 		store.isDirty = false
-		store.nodes = [
-			makeProcessorNode('proc-group-node-1', 'Transform Group', [existingProc])
-		] as any
+		mockBackendGraphNodes(['proc-group-existing'])
+		store.nodes = [makeProcessorNode('proc-group-existing', 'Existing Group')] as any
 
-		vi.spyOn(pipelinesApi, 'updatePipelineGraph').mockResolvedValue({
+		const graphSpy = vi.spyOn(pipelinesApi, 'updatePipelineGraph').mockResolvedValue({
 			success: true,
 			data: { last_updated: '2026-10-22T10:00:00Z' }
 		} as any)
-		vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue({
+		const getNodeSpy = vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue({
 			success: true,
 			data: {
-				node_id: 'proc-group-node-1',
+				node_id: 'proc-group-existing',
 				last_updated: '2026-10-22T10:10:00Z',
-				content: { kind: 'processor_group', data: { processors: [existingProc] } }
+				content: { kind: 'processor_group', data: { processors: [] } }
 			}
 		} as any)
-		vi.spyOn(pipelinesApi, 'updatePipelineNode').mockRejectedValue(
-			new Error('invalid OPL: line 1, column 8')
-		)
+		const updateNodeSpy = vi
+			.spyOn(pipelinesApi, 'updatePipelineNode')
+			.mockResolvedValue({ success: true, data: {} } as any)
 
+		store.openCreateProcessorFormModal('proc-group-existing')
 		const processorStore = useProcessorStore()
-
-		// 1. Create failure should roll back to only existingProc
-		store.openCreateProcessorFormModal('proc-group-node-1')
 		const createResult = await processorStore.customSubmitHandler!({
-			name: 'Broken OPL',
-			adm_status: 1,
-			config: { type: 'transform', module: 'transform', config: { opl: 'logs | where' } }
-		})
-
-		expect(createResult).toBe(false)
-		expect(store.nodes[0].data.processors).toEqual([existingProc])
-		expect(store.nodes[0].data.processCount).toBe(1)
-		expect(store.isDirty).toBe(false)
-
-		// 2. Edit failure should roll back existingProc config
-		await store.openEditProcessorFormModal('proc-group-node-1', existingProc as any)
-		const editResult = await processorStore.customSubmitHandler!({
-			name: 'Edited Broken OPL',
-			adm_status: 1,
-			config: { type: 'transform', module: 'transform', config: { opl: 'logs | where' } }
-		})
-
-		expect(editResult).toBe(false)
-		expect(store.nodes[0].data.processors).toEqual([existingProc])
-		expect(store.nodes[0].data.processors[0].name).toBe('Existing Transform')
-		expect(store.isDirty).toBe(false)
-	})
-
-	it('does not roll back target node when target succeeds and another node fails during modal save', async () => {
-		store.isDirty = false
-		store.nodes = [
-			makeProcessorNode('proc-group-target', 'Target Group'),
-			{
-				id: 'sink-node-other',
-				type: 'sink',
-				label: 'Other Sink',
-				position: { x: 450, y: 150 },
-				data: {
-					node_id: 'sink-node-other',
-					sinkId: 'sink-1'
-				}
-			}
-		] as any
-
-		vi.spyOn(pipelinesApi, 'updatePipelineGraph').mockResolvedValue({
-			success: true,
-			data: { last_updated: '2026-10-22T10:00:00Z' }
-		} as any)
-		vi.spyOn(pipelinesApi, 'getPipelineNode').mockImplementation((params) => {
-			if (params.node_id === 'sink-node-other') {
-				return Promise.resolve({ success: false, data: null } as any)
-			}
-			return Promise.resolve({
-				success: true,
-				data: {
-					node_id: 'proc-group-target',
-					last_updated: '2026-10-22T10:10:00Z',
-					content: { kind: 'processor_group', data: { processors: [] } }
-				}
-			} as any)
-		})
-		vi.spyOn(pipelinesApi, 'updatePipelineNode').mockResolvedValue({
-			success: true,
-			data: {}
-		} as any)
-
-		const appStore = useAppStore()
-		appStore.notificationItems = []
-
-		store.openCreateProcessorFormModal('proc-group-target')
-		const processorStore = useProcessorStore()
-		const result = await processorStore.customSubmitHandler!({
-			name: 'Saved OPL Processor',
+			name: 'Draft OPL',
 			adm_status: 1,
 			config: {
 				type: 'transform',
@@ -655,11 +580,39 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 			}
 		})
 
-		expect(result).toBe(true)
-		expect(store.nodes[0].data.processors).toHaveLength(1)
-		expect(store.nodes[0].data.processors[0].name).toBe('Saved OPL Processor')
+		expect(createResult).toBe(true)
+		expect(graphSpy).not.toHaveBeenCalled()
+		expect(getNodeSpy).not.toHaveBeenCalled()
+		expect(updateNodeSpy).not.toHaveBeenCalled()
 		expect(store.isDirty).toBe(true)
-		expect(appStore.notificationItems.some((n: any) => n.type === 'error')).toBe(true)
+		expect(store.nodes[0].data.processors).toHaveLength(1)
+
+		const createdItem = store.nodes[0].data.processors[0]
+		await store.openEditProcessorFormModal('proc-group-existing', createdItem)
+		const editResult = await processorStore.customSubmitHandler!({
+			name: 'Draft OPL Updated',
+			adm_status: 0,
+			config: {
+				type: 'transform',
+				module: 'transform',
+				config: { opl: 'logs | where severity_number >= 18' }
+			}
+		})
+
+		expect(editResult).toBe(true)
+		expect(graphSpy).not.toHaveBeenCalled()
+		expect(getNodeSpy).not.toHaveBeenCalled()
+		expect(updateNodeSpy).not.toHaveBeenCalled()
+		expect(store.isDirty).toBe(true)
+		expect(store.nodes[0].data.processors[0].name).toBe('Draft OPL Updated')
+		expect(store.nodes[0].data.processors[0].status).toBe(false)
+		expect(store.nodes[0].data.processors[0].adm_status).toBe(0)
+
+		const saved = await store.saveGraph()
+		expect(saved).toBe(true)
+		expect(graphSpy).toHaveBeenCalledTimes(1)
+		expect(updateNodeSpy).toHaveBeenCalledTimes(1)
+		expect(store.isDirty).toBe(false)
 	})
 
 	it('does not call processorsApi.get when saving existing or newly added processors', async () => {
@@ -746,131 +699,7 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		expect(procGetSpy).not.toHaveBeenCalled()
 	})
 
-	it('saves per-node via saveNodeContent() without calling updatePipelineGraph when node exists in backend', async () => {
-		store.isDirty = false
-		mockBackendGraphNodes(['proc-group-existing', 'sink-other'])
-		store.nodes = [
-			makeProcessorNode('proc-group-existing', 'Existing Group'),
-			{
-				id: 'sink-other',
-				type: 'sink',
-				label: 'Other Sink',
-				position: { x: 450, y: 150 },
-				data: {
-					node_id: 'sink-other',
-					sinkId: 'sink-1'
-				}
-			}
-		] as any
-
-		const graphSpy = vi.spyOn(pipelinesApi, 'updatePipelineGraph')
-		const getNodeSpy = vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue({
-			success: true,
-			data: {
-				node_id: 'proc-group-existing',
-				last_updated: '2026-10-22T10:10:00Z',
-				content: { kind: 'processor_group', data: { processors: [] } }
-			}
-		} as any)
-		const updateNodeSpy = vi
-			.spyOn(pipelinesApi, 'updatePipelineNode')
-			.mockResolvedValue({ success: true, data: {} } as any)
-
-		store.openCreateProcessorFormModal('proc-group-existing')
-		const processorStore = useProcessorStore()
-		const result = await processorStore.customSubmitHandler!({
-			name: 'Per-Node OPL',
-			adm_status: 1,
-			config: {
-				type: 'transform',
-				module: 'transform',
-				config: { opl: 'logs | where severity_number >= 17' }
-			}
-		})
-
-		expect(result).toBe(true)
-		expect(graphSpy).not.toHaveBeenCalled()
-		expect(getNodeSpy).toHaveBeenCalledTimes(1)
-		expect(updateNodeSpy).toHaveBeenCalledTimes(1)
-		expect(updateNodeSpy.mock.calls[0][0].node_id).toBe('proc-group-existing')
-		expect(store.isDirty).toBe(false)
-		expect(store.nodes[0].data.processors).toHaveLength(1)
-
-		// Preserves existing isDirty=true when canvas already had unsaved layout/other changes
-		store.isDirty = true
-		const existingItem = store.nodes[0].data.processors[0]
-		await store.openEditProcessorFormModal('proc-group-existing', existingItem)
-		const editResult = await processorStore.customSubmitHandler!({
-			name: 'Per-Node OPL Updated',
-			adm_status: 1,
-			config: {
-				type: 'transform',
-				module: 'transform',
-				config: { opl: 'logs | where severity_number >= 18' }
-			}
-		})
-
-		expect(editResult).toBe(true)
-		expect(graphSpy).not.toHaveBeenCalled()
-		expect(store.isDirty).toBe(true)
-		expect(store.nodes[0].data.processors[0].name).toBe('Per-Node OPL Updated')
-	})
-
-	it('rolls back and notifies on per-node save failure when node exists in backend', async () => {
-		const existingProc = {
-			processor_id: 'proc-existing-1',
-			name: 'Existing Transform',
-			module: 'transform',
-			status: true,
-			config: {
-				type: 'transform',
-				module: 'transform',
-				config: { opl: 'logs | where severity_number >= 10' }
-			}
-		}
-
-		store.isDirty = true
-		mockBackendGraphNodes(['proc-group-existing'])
-		store.nodes = [
-			makeProcessorNode('proc-group-existing', 'Existing Group', [existingProc])
-		] as any
-
-		const graphSpy = vi.spyOn(pipelinesApi, 'updatePipelineGraph')
-		vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue({
-			success: true,
-			data: {
-				node_id: 'proc-group-existing',
-				last_updated: '2026-10-22T10:10:00Z',
-				content: { kind: 'processor_group', data: { processors: [existingProc] } }
-			}
-		} as any)
-		vi.spyOn(pipelinesApi, 'updatePipelineNode').mockRejectedValue(
-			new Error('invalid OPL: line 1, column 8')
-		)
-
-		const appStore = useAppStore()
-		appStore.notificationItems = []
-
-		await store.openEditProcessorFormModal('proc-group-existing', existingProc as any)
-		const processorStore = useProcessorStore()
-		const result = await processorStore.customSubmitHandler!({
-			name: 'Broken Edit',
-			adm_status: 1,
-			config: {
-				type: 'transform',
-				module: 'transform',
-				config: { opl: 'logs | where' }
-			}
-		})
-
-		expect(result).toBe(false)
-		expect(graphSpy).not.toHaveBeenCalled()
-		expect(store.nodes[0].data.processors).toEqual([existingProc])
-		expect(store.isDirty).toBe(true)
-		expect(appStore.notificationItems.some((n: any) => n.type === 'error')).toBe(true)
-	})
-
-	it('does not emit duplicate toast when AxiosService ApiError rejects in commitProcessorChange or saveGraph', async () => {
+	it('does not emit duplicate toast when AxiosService ApiError rejects in saveGraph', async () => {
 		const existingProc = {
 			processor_id: 'proc-existing-1',
 			name: 'Existing Transform',
@@ -887,15 +716,6 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		store.nodes = [
 			makeProcessorNode('proc-group-existing', 'Existing Group', [existingProc])
 		] as any
-
-		vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue({
-			success: true,
-			data: {
-				node_id: 'proc-group-existing',
-				last_updated: '2026-10-22T10:10:00Z',
-				content: { kind: 'processor_group', data: { processors: [existingProc] } }
-			}
-		} as any)
 
 		const apiError = {
 			message: 'Request failed with status code 400',
@@ -908,28 +728,10 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 				}
 			}
 		}
-		vi.spyOn(pipelinesApi, 'updatePipelineNode').mockRejectedValue(apiError)
 
 		const appStore = useAppStore()
 		appStore.notificationItems = []
 
-		await store.openEditProcessorFormModal('proc-group-existing', existingProc as any)
-		const processorStore = useProcessorStore()
-		const perNodeResult = await processorStore.customSubmitHandler!({
-			name: 'Broken Edit',
-			adm_status: 1,
-			config: {
-				type: 'transform',
-				module: 'transform',
-				config: { opl: 'logs | where' }
-			}
-		})
-
-		expect(perNodeResult).toBe(false)
-		expect(store.error).toBe('invalid OPL syntax')
-		expect(appStore.notificationItems).toHaveLength(0)
-
-		// Also verify saveGraph() Stage 1 & Stage 2 do not duplicate AxiosService ApiError toasts
 		vi.spyOn(pipelinesApi, 'updatePipelineGraph').mockRejectedValueOnce(apiError)
 		const stage1Ok = await store.saveGraph()
 		expect(stage1Ok).toBe(false)
