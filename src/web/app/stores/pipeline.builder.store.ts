@@ -1438,30 +1438,6 @@ export const usePipelineBuildStore = defineStore(
 			)
 		}
 
-		async function fetchClusterProcessorIds(clusterURLs?: string[]): Promise<Set<string>> {
-			try {
-				const clusterList = await fetchAllPages(async (limit, offset) => {
-					const clusterProcRes = await processorsApi.get(
-						offset > 0 ? { limit, offset } : { limit },
-						clusterURLs
-					)
-					const items =
-						(clusterProcRes?.data as any)?.processors ||
-						(clusterProcRes?.data as any)?.pipelines ||
-						[]
-					return {
-						items,
-						total: (clusterProcRes?.data as any)?.total
-					}
-				})
-				return new Set<string>(
-					clusterList.map((cp: any) => cp.processor_id || cp.pipeline_id)
-				)
-			} catch {
-				return new Set<string>()
-			}
-		}
-
 		function parseSourceNodeContent(sourceNodeRes: any): { items: any[]; total?: number } {
 			const contentData =
 				sourceNodeRes?.data?.content?.data ??
@@ -1548,11 +1524,7 @@ export const usePipelineBuildStore = defineStore(
 			return items.map(extractRawItemId).filter(Boolean)
 		}
 
-		async function saveNodeContent(
-			node: INode,
-			clusterURLs?: string[],
-			getClusterProcIds?: () => Promise<Set<string>>
-		): Promise<void> {
+		async function saveNodeContent(node: INode, clusterURLs?: string[]): Promise<void> {
 			const pId = pipelineId.value
 			const cId = canvasId.value
 			const nodeId = (node as any).node_id || node.id
@@ -1621,17 +1593,6 @@ export const usePipelineBuildStore = defineStore(
 				const currentBackendIds = new Set(backendProcessors.map((p: any) => p.processor_id))
 
 				const rawProcessors = node.data?.processors || []
-				const needsClusterProcLookup = rawProcessors.some(
-					(p: any) =>
-						p.processor_id &&
-						!currentBackendIds.has(p.processor_id) &&
-						!p.source_processor_id
-				)
-				const clusterProcIds = needsClusterProcLookup
-					? await (getClusterProcIds
-							? getClusterProcIds()
-							: fetchClusterProcessorIds(clusterURLs))
-					: new Set<string>()
 
 				const mappedProcessors = rawProcessors.map((p: any) => {
 					let cfg = p.config
@@ -1644,11 +1605,8 @@ export const usePipelineBuildStore = defineStore(
 
 					let procId = p.processor_id
 					// If the processor is new to this group (not in currentBackendIds)
-					// and its ID already belongs to a registered cluster processor or missing, assign a fresh UUID
-					if (
-						!currentBackendIds.has(procId) &&
-						(!procId || clusterProcIds.has(procId) || p.source_processor_id)
-					) {
+					// and is cloned from a cluster processor or missing an ID, assign a fresh UUID
+					if (!currentBackendIds.has(procId) && (!procId || p.source_processor_id)) {
 						procId = generateUuidV7()
 						p.processor_id = procId
 					}
@@ -1846,16 +1804,9 @@ export const usePipelineBuildStore = defineStore(
 
 				// Stage 2: Save content for each active node in parallel using Promise.allSettled
 				const activeNodes = [...nodes.value]
-				let clusterProcIdsPromise: Promise<Set<string>> | null = null
-				const getClusterProcIds = () => {
-					if (!clusterProcIdsPromise) {
-						clusterProcIdsPromise = fetchClusterProcessorIds(cUrls)
-					}
-					return clusterProcIdsPromise
-				}
 
 				const nodeResults = await Promise.allSettled(
-					activeNodes.map((n) => saveNodeContent(n, cUrls, getClusterProcIds))
+					activeNodes.map((n) => saveNodeContent(n, cUrls))
 				)
 
 				const failures: string[] = []

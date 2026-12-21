@@ -16,6 +16,8 @@ import { useAppStore } from '@/stores/app.store'
 import { AppWebSocket } from '@/app/services/websocket.service'
 import appHelper from '@/app/helpers/app.helper'
 import { formatUtcTime } from '@/app/helpers/date.helper'
+import { computeAlignedJsonDiff } from '@/app/helpers/json-diff.helper'
+import JsonDiffPane from './JsonDiffPane.vue'
 
 interface ICapturedRecord {
 	id: number
@@ -61,9 +63,13 @@ const loading = ref(false)
 const capturedRecords = ref<ICapturedRecord[]>([])
 const selectedRecordIndex = ref(0)
 const viewMode = ref<'list' | 'detail'>('list')
+const selectedOutputIndex = ref<number | 'all'>(0)
+const syncScrollEnabled = ref(true)
+const activeHunkIndex = ref(-1)
+const beforePaneRef = ref<InstanceType<typeof JsonDiffPane> | null>(null)
+const afterPaneRef = ref<InstanceType<typeof JsonDiffPane> | null>(null)
 
 const selectedProcessorIds = ref<string[]>([])
-const activeMenuProcessorId = ref<string | null>(null)
 const draggedIndex = ref<number | null>(null)
 const dragOverIndex = ref<number | null>(null)
 
@@ -74,6 +80,8 @@ let draftCounter = 0
 let recordSeq = 0
 let lastSentProcessorsSignature = ''
 let ws: AppWebSocket | undefined
+let syncingFrom: 'before' | 'after' | 'programmatic' | null = null
+let syncResetHandle: number | null = null
 
 const activeRecord = computed<ICapturedRecord | undefined>(() => {
 	return capturedRecords.value[selectedRecordIndex.value] || capturedRecords.value[0]
@@ -81,6 +89,36 @@ const activeRecord = computed<ICapturedRecord | undefined>(() => {
 
 const activeRecordOutputs = computed<any[]>(() => {
 	return activeRecord.value?.after ?? []
+})
+
+const isDiffActive = computed(() => {
+	return (
+		viewMode.value === 'detail' &&
+		Boolean(activeRecord.value) &&
+		activeRecordOutputs.value.length > 0 &&
+		selectedOutputIndex.value !== 'all'
+	)
+})
+
+const diffResult = computed(() => {
+	if (!isDiffActive.value || !activeRecord.value) return null
+	const idx =
+		typeof selectedOutputIndex.value === 'number' &&
+		selectedOutputIndex.value < activeRecordOutputs.value.length
+			? selectedOutputIndex.value
+			: 0
+	const targetOutput = activeRecordOutputs.value[idx]
+	return computeAlignedJsonDiff(activeRecord.value.before, targetOutput)
+})
+
+const diffStatusLabel = computed(() => {
+	if (!activeRecord.value) return ''
+	if (activeRecordOutputs.value.length === 0) return 'No output'
+	if (selectedOutputIndex.value === 'all') return 'Viewing all outputs'
+	const total = diffResult.value?.hunks.length ?? 0
+	if (total === 0) return 'No changes'
+	const current = activeHunkIndex.value >= 0 ? activeHunkIndex.value + 1 : 0
+	return `${current} / ${total} diffs`
 })
 
 const allProcessorsSelected = computed(() => {
@@ -103,11 +141,6 @@ function toggleSelectProcessor(id: string, event: Event) {
 	} else {
 		selectedProcessorIds.value.push(id)
 	}
-}
-
-function toggleMenu(id: string, event: MouseEvent) {
-	event.stopPropagation()
-	activeMenuProcessorId.value = activeMenuProcessorId.value === id ? null : id
 }
 
 function startNoDataTimer() {
@@ -384,9 +417,68 @@ function backToList() {
 	viewMode.value = 'list'
 }
 
+function clearSyncResetHandle() {
+	if (syncResetHandle !== null) {
+		if (typeof cancelAnimationFrame === 'function') {
+			cancelAnimationFrame(syncResetHandle)
+		} else {
+			clearTimeout(syncResetHandle)
+		}
+		syncResetHandle = null
+	}
+}
+
+function scheduleSyncReset() {
+	clearSyncResetHandle()
+	if (typeof requestAnimationFrame === 'function') {
+		syncResetHandle = requestAnimationFrame(() => {
+			syncingFrom = null
+			syncResetHandle = null
+		})
+	} else {
+		syncResetHandle = window.setTimeout(() => {
+			syncingFrom = null
+			syncResetHandle = null
+		}, 0)
+	}
+}
+
+function handlePaneScroll(
+	source: 'before' | 'after',
+	payload: { scrollTop: number; scrollLeft: number }
+) {
+	if (!syncScrollEnabled.value) return
+	if (syncingFrom && syncingFrom !== source) return
+
+	syncingFrom = source
+	const targetPane = source === 'before' ? afterPaneRef.value : beforePaneRef.value
+	targetPane?.setScroll(payload.scrollTop, payload.scrollLeft)
+	scheduleSyncReset()
+}
+
+function jumpToDiff(direction: 'next' | 'prev') {
+	const hunks = diffResult.value?.hunks ?? []
+	if (hunks.length === 0) return
+
+	let nextIdx: number
+	if (direction === 'next') {
+		nextIdx = activeHunkIndex.value < 0 ? 0 : (activeHunkIndex.value + 1) % hunks.length
+	} else {
+		nextIdx = activeHunkIndex.value <= 0 ? hunks.length - 1 : activeHunkIndex.value - 1
+	}
+
+	activeHunkIndex.value = nextIdx
+	const targetHunk = hunks[nextIdx]
+	if (!targetHunk) return
+
+	syncingFrom = 'programmatic'
+	beforePaneRef.value?.scrollToRow(targetHunk.startRow)
+	afterPaneRef.value?.scrollToRow(targetHunk.startRow)
+	scheduleSyncReset()
+}
+
 function handleClose() {
 	stopCapture()
-	activeMenuProcessorId.value = null
 	store.closePreviewDataModal()
 }
 
@@ -397,19 +489,16 @@ function handleAddProcessor() {
 
 async function handleEditProcessor(item: IGroupProcessorItem) {
 	if (!nodeId.value) return
-	activeMenuProcessorId.value = null
 	await store.openEditProcessorFormModal(nodeId.value, item)
 }
 
 function handleToggleStatus(item: IGroupProcessorItem) {
-	activeMenuProcessorId.value = null
 	if (nodeId.value) {
 		store.toggleProcessorStatus(nodeId.value, item.processor_id)
 	}
 }
 
 function handleDeleteProcessor(item: IGroupProcessorItem) {
-	activeMenuProcessorId.value = null
 	if (nodeId.value) {
 		store.removeProcessorFromGroup(nodeId.value, item.processor_id)
 		selectedProcessorIds.value = selectedProcessorIds.value.filter(
@@ -479,6 +568,8 @@ watch(
 			viewMode.value = 'list'
 			restartCapture()
 		} else {
+			clearSyncResetHandle()
+			syncingFrom = null
 			stopCapture()
 		}
 	}
@@ -493,6 +584,27 @@ watch(
 	}
 )
 
+watch([() => activeRecord.value?.id, viewMode], () => {
+	selectedOutputIndex.value = 0
+	activeHunkIndex.value = -1
+})
+
+watch(
+	() => selectedOutputIndex.value,
+	() => {
+		activeHunkIndex.value = -1
+	}
+)
+
+watch(
+	() => activeRecordOutputs.value.length,
+	(len) => {
+		if (typeof selectedOutputIndex.value === 'number' && selectedOutputIndex.value >= len) {
+			selectedOutputIndex.value = 0
+		}
+	}
+)
+
 onMounted(() => {
 	if (isOpen.value) {
 		viewMode.value = 'list'
@@ -501,6 +613,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+	clearSyncResetHandle()
+	syncingFrom = null
 	stopCapture()
 })
 
@@ -521,7 +635,6 @@ function getStatusBadgeClass(statusType: string) {
 	>
 		<div
 			class="w-full max-w-[1240px] h-[85vh] bg-white dark:bg-slate-900 rounded-[16px] border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
-			@click="activeMenuProcessorId = null"
 		>
 			<div
 				class="flex items-center justify-between px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0"
@@ -675,6 +788,138 @@ function getStatusBadgeClass(statusType: string) {
 				</div>
 			</div>
 
+			<div
+				v-if="viewMode === 'detail' && activeRecord"
+				data-testid="preview-diff-toolbar"
+				class="px-6 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex flex-wrap items-center justify-between gap-3 shrink-0"
+			>
+				<div class="flex flex-wrap items-center gap-2 text-xs">
+					<span class="font-semibold text-slate-700 dark:text-slate-200">
+						JSON Diff
+					</span>
+					<span
+						class="px-2 py-0.5 rounded bg-slate-200/60 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-mono text-[11px]"
+					>
+						Record #{{ activeRecord.id }}
+					</span>
+					<span
+						v-if="activeRecordOutputs.length > 1"
+						class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+					>
+						{{ activeRecordOutputs.length }} Records
+					</span>
+					<div
+						v-if="activeRecordOutputs.length > 1"
+						class="flex items-center flex-wrap gap-1"
+					>
+						<button
+							v-for="(_, outIdx) in activeRecordOutputs"
+							:key="outIdx"
+							type="button"
+							:data-testid="`output-tab-${outIdx}`"
+							:class="[
+								'px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer',
+								selectedOutputIndex === outIdx
+									? 'bg-[#0284C7] text-white'
+									: 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
+							]"
+							@click="selectedOutputIndex = outIdx"
+						>
+							#{{ outIdx + 1 }}
+						</button>
+						<button
+							type="button"
+							data-testid="output-tab-all"
+							:class="[
+								'px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer',
+								selectedOutputIndex === 'all'
+									? 'bg-[#0284C7] text-white'
+									: 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
+							]"
+							@click="selectedOutputIndex = 'all'"
+						>
+							All
+						</button>
+					</div>
+					<span
+						data-testid="diff-counter"
+						class="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[11px]"
+					>
+						{{ diffStatusLabel }}
+					</span>
+					<template v-if="diffResult && diffResult.hunks.length > 0">
+						<span
+							v-if="diffResult.addedCount > 0"
+							class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950/80 dark:text-emerald-300 font-mono text-[10px] font-semibold"
+						>
+							+{{ diffResult.addedCount }}
+						</span>
+						<span
+							v-if="diffResult.removedCount > 0"
+							class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300 font-mono text-[10px] font-semibold"
+						>
+							-{{ diffResult.removedCount }}
+						</span>
+						<span
+							v-if="diffResult.modifiedCount > 0"
+							class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 font-mono text-[10px] font-semibold"
+						>
+							~{{ diffResult.modifiedCount }}
+						</span>
+					</template>
+				</div>
+
+				<div class="flex items-center gap-2">
+					<div class="flex items-center gap-1">
+						<button
+							type="button"
+							data-testid="diff-prev-btn"
+							title="Previous diff"
+							:disabled="!diffResult || diffResult.hunks.length === 0"
+							class="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+							@click="jumpToDiff('prev')"
+						>
+							Prev Diff
+						</button>
+						<button
+							type="button"
+							data-testid="diff-next-btn"
+							title="Next diff"
+							:disabled="!diffResult || diffResult.hunks.length === 0"
+							class="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+							@click="jumpToDiff('next')"
+						>
+							Next Diff
+						</button>
+					</div>
+
+					<div class="w-px h-4 bg-slate-200 dark:bg-slate-700" />
+
+					<button
+						type="button"
+						data-testid="sync-scroll-toggle"
+						:aria-pressed="syncScrollEnabled"
+						:class="[
+							'px-2.5 py-1 rounded border text-[11px] font-semibold transition-colors cursor-pointer',
+							syncScrollEnabled
+								? 'border-sky-500/60 bg-sky-50 dark:bg-sky-950/60 text-[#0284C7] dark:text-sky-300'
+								: 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+						]"
+						@click="syncScrollEnabled = !syncScrollEnabled"
+					>
+						Sync Scroll: {{ syncScrollEnabled ? 'ON' : 'OFF' }}
+					</button>
+				</div>
+			</div>
+
+			<div
+				v-if="viewMode === 'detail' && activeRecord?.error"
+				data-testid="preview-record-error"
+				class="px-6 py-1.5 border-b border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[11px] font-sans shrink-0"
+			>
+				{{ activeRecord.error }}
+			</div>
+
 			<div class="flex-1 flex overflow-hidden">
 				<div
 					class="w-1/3 flex flex-col border-r border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900"
@@ -702,7 +947,12 @@ function getStatusBadgeClass(statusType: string) {
 						</span>
 					</div>
 
-					<div class="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
+					<div
+						:class="[
+							'flex-1 p-3 flex flex-col gap-2 min-h-0',
+							viewMode === 'detail' ? 'overflow-hidden' : 'overflow-y-auto'
+						]"
+					>
 						<div
 							v-if="isPooling && capturedRecords.length === 0"
 							class="h-full flex flex-col items-center justify-center p-6 text-center text-slate-400"
@@ -785,6 +1035,19 @@ function getStatusBadgeClass(statusType: string) {
 								</div>
 							</div>
 						</template>
+
+						<div
+							v-else-if="isDiffActive && diffResult"
+							class="flex-1 min-h-0 h-full bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden"
+						>
+							<JsonDiffPane
+								ref="beforePaneRef"
+								:rows="diffResult.rows"
+								side="before"
+								:active-hunk-index="activeHunkIndex"
+								@scroll="handlePaneScroll('before', $event)"
+							/>
+						</div>
 
 						<div
 							v-else
@@ -976,52 +1239,53 @@ function getStatusBadgeClass(statusType: string) {
 											{{ (proc.module || 'null').replace(/_/g, ' ') }}
 										</span>
 
-										<button
-											type="button"
-											class="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-											title="More Actions"
-											@click="toggleMenu(proc.processor_id, $event)"
-										>
-											<svg
-												width="14"
-												height="14"
-												viewBox="0 0 24 24"
-												fill="currentColor"
+										<UiDropdownMenu>
+											<UiDropdownMenuTrigger as-child>
+												<button
+													type="button"
+													class="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+													title="More Actions"
+													@click.stop
+												>
+													<svg
+														width="14"
+														height="14"
+														viewBox="0 0 24 24"
+														fill="currentColor"
+													>
+														<circle cx="12" cy="5" r="1.75" />
+														<circle cx="12" cy="12" r="1.75" />
+														<circle cx="12" cy="19" r="1.75" />
+													</svg>
+												</button>
+											</UiDropdownMenuTrigger>
+											<UiDropdownMenuContent
+												align="end"
+												class="w-36 z-[60] py-1 text-xs"
 											>
-												<circle cx="12" cy="5" r="1.75" />
-												<circle cx="12" cy="12" r="1.75" />
-												<circle cx="12" cy="19" r="1.75" />
-											</svg>
-										</button>
-									</div>
-
-									<div
-										v-if="activeMenuProcessorId === proc.processor_id"
-										class="absolute right-2 top-9 z-30 w-36 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl py-1 text-xs animate-in fade-in zoom-in-95 duration-100"
-										@click.stop
-									>
-										<button
-											type="button"
-											class="w-full px-3 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-											@click="handleEditProcessor(proc)"
-										>
-											View / Edit
-										</button>
-										<button
-											type="button"
-											class="w-full px-3 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-											@click="handleToggleStatus(proc)"
-										>
-											{{ proc.status === false ? 'Enable' : 'Disable' }}
-										</button>
-										<div class="h-px bg-slate-100 dark:bg-slate-800 my-1" />
-										<button
-											type="button"
-											class="w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center gap-2"
-											@click="handleDeleteProcessor(proc)"
-										>
-											Delete
-										</button>
+												<UiDropdownMenuItem
+													class="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200"
+													@select="handleEditProcessor(proc)"
+												>
+													View / Edit
+												</UiDropdownMenuItem>
+												<UiDropdownMenuItem
+													class="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200"
+													@select="handleToggleStatus(proc)"
+												>
+													{{
+														proc.status === false ? 'Enable' : 'Disable'
+													}}
+												</UiDropdownMenuItem>
+												<UiDropdownMenuSeparator />
+												<UiDropdownMenuItem
+													class="px-3 py-1.5 text-xs text-rose-600 focus:text-rose-600 focus:bg-rose-50 dark:focus:bg-rose-950/50"
+													@select="handleDeleteProcessor(proc)"
+												>
+													Delete
+												</UiDropdownMenuItem>
+											</UiDropdownMenuContent>
+										</UiDropdownMenu>
 									</div>
 								</div>
 
@@ -1063,7 +1327,12 @@ function getStatusBadgeClass(statusType: string) {
 						</span>
 					</div>
 
-					<div class="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
+					<div
+						:class="[
+							'flex-1 p-3 flex flex-col gap-2 min-h-0',
+							viewMode === 'detail' ? 'overflow-hidden' : 'overflow-y-auto'
+						]"
+					>
 						<div
 							v-if="isPooling && capturedRecords.length === 0"
 							class="h-full flex flex-col items-center justify-center p-6 text-center text-slate-400"
@@ -1139,37 +1408,29 @@ function getStatusBadgeClass(statusType: string) {
 						</div>
 
 						<div
-							v-else
-							class="h-full bg-slate-50 dark:bg-slate-950 rounded-lg p-3 text-xs font-mono text-[#0284C7] dark:text-sky-300 overflow-auto border border-slate-200 dark:border-slate-800"
+							v-else-if="isDiffActive && diffResult"
+							class="flex-1 min-h-0 h-full bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden"
 						>
-							<div
-								class="text-[11px] text-slate-400 pb-2 border-b border-slate-200 dark:border-slate-800 mb-2 flex items-center justify-between"
+							<JsonDiffPane
+								ref="afterPaneRef"
+								:rows="diffResult.rows"
+								side="after"
+								:active-hunk-index="activeHunkIndex"
+								@scroll="handlePaneScroll('after', $event)"
+							/>
+						</div>
+
+						<div
+							v-else
+							class="flex-1 min-h-0 h-full bg-slate-50 dark:bg-slate-950 rounded-lg p-3 text-xs font-mono text-[#0284C7] dark:text-sky-300 flex flex-col overflow-hidden border border-slate-200 dark:border-slate-800"
+						>
+							<pre
+								v-if="
+									activeRecordOutputs.length > 1 && selectedOutputIndex === 'all'
+								"
+								class="flex-1 min-h-0 overflow-auto"
+								>{{ JSON.stringify(activeRecordOutputs, null, 2) }}</pre
 							>
-								<span>Result for Record #{{ activeRecord?.id }}</span>
-								<div class="flex items-center gap-2">
-									<span
-										v-if="activeRecordOutputs.length > 1"
-										class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
-									>
-										{{ activeRecordOutputs.length }} Records
-									</span>
-									<span class="text-[10px] text-slate-500">
-										Transformed Output
-									</span>
-								</div>
-							</div>
-							<div
-								v-if="activeRecord?.error"
-								class="mb-2.5 p-2 rounded border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[11px] font-sans"
-							>
-								{{ activeRecord.error }}
-							</div>
-							<pre v-if="activeRecordOutputs.length === 1">{{
-								JSON.stringify(activeRecordOutputs[0], null, 2)
-							}}</pre>
-							<pre v-else-if="activeRecordOutputs.length > 1">{{
-								JSON.stringify(activeRecordOutputs, null, 2)
-							}}</pre>
 							<div v-else class="text-slate-400 italic text-center py-6">
 								No transformation output produced
 							</div>
