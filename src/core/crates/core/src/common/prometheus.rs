@@ -466,6 +466,7 @@ mod tests {
                 kind: ChannelKind::Memory,
                 capacity: 100,
                 length: 7,
+                held_bytes: None,
             },
         );
         channel.channels.insert(
@@ -474,6 +475,7 @@ mod tests {
                 kind: ChannelKind::Disk,
                 capacity: 4096,
                 length: 512,
+                held_bytes: Some(256),
             },
         );
         metrics
@@ -837,6 +839,7 @@ mod tests {
                 kind: ChannelKind::Disk,
                 capacity: 4096,
                 length: 512,
+                held_bytes: Some(256),
             },
         );
         metrics

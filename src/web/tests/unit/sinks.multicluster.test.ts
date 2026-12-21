@@ -69,7 +69,6 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 				name: 'File Logger C1',
 				adm_status: 1,
 				labels: '{}',
-				inputs: [],
 				batch: {
 					batch_size: 1000,
 					batch_timeout: 1000
@@ -126,7 +125,6 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 				name: 'Updated File Logger C2',
 				adm_status: 1,
 				labels: '{}',
-				inputs: [],
 				batch: {
 					batch_size: 2000,
 					batch_timeout: 500
@@ -186,7 +184,6 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 				name: 'Disk Storage Sink C1',
 				adm_status: 1,
 				labels: '{}',
-				inputs: [],
 				batch: { batch_size: 1000, batch_timeout: 1000 },
 				channel: { type: 'memory', channel_buffer_size: 0, non_blocking: false },
 				config: {
@@ -246,7 +243,6 @@ describe('Multicluster CRUD for Sinks Feature', () => {
 				name: 'Updated Sink C2',
 				adm_status: 1,
 				labels: '{}',
-				inputs: [],
 				batch: { batch_size: 500, batch_timeout: 500 },
 				channel: { type: 'memory', channel_buffer_size: 0, non_blocking: false },
 				config: {

@@ -209,6 +209,7 @@ impl Prometheus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Global {
+    pub inspect: Option<super::inspect::Inspect>,
     pub disk_channel: DiskChannel,
     #[serde(with = "crate::common::serde::duration_millis")]
     pub internal_metrics_interval: Duration,
@@ -229,6 +230,7 @@ pub struct Global {
 impl Default for Global {
     fn default() -> Self {
         Self {
+            inspect: None,
             disk_channel: DiskChannel::default(),
             internal_metrics_interval: default_internal_metrics_interval(),
             shutdown_timeout: default_shutdown_timeout(),
@@ -244,6 +246,9 @@ impl Default for Global {
 
 impl Global {
     pub fn validate(&mut self) -> Result<()> {
+        if let Some(inspect) = &self.inspect {
+            inspect.validate()?;
+        }
         if self.internal_metrics_interval.is_zero() {
             self.internal_metrics_interval = default_internal_metrics_interval();
         }

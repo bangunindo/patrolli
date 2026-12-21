@@ -53,7 +53,6 @@ export async function handleBulkUpdateSinkStatus(event: H3Event) {
 					channel: fetched.channel,
 					config: fetched.config,
 					labels: fetched.labels ?? {},
-					inputs: Array.isArray(fetched.inputs) ? fetched.inputs : [],
 					...(fetched.retry !== undefined && fetched.retry !== null
 						? { retry: fetched.retry }
 						: {}),

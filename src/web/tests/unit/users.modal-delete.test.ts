@@ -36,6 +36,8 @@ function makeUser(overrides: Partial<IUserRecord> = {}): IUserRecord {
 		email: 'alice@example.com',
 		allow_sso: true,
 		sso_linked: false,
+		role_id: 'role-1',
+		role_name: 'Member',
 		adm_status: 1,
 		last_updated: '2026-12-01T00:00:00Z',
 		...overrides

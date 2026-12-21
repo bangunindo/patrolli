@@ -16,6 +16,8 @@ import pipelinesApi from '@/app/api/pipelines.api'
 import hostsApi from '@/app/api/hosts.api'
 import sinksApi from '@/app/api/sinks.api'
 import itemsApi from '@/app/api/items.api'
+import processorApi from '@/app/api/processors.api'
+import { httpService } from '@/app/services/http.service'
 
 vi.mock('vue-router', () => ({
 	useRouter: () => ({
@@ -1695,6 +1697,43 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 			wrapper.unmount()
 		} finally {
 			vi.useRealTimers()
+		}
+	})
+})
+
+describe('Processors API Multicluster Routing', () => {
+	it('get routes GET to /api/processors on target cluster URL', async () => {
+		const cluster1 = '/patrolli-cluster-01'
+		const mockResponse = {
+			status_code: 200,
+			success: true,
+			data: {
+				processors: [
+					{
+						processor_id: 'proc-1',
+						name: 'Processor 1',
+						adm_status: 1,
+						config: { module: 'null' as const },
+						last_updated: new Date().toISOString(),
+						cluster_url: cluster1
+					}
+				],
+				total: 1
+			}
+		}
+		const getSpy = vi.spyOn(httpService, 'get').mockResolvedValueOnce(mockResponse)
+
+		try {
+			const result = await processorApi.get({ limit: 10, offset: 0 }, [cluster1])
+
+			expect(getSpy).toHaveBeenCalledWith(
+				'/api/processors',
+				{ params: { limit: 10, offset: 0 } },
+				[cluster1]
+			)
+			expect(result).toEqual(mockResponse)
+		} finally {
+			getSpy.mockRestore()
 		}
 	})
 })

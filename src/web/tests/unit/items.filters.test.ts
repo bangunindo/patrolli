@@ -605,7 +605,6 @@ describe('Items Filter', () => {
 			expect(store.filter.offset).toBe(0)
 			expect(store.pagination.currentPage).toBe(1)
 			expect(store.filter.exclusivity).toEqual(['host', 'template_on_host'])
-			expect(store.filter.collect_item_stats).toBe(false)
 			expect(store.filter.limit).toBe(initialLimit)
 			expect(fetchItemsSpy).not.toHaveBeenCalled()
 		})

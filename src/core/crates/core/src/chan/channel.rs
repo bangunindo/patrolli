@@ -906,11 +906,13 @@ impl<T: Topic, M: Message> Channel<T, M> {
                 kind: ChannelKind::Memory,
                 capacity: chan.sender.capacity().unwrap_or_default() as u64,
                 length: chan.sender.len() as u64,
+                held_bytes: None,
             },
             Channel::Disk { chan, .. } => ChannelState {
                 kind: ChannelKind::Disk,
                 capacity: chan.conf.max_disk_size,
                 length: chan.keyspace.disk_space(),
+                held_bytes: Some(chan.writer.held()),
             },
         }
     }
@@ -2296,12 +2298,22 @@ mod tests {
         group.send_to(&topic, batch(1)).unwrap();
         // Read and still held: a lease counts until it is acked.
         let (_, token) = recv_one(&consumer).await.unwrap().into_parts();
+        let held = group.metrics().channels[&topic].queue_length();
+        assert!(held > 0);
         assert!(matches!(
             group.send_to(&topic, batch(1)),
             Err(Error::BufferFull(_))
         ));
         flush(&topic).await;
+        assert_eq!(group.metrics().channels[&topic].queue_length(), held);
         consumer.ack(token);
+        timeout(Duration::from_secs(5), async {
+            while group.metrics().channels[&topic].queue_length() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("acked bytes should leave the queue before compaction");
         send_eventually(&group, &topic).await;
         group.remove(&topic).await.unwrap();
     }

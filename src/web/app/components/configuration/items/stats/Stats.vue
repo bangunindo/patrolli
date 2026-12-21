@@ -40,7 +40,7 @@ const currentItem = computed(() => {
 })
 
 const statsResponse = computed<ItemsStatsResponse | null>(() => {
-	return props.stats ?? (currentItem.value as any)?.stats ?? null
+	return props.stats ?? null
 })
 
 const isWaitingInitialStats = computed(() => {
