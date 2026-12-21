@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
-use crate::handlers::pipelines::authorize_pipeline_write;
 use crate::handlers::pipelines::invitations::PipelineInvitation;
+use crate::handlers::pipelines::{authorize_pipeline_write, lock_pipeline_recipient};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -15,7 +15,6 @@ use patrolli::db::schema::PipelineUserRoles;
 use sea_query::{OnConflict, PostgresQueryBuilder, Query};
 use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
-use tokio_postgres::error::SqlState;
 use uuid::Uuid;
 
 /// Invite a local account as an Editor or Viewer, without replacing an existing invitation.
@@ -44,8 +43,13 @@ pub async fn create_pipeline_invitation(
 ) -> Result<ResponseData<PipelineInvitation>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start transaction")?;
+    let recipient_exists = lock_pipeline_recipient(&tx, invitation.user_id).await?;
     let (pipeline, _) =
         authorize_pipeline_write(&tx, pipeline_id, &actor, Action::PipelinesInvite).await?;
+    if !recipient_exists {
+        return Err(ResponseError::from_status(StatusCode::NOT_FOUND)
+            .with_title("Invitation recipient not found"));
+    }
     if pipeline.owner_user_id == Some(invitation.user_id) {
         return Err(ResponseError::from_status(StatusCode::CONFLICT)
             .with_title("Pipeline owner does not need an invitation"));
@@ -69,17 +73,12 @@ pub async fn create_pipeline_invitation(
                 .to_owned(),
         )
         .build_postgres(PostgresQueryBuilder);
-    let inserted = tx.execute(&sql, &values.as_params()).await;
-    if let Err(error) = &inserted
-        && error.as_db_error().is_some_and(|error| {
-            error.code() == &SqlState::FOREIGN_KEY_VIOLATION
-                && error.constraint() == Some("pipeline_user_roles_user_id_fkey")
-        })
+    if tx
+        .execute(&sql, &values.as_params())
+        .await
+        .ctx("insert pipeline invitation")?
+        == 0
     {
-        return Err(ResponseError::from_status(StatusCode::NOT_FOUND)
-            .with_title("Invitation recipient not found"));
-    }
-    if inserted.ctx("insert pipeline invitation")? == 0 {
         return Err(ResponseError::from_status(StatusCode::CONFLICT)
             .with_title("Invitation already exists"));
     }

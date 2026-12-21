@@ -4041,6 +4041,90 @@
         ]
       }
     },
+    "/api/v1/pipelines/{pipeline_id}/owner": {
+      "put": {
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "Transfer a pipeline to a local account or assign a new owner to an unowned pipeline.",
+        "operationId": "transfer_pipeline_ownership",
+        "parameters": [
+          {
+            "name": "pipeline_id",
+            "in": "path",
+            "description": "Pipeline UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferPipelineOwnershipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Pipeline owner set"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Transferring ownership is not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pipeline or new owner not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid ownership transfer request"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/processor_builder/graph": {
       "get": {
         "tags": [
@@ -17132,6 +17216,19 @@
             "description": "Unchanged by a refresh; reuse it until it expires."
           }
         }
+      },
+      "TransferPipelineOwnershipRequest": {
+        "type": "object",
+        "required": [
+          "owner_user_id"
+        ],
+        "properties": {
+          "owner_user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "Transform": {
         "oneOf": [

@@ -31,9 +31,11 @@ Read this before changing authentication, permissions, user management, or pipel
 - Creating a pipeline requires `pipelines:create`. Existing pipeline writes check the required action after locking the pipeline and reading the caller's invitation. Metadata updates also check `pipelines:operate` for status changes and `pipelines:manage_hosts_sinks` for changes to the available hosts or sinks. Create and update ignore the legacy `visibility` field. Pipeline responses keep it for compatibility and always report `0` (private).
 - `pipelines:invite` allows adding an Editor or Viewer invitation. Duplicate invites do not overwrite existing roles. Changing or revoking an invitation requires `pipelines:manage_invitations`. Disabled recipients remain disabled. Invitation writes take the same pipeline row lock as edits.
 
+- Owners and callers with `pipelines:transfer_ownership` for all pipelines can transfer ownership to a local account. The same endpoint recovers an unowned pipeline. The new owner no longer needs an invitation, and the previous owner gets none automatically. Other invitations and the pipeline's running state are unchanged. A disabled recipient stays disabled.
+
 ## Policy not yet enforced by the API
 
-- Ownership transfer, pipeline-owned resource checks, and capture and preview authorization still need API enforcement.
+- Pipeline-owned resource checks and capture and preview authorization still need API enforcement.
 - Role-definition management is separate from account role assignment. The action registry and policy checks exist, but role-definition management endpoints do not. Backend UI capability responses are also deferred. Derive any future capability responses from existing grants and safeguards; do not store menu permissions.
 
 ## Verification

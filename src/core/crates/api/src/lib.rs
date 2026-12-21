@@ -474,6 +474,12 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
             pipelines::update_pipeline_node,
         )
         .route(
+            MethodFilter::PUT,
+            "/api/v1/pipelines/{pipeline_id}/owner",
+            ResourceScoped,
+            pipelines::transfer_pipeline_ownership,
+        )
+        .route(
             MethodFilter::POST,
             "/api/v1/pipelines/{pipeline_id}/invitations",
             ResourceScoped,

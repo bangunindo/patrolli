@@ -12,6 +12,7 @@ mod invitations;
 pub mod list_pipelines;
 pub mod preview_pipeline_node;
 mod runtime;
+mod transfer_pipeline_ownership;
 pub mod update_pipeline;
 pub mod update_pipeline_graph;
 pub mod update_pipeline_node;
@@ -25,6 +26,7 @@ pub use invitations::{
     create_pipeline_invitation, delete_pipeline_invitation, update_pipeline_invitation,
 };
 pub use list_pipelines::{PipelineOrderBy, list_pipelines};
+pub use transfer_pipeline_ownership::transfer_pipeline_ownership;
 pub use update_pipeline::update_pipeline;
 pub use update_pipeline_graph::update_pipeline_graph;
 pub use update_pipeline_node::update_pipeline_node;
@@ -38,7 +40,7 @@ use deadpool_postgres::GenericClient;
 use patrolli::authz::{Action, Actor, PipelineAccess, PipelineRole, Resource};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{
-    AdmStatus, PipelineCanvases, PipelineHosts, PipelineSinks, PipelineUserRoles, Pipelines,
+    AdmStatus, PipelineCanvases, PipelineHosts, PipelineSinks, PipelineUserRoles, Pipelines, Users,
     Visibility,
 };
 use sea_query::{
@@ -75,6 +77,7 @@ const PIPELINE_COLUMNS: [Pipelines; 6] = [
         invitations::create_pipeline_invitation::create_pipeline_invitation,
         invitations::update_pipeline_invitation::update_pipeline_invitation,
         invitations::delete_pipeline_invitation::delete_pipeline_invitation,
+        transfer_pipeline_ownership::transfer_pipeline_ownership,
     ),
     components(schemas(
         PipelineOrderBy,
@@ -186,6 +189,24 @@ async fn find_viewable_pipeline(
     actor: &Actor,
 ) -> Result<ManagedPipeline, ResponseError> {
     query_pipeline(client, pipeline_id, viewable_pipelines(actor), false).await
+}
+
+async fn lock_pipeline_recipient(
+    tx: &deadpool_postgres::Transaction<'_>,
+    user_id: Uuid,
+) -> Result<bool, ResponseError> {
+    // Account deletion locks the user before touching their pipelines. Use the same order.
+    let (sql, values) = DbQuery::select()
+        .column(Users::UserId)
+        .from(Users::Table)
+        .and_where(Expr::col(Users::UserId).eq(user_id))
+        .lock(LockType::KeyShare)
+        .build_postgres(PostgresQueryBuilder);
+    Ok(tx
+        .query_opt(&sql, &values.as_params())
+        .await
+        .ctx("lock pipeline recipient")?
+        .is_some())
 }
 
 async fn authorize_pipeline_write(

@@ -25,6 +25,15 @@ async fn delete(h: &Harness, user: &TestUser, id: &str) -> (StatusCode, Value) {
     send(h.request(Method::DELETE, &format!("{PATH}/{id}"), user)).await
 }
 
+async fn transfer_owner(h: &Harness, user: &TestUser, id: &str, recipient: Uuid) -> StatusCode {
+    send(
+        h.request(Method::PUT, &format!("{PATH}/{id}/owner"), user)
+            .json(&json!({"owner_user_id": recipient})),
+    )
+    .await
+    .0
+}
+
 async fn list(h: &Harness, user: &TestUser, query: &str) -> Value {
     let (status, body) = send(h.request(Method::GET, &format!("{PATH}?{query}"), user)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -458,6 +467,90 @@ async fn unowned_pipeline_is_hidden_from_uninvited_readers() {
     assert_eq!(list(&h, &admin, "").await["pipelines"][0]["visibility"], 0);
     assert_eq!(delete(&h, &bob, id).await.0, StatusCode::NOT_FOUND);
     assert_eq!(delete(&h, &admin, id).await.0, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn transfer_replaces_the_owner_and_preserves_other_invitations() {
+    let h = Harness::start().await;
+    let owner = h.user_with_role("owner", "operator").await;
+    let editor = h.user("editor").await;
+    let viewer = h.user("viewer").await;
+    let outsider = h.user("outsider").await;
+    let pipe = create(&h, &owner, json!({"name": "transfer", "adm_status": 0})).await;
+    let id = pipe["pipeline_id"].as_str().unwrap();
+    invite(&h, &pipe, &editor, "editor").await;
+    invite(&h, &pipe, &viewer, "viewer").await;
+
+    assert_eq!(
+        transfer_owner(&h, &editor, id, outsider.user_id).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        transfer_owner(&h, &outsider, id, outsider.user_id).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        transfer_owner(&h, &owner, id, Uuid::now_v7()).await,
+        StatusCode::NOT_FOUND
+    );
+    let (first, second) = tokio::join!(
+        transfer_owner(&h, &owner, id, editor.user_id),
+        transfer_owner(&h, &owner, id, editor.user_id),
+    );
+    let mut statuses = [first, second];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::NO_CONTENT, StatusCode::NOT_FOUND]);
+
+    let (status, body) = get(&h, &editor, id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["owner_user_id"], json!(editor.user_id));
+    assert_eq!(body["data"]["adm_status"], pipe["adm_status"]);
+    assert_eq!(get(&h, &owner, id).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&h, &viewer, id).await.0, StatusCode::OK);
+
+    assert_eq!(
+        transfer_owner(&h, &editor, id, outsider.user_id).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(get(&h, &editor, id).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&h, &viewer, id).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn admin_can_recover_an_unowned_pipeline_for_a_disabled_user() {
+    let h = Harness::start().await;
+    let owner = h.user_with_role("owner", "operator").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let disabled = h.user("disabled").await;
+    let pipe = create(&h, &owner, json!({"name": "recover"})).await;
+    let id = pipe["pipeline_id"].as_str().unwrap();
+    sql(
+        &h,
+        &format!(
+            "UPDATE users SET adm_status = 0 WHERE user_id = '{}'",
+            disabled.user_id
+        ),
+    )
+    .await;
+    assert_eq!(
+        send(h.request(
+            Method::DELETE,
+            &format!("/api/v1/users/{}", owner.user_id),
+            &admin
+        ))
+        .await
+        .0,
+        StatusCode::NO_CONTENT,
+    );
+    assert_eq!(
+        transfer_owner(&h, &admin, id, disabled.user_id).await,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = get(&h, &admin, id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["owner_user_id"], json!(disabled.user_id));
+    assert_eq!(body["data"]["adm_status"], pipe["adm_status"]);
+    assert_eq!(get(&h, &disabled, id).await.0, StatusCode::FORBIDDEN);
 }
 
 /// A deleted host or sink drops out of the pipeline's host_ids / sink_ids.
