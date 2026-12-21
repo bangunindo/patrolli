@@ -36,7 +36,8 @@ Read this before changing authentication, permissions, user management, or pipel
 
 ## Policy not yet enforced by the API
 
-- Pipeline-owned resource checks and capture and preview authorization still need API enforcement.
+- The processor-group preview WebSocket requires `pipelines:capture`. Running an unsaved draft also requires `pipelines:edit` and `pipelines:preview_draft`. The server rechecks access and token expiry after capture setup or resume, before sending samples. Once connected, it keeps checking while the session is open. If access is lost, the API closes the session and stops starting new records. A processor chain already running for a record can finish, but the API discards its result.
+- Direct processor capture and other pipeline-owned resource checks still need API enforcement.
 - Role-definition management is separate from account role assignment. The action registry and policy checks exist, but role-definition management endpoints do not. Backend UI capability responses are also deferred. Derive any future capability responses from existing grants and safeguards; do not store menu permissions.
 
 ## Verification

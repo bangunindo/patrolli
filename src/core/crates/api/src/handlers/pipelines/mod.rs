@@ -233,17 +233,29 @@ async fn authorize_pipeline_actions(
     actions: &[Action],
 ) -> Result<(ManagedPipeline, Resource<'static>), ResponseError> {
     let pipeline = query_pipeline(tx, pipeline_id, Cond::all(), true).await?;
-    // Read invitations after any wait for the parent lock.
+    let resource = Resource::Pipeline(pipeline_access(tx, &pipeline, actor).await?);
+    for &action in actions {
+        require_pipeline_action(actor, action, pipeline_id, resource)?;
+    }
+    Ok((pipeline, resource))
+}
+
+async fn pipeline_access(
+    client: &impl GenericClient,
+    pipeline: &ManagedPipeline,
+    actor: &Actor,
+) -> Result<PipelineAccess, ResponseError> {
+    // For writes the caller reads invitations after taking the parent lock.
     let invitation = if pipeline.owner_user_id == Some(actor.user_id()) {
         None
     } else {
         let (sql, values) = DbQuery::select()
             .column(PipelineUserRoles::Role)
             .from(PipelineUserRoles::Table)
-            .and_where(Expr::col(PipelineUserRoles::PipelineId).eq(pipeline_id))
+            .and_where(Expr::col(PipelineUserRoles::PipelineId).eq(pipeline.pipeline_id))
             .and_where(Expr::col(PipelineUserRoles::UserId).eq(actor.user_id()))
             .build_postgres(PostgresQueryBuilder);
-        let row = tx
+        let row = client
             .query_opt(sql.as_str(), &values.as_params())
             .await
             .ctx("query pipeline invitation")?;
@@ -251,37 +263,25 @@ async fn authorize_pipeline_actions(
             .transpose()
             .ctx("read pipeline invitation")?
     };
-    let resource = Resource::Pipeline(PipelineAccess {
+    Ok(PipelineAccess {
         owner_user_id: pipeline.owner_user_id,
         invitation,
-    });
-    for &action in actions {
-        if let Err(denied) = require(actor, action, resource) {
-            return Err(if actor.allows(Action::PipelinesView, resource) {
-                denied
-            } else {
-                not_found(pipeline_id)
-            });
-        }
-    }
-    Ok((pipeline, resource))
+    })
 }
 
-fn visible_to(user_id: Uuid) -> Cond {
-    Cond::any()
-        .add(Expr::col(Pipelines::Visibility).eq(Visibility::Public as i16))
-        .add(Expr::col(Pipelines::OwnerUserId).eq(user_id))
-}
-
-/// Loads a pipeline `user_id` can see, optionally locking its row until the
-/// transaction ends.
-async fn find_pipeline(
-    client: &impl GenericClient,
+fn require_pipeline_action(
+    actor: &Actor,
+    action: Action,
     pipeline_id: Uuid,
-    user_id: Uuid,
-    lock: bool,
-) -> Result<ManagedPipeline, ResponseError> {
-    query_pipeline(client, pipeline_id, visible_to(user_id), lock).await
+    resource: Resource<'_>,
+) -> Result<(), ResponseError> {
+    require(actor, action, resource).map_err(|denied| {
+        if actor.allows(Action::PipelinesView, resource) {
+            denied
+        } else {
+            not_found(pipeline_id)
+        }
+    })
 }
 
 async fn query_pipeline(

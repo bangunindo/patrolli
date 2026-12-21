@@ -4,9 +4,14 @@
 
 mod setup;
 
+use futures_util::{SinkExt, StreamExt};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use setup::api::{Harness, TestUser, send};
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::{
+    Error as WsError, Message as WsMessage, client::IntoClientRequest,
+};
 use uuid::Uuid;
 
 const PATH: &str = "/api/v1/pipelines";
@@ -1184,6 +1189,129 @@ fn node(node_id: Uuid, kind: &str, x: i32, y: i32) -> Value {
 
 fn rel(from: Uuid, to: Uuid) -> Value {
     json!({ "from_node_id": from, "to_node_id": to })
+}
+
+#[tokio::test]
+async fn processor_group_preview_checks_pipeline_access_and_closes_after_revocation() {
+    use patrolli::config::processor::{Config, Processor};
+    use std::time::Duration;
+
+    let h = Harness::start().await;
+    let owner = h.user_with_role("owner", "operator").await;
+    let editor = h.user("editor").await;
+    let viewer = h.user("viewer").await;
+    let outsider = h.user("outsider").await;
+    let pipeline = create(&h, &owner, json!({"name": "preview"})).await;
+    let group = Uuid::now_v7();
+    let (status, body) = put_graph(
+        &h,
+        &owner,
+        &graph_path(&pipeline),
+        json!({
+            "last_updated": pipeline["canvases"][0]["last_updated"],
+            "graph": {"nodes": [node(group, "processor_group", 0, 0)], "relations": []}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tap = uuids(
+        &h,
+        "SELECT input_processor_id FROM pipeline_node_processor_groups",
+    )
+    .await[0];
+    {
+        let mut cache = h.cache.processor.write();
+        cache.as_mut().unwrap().insert_processor(Processor {
+            id: tap,
+            name: "tap".into(),
+            config: Config::Null,
+            inputs: vec![],
+        });
+        h.cache.processor.compile(cache).unwrap();
+    }
+    invite(&h, &pipeline, &viewer, "viewer").await;
+    invite(&h, &pipeline, &editor, "editor").await;
+    let pipeline_id = pipeline["pipeline_id"].as_str().unwrap();
+    let canvas_id = pipeline["canvases"][0]["canvas_id"].as_str().unwrap();
+    let path = format!("/ws/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{group}/preview");
+    let connect = |user| {
+        let request = h.request(Method::GET, &path, user).build().unwrap();
+        let url = request.url().as_str().replacen("http://", "ws://", 1);
+        let mut ws = url.into_client_request().unwrap();
+        ws.headers_mut()
+            .insert("authorization", request.headers()["authorization"].clone());
+        connect_async(ws)
+    };
+    match connect(&outsider).await.unwrap_err() {
+        WsError::Http(response) => assert_eq!(response.status().as_u16(), 404),
+        err => panic!("unexpected WebSocket response: {err}"),
+    }
+    let (mut viewer_socket, _) = connect(&viewer).await.unwrap();
+    let (mut editor_socket, _) = connect(&editor).await.unwrap();
+    viewer_socket
+        .send(WsMessage::Text(
+            r#"{"type":"draft","processors":42}"#.into(),
+        ))
+        .await
+        .unwrap();
+    editor_socket
+        .send(WsMessage::Text(
+            r#"{"type":"draft","id":2,"processors":[]}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let viewer_reply = next_preview_message(&mut viewer_socket).await;
+    assert_eq!(
+        viewer_reply,
+        json!({"type": "error", "detail": "Draft preview is not permitted"})
+    );
+    assert_eq!(
+        next_preview_message(&mut editor_socket).await,
+        json!({"type":"reset","draft_id":2})
+    );
+    let (status, body) = send(
+        h.request(
+            Method::PATCH,
+            &format!("{PATH}/{pipeline_id}/invitations"),
+            &owner,
+        )
+        .json(&json!({"update": [{"user_id": editor.user_id, "role": "viewer"}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    tokio::time::timeout(Duration::from_secs(7), async {
+        loop {
+            match editor_socket.next().await {
+                Some(Ok(WsMessage::Ping(_))) => {}
+                None | Some(Ok(WsMessage::Close(_))) | Some(Err(WsError::Protocol(_))) => break,
+                other => panic!("unexpected preview message: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("draft socket should close after role downgrade");
+    assert!(
+        connect(&editor).await.is_ok(),
+        "former editor can reconnect for saved preview"
+    );
+}
+
+async fn next_preview_message(
+    socket: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+) -> Value {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match socket.next().await.unwrap().unwrap() {
+                WsMessage::Ping(_) => {}
+                WsMessage::Text(text) => return serde_json::from_str(&text).unwrap(),
+                other => panic!("unexpected preview message: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("preview response")
 }
 
 /// The node as GET returns it while it is still empty.
