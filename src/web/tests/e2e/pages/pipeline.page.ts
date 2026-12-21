@@ -19,8 +19,6 @@ export class PipelinePage extends BasePage {
 	readonly formTitle: Locator
 	readonly formClusterInput: Locator
 	readonly formNameInput: Locator
-	readonly formAccessPublicRadio: Locator
-	readonly formAccessPrivateRadio: Locator
 	readonly buttonSelectHosts: Locator
 	readonly hostSelectorPopover: Locator
 	readonly buttonSelectAllHosts: Locator
@@ -62,16 +60,6 @@ export class PipelinePage extends BasePage {
 		})
 		this.formClusterInput = this.modalDialog.locator('.app-input-cluster [tabindex="0"]')
 		this.formNameInput = this.modalDialog.getByPlaceholder(/enter pipeline name/i)
-		this.formAccessPublicRadio = this.modalDialog
-			.locator('div.cursor-pointer')
-			.filter({ hasText: /^public/i })
-			.or(this.modalDialog.getByText('Public', { exact: true }))
-			.first()
-		this.formAccessPrivateRadio = this.modalDialog
-			.locator('div.cursor-pointer')
-			.filter({ hasText: /^private/i })
-			.or(this.modalDialog.getByText('Private', { exact: true }))
-			.first()
 		this.buttonSelectHosts = this.modalDialog.getByRole('button', { name: /select hosts/i })
 		this.hostSelectorPopover = this.modalDialog
 			.locator('div')
@@ -167,18 +155,8 @@ export class PipelinePage extends BasePage {
 		await item.click()
 	}
 
-	async fillCreatePipeline(data: {
-		name: string
-		access?: 'public' | 'private'
-		hostName?: string
-	}): Promise<void> {
+	async fillCreatePipeline(data: { name: string; hostName?: string }): Promise<void> {
 		await this.formNameInput.fill(data.name)
-
-		if (data.access === 'private') {
-			await this.formAccessPrivateRadio.click()
-		} else if (data.access === 'public') {
-			await this.formAccessPublicRadio.click()
-		}
 
 		// Select Hosts
 		const selectorItems = this.modalDialog.locator('.h-\\[220px\\] .cursor-pointer')

@@ -13,6 +13,7 @@ import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
 import AppModalBulkStatus, { type IBulkStatusOption } from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
+import { Badge as UiBadge } from '@/components/ui/badge'
 import PipelineAccessModal from '@/components/pipeline/access/PipelineAccessModal.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
@@ -415,18 +416,20 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 
 			<!-- Col: Access Badge (Figma Colors) -->
 			<template #col.access="prop">
-				<span
-					v-if="prop.data.access === 'public'"
-					class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-accent text-accent-foreground border border-primary/20"
+				<UiBadge
+					v-if="(prop.data.memberCount ?? 0) > 0"
+					variant="outline"
+					class="rounded-full font-medium bg-accent text-accent-foreground border-primary/20"
 				>
-					Public
-				</span>
-				<span
+					Shared · {{ prop.data.memberCount }}
+				</UiBadge>
+				<UiBadge
 					v-else
-					class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#EEF2FF] text-[#4F46E5] dark:bg-indigo-950/60 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-800/60"
+					variant="outline"
+					class="rounded-full font-medium bg-[#EEF2FF] text-[#4F46E5] dark:bg-indigo-950/60 dark:text-indigo-400 border-indigo-200/60 dark:border-indigo-800/60"
 				>
-					Private
-				</span>
+					{{ prop.data.memberCount === 0 ? 'Only you' : 'Private' }}
+				</UiBadge>
 			</template>
 
 			<!-- Col: Assigned Resources (Figma Design) -->

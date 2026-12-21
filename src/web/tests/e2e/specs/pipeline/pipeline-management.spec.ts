@@ -73,7 +73,6 @@ test.describe('Pipeline Management Feature', () => {
 
 				await pipelinePage.fillCreatePipeline({
 					name: pipelineName,
-					access: 'public',
 					hostName: seedHostName
 				})
 
@@ -92,7 +91,7 @@ test.describe('Pipeline Management Feature', () => {
 				await pipelinePage.searchPipeline(pipelineName)
 				const pipelineRow = pipelinePage.getPipelineRow(pipelineName)
 				await expect(pipelineRow).toBeVisible()
-				await expect(pipelineRow.getByText('Public', { exact: true })).toBeVisible()
+				await expect(pipelineRow.getByText('Private', { exact: true })).toBeVisible()
 
 				// 3. Edit Metadata
 				const detailPromise = pipelinePage.page
@@ -109,7 +108,6 @@ test.describe('Pipeline Management Feature', () => {
 				await expect(pipelinePage.modalDialog).toBeVisible()
 
 				await pipelinePage.formNameInput.fill(editedName)
-				await pipelinePage.formAccessPrivateRadio.click()
 
 				const updatePromise = pipelinePage.page.waitForResponse(
 					(res) =>
