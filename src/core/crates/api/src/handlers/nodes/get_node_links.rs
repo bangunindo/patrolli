@@ -55,8 +55,8 @@ pub async fn get_node_links(
     let rows = client.query(
         "SELECT  src_node_id, dst_node_id, dst_address, status, reason, peer_version, state_since, src.name as src_node_name, dst.name as dst_node_name \
          FROM cluster_node_links
-         LEFT JOIN cluster_nodes as src on src.node_id = src_node_id
-         LEFT JOIN cluster_nodes as dst on dst.node_id = dst_node_id
+         INNER JOIN cluster_nodes as src on src.node_id = src_node_id
+         INNER JOIN cluster_nodes as dst on dst.node_id = dst_node_id
          WHERE src_node_id = $1 ORDER BY dst_node_id",
         &[&id],
     ).await.ctx("query node links")?;

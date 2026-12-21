@@ -84,13 +84,13 @@ fn bind(cfg: &Inspect) -> Result<Socket> {
             m.file_type().is_socket() && m.uid() == uid,
             "refusing to replace unrelated socket path"
         );
-        let probe = rustix::net::socket_with(
+        let probe = rustix::net::socket(
             rustix::net::AddressFamily::UNIX,
             rustix::net::SocketType::STREAM,
-            rustix::net::SocketFlags::NONBLOCK,
             None,
         )?;
         // Use a nonblocking probe: a full backlog must not stall daemon startup.
+        rustix::fs::fcntl_setfl(&probe, rustix::fs::fcntl_getfl(&probe)? | OFlags::NONBLOCK)?;
         let fd = rustix::net::SocketAddrUnix::new(path)?;
         ensure!(
             rustix::net::connect(&probe, &fd) == Err(rustix::io::Errno::CONNREFUSED),
