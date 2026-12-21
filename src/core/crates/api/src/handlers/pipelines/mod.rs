@@ -8,6 +8,7 @@ pub mod get_pipeline;
 pub mod get_pipeline_graph;
 pub mod get_pipeline_node;
 mod graph;
+mod invitations;
 pub mod list_pipelines;
 pub mod preview_pipeline_node;
 mod runtime;
@@ -20,6 +21,9 @@ pub use delete_pipeline::delete_pipeline;
 pub use get_pipeline::get_pipeline;
 pub use get_pipeline_graph::get_pipeline_graph;
 pub use get_pipeline_node::get_pipeline_node;
+pub use invitations::{
+    create_pipeline_invitation, delete_pipeline_invitation, update_pipeline_invitation,
+};
 pub use list_pipelines::{PipelineOrderBy, list_pipelines};
 pub use update_pipeline::update_pipeline;
 pub use update_pipeline_graph::update_pipeline_graph;
@@ -68,6 +72,9 @@ const PIPELINE_COLUMNS: [Pipelines; 6] = [
         update_pipeline_graph::update_pipeline_graph,
         get_pipeline_node::get_pipeline_node,
         update_pipeline_node::update_pipeline_node,
+        invitations::create_pipeline_invitation::create_pipeline_invitation,
+        invitations::update_pipeline_invitation::update_pipeline_invitation,
+        invitations::delete_pipeline_invitation::delete_pipeline_invitation,
     ),
     components(schemas(
         PipelineOrderBy,

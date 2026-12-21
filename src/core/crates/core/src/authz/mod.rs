@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use permissions::TargetKind;
 use scope::ResolvedScope;
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -99,11 +100,20 @@ impl Role {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PipelineRole {
     Editor,
     Viewer,
+}
+
+impl PipelineRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Editor => "editor",
+            Self::Viewer => "viewer",
+        }
+    }
 }
 
 /// The invitation, if present, must belong to this caller on this pipeline.

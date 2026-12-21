@@ -260,6 +260,120 @@ async fn invite(h: &Harness, pipeline: &Value, user: &TestUser, role: &str) {
 }
 
 #[tokio::test]
+async fn pipeline_invitation_permissions_and_lifecycle() {
+    let h = Harness::start().await;
+    let owner = h.user_with_role("owner", "operator").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let editor = h.user("editor").await;
+    let viewer = h.user("viewer").await;
+    let disabled = h.user("disabled").await;
+    sql(
+        &h,
+        &format!(
+            "UPDATE users SET adm_status = 0 WHERE user_id = '{}'",
+            disabled.user_id
+        ),
+    )
+    .await;
+    let pipe = create(&h, &owner, json!({"name": "private"})).await;
+    let id = pipe["pipeline_id"].as_str().unwrap();
+    let collection = format!("{PATH}/{id}/invitations");
+    let invite_user = |caller, user_id, role| {
+        send(
+            h.request(Method::POST, &collection, caller)
+                .json(&json!({"user_id": user_id, "role": role})),
+        )
+    };
+
+    assert_eq!(
+        invite_user(&editor, viewer.user_id, "viewer").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        invite_user(&owner, Uuid::now_v7(), "viewer").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        invite_user(&owner, viewer.user_id, "owner").await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        invite_user(&owner, owner.user_id, "viewer").await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        invite_user(&owner, editor.user_id, "editor").await.0,
+        StatusCode::CREATED
+    );
+
+    let (first, second) = tokio::join!(
+        invite_user(&editor, viewer.user_id, "viewer"),
+        invite_user(&editor, viewer.user_id, "viewer")
+    );
+    let mut statuses = [first.0, second.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    assert_eq!(get(&h, &viewer, id).await.0, StatusCode::OK);
+    assert_eq!(
+        invite_user(&viewer, disabled.user_id, "viewer").await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        invite_user(&editor, disabled.user_id, "editor").await.0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        count(
+            &h,
+            &format!(
+                "SELECT count(*) FROM users WHERE user_id = '{}' AND adm_status = 0",
+                disabled.user_id
+            )
+        )
+        .await,
+        1
+    );
+
+    let target = format!("{collection}/{}", viewer.user_id);
+    let change = |caller| {
+        send(
+            h.request(Method::PUT, &target, caller)
+                .json(&json!({"role": "editor"})),
+        )
+    };
+    assert_eq!(
+        invite_user(&editor, viewer.user_id, "editor").await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(change(&editor).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        send(h.request(Method::DELETE, &target, &editor)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        invite_user(&viewer, viewer.user_id, "editor").await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    let (status, body) = change(&admin).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["data"],
+        json!({"user_id": viewer.user_id, "role": "editor"})
+    );
+    assert_eq!(
+        invite_user(&viewer, disabled.user_id, "viewer").await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        send(h.request(Method::DELETE, &target, &owner)).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(get(&h, &viewer, id).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(change(&admin).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn pipeline_details_require_ownership_an_invitation_or_view_all() {
     let h = Harness::start().await;
     let alice = h.user_with_role("alice", "operator").await;

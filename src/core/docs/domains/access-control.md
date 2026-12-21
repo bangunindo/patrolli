@@ -25,11 +25,15 @@ Read this before changing authentication, permissions, user management, or pipel
 - Use the removal lock for operations that may delete, disable or demote the last recovery account. Only **enabled builtin Superadmins with a local password** count. Check authorization, enforce `protect_last_enabled_superadmin` and write in the same transaction.
 - [V7](../../crates/core/migrations/V7__bootstrap_state.sql) records bootstrap state in `configs`. A completed bootstrap must not run again if a user disappears. [Startup](../../crates/core/src/db/mod.rs) creates the first account as builtin Superadmin when bootstrap is pending and credentials are supplied. V8 assigns existing users Superadmin without changing their enabled status. Ordinary user creation defaults to Member. Preserve builtin role identities and the database guards for Superadmin's definition, grants, and level ordering.
 
-## Policy not yet enforced by the API
+## Pipeline access
 
 - Pipeline list, detail, canvas graph, and node reads require ownership, an Editor or Viewer invitation, or `pipelines:view` for all pipelines. The legacy visibility flag does not grant access on these routes. Lists filter access before counting and paging.
 - Creating a pipeline requires `pipelines:create`. Existing pipeline writes check the required action after locking the pipeline and reading the caller's invitation. Metadata updates also check `pipelines:operate` for status changes and `pipelines:manage_hosts_sinks` for changes to the available hosts or sinks. Create and update ignore the legacy `visibility` field. Pipeline responses keep it for compatibility and always report `0` (private).
-- Invitation management, ownership transfer, pipeline-owned resource checks, and capture and preview authorization still need API enforcement.
+- `pipelines:invite` allows adding an Editor or Viewer invitation. Duplicate invites do not overwrite existing roles. Changing or revoking an invitation requires `pipelines:manage_invitations`. Disabled recipients remain disabled. Invitation writes take the same pipeline row lock as edits.
+
+## Policy not yet enforced by the API
+
+- Ownership transfer, pipeline-owned resource checks, and capture and preview authorization still need API enforcement.
 - Role-definition management is separate from account role assignment. The action registry and policy checks exist, but role-definition management endpoints do not. Backend UI capability responses are also deferred. Derive any future capability responses from existing grants and safeguards; do not store menu permissions.
 
 ## Verification
