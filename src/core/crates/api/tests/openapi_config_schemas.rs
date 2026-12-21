@@ -34,6 +34,8 @@ fn openapi_exposes_outgoing_node_links() {
         "src_node_id",
         "dst_node_id",
         "dst_address",
+        "src_node_name",
+        "dst_node_name",
         "status",
         "reason",
         "peer_version",

@@ -12263,7 +12263,9 @@
           "dst_node_id",
           "dst_address",
           "status",
-          "state_since"
+          "state_since",
+          "dst_node_name",
+          "src_node_name"
         ],
         "properties": {
           "dst_address": {
@@ -12272,6 +12274,9 @@
           "dst_node_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "dst_node_name": {
+            "type": "string"
           },
           "peer_version": {
             "type": [
@@ -12288,6 +12293,9 @@
           "src_node_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "src_node_name": {
+            "type": "string"
           },
           "state_since": {
             "type": "string",
@@ -15783,7 +15791,9 @@
                 "dst_node_id",
                 "dst_address",
                 "status",
-                "state_since"
+                "state_since",
+                "dst_node_name",
+                "src_node_name"
               ],
               "properties": {
                 "dst_address": {
@@ -15792,6 +15802,9 @@
                 "dst_node_id": {
                   "type": "string",
                   "format": "uuid"
+                },
+                "dst_node_name": {
+                  "type": "string"
                 },
                 "peer_version": {
                   "type": [
@@ -15808,6 +15821,9 @@
                 "src_node_id": {
                   "type": "string",
                   "format": "uuid"
+                },
+                "src_node_name": {
+                  "type": "string"
                 },
                 "state_since": {
                   "type": "string",
