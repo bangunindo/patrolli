@@ -17,34 +17,35 @@ import ModalItemsForm from '@/components/configuration/items/ModalForm.vue'
 import ModalItemsTemplateForm from '@/components/configuration/items/ModalFormTemplate.vue'
 
 import appHelper from '@/app/helpers/app.helper'
+import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import {
 	areStringArraysEqual,
 	countActiveSidebarFilters,
 	normalizeStringArray
 } from '@/app/helpers/filter.helper'
-import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import { getItemExecuteDisabledReason } from '@/app/helpers/item.helper'
 import { formatSchedule } from '@/app/helpers/schedule.helper'
 import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
 import AppModalBulkStatus, { type IBulkStatusOption } from '@/components/app/AppModalBulkStatus.vue'
+import IpStatsModal from '@/components/configuration/items/IpStatsModal.vue'
 import ModalDetail from '@/components/configuration/items/ModalDetail.vue'
-import { useConfirm } from '@/composables/useConfirm'
-import { useFilterSidebar } from '@/composables/useFilterSidebar'
-import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import {
 	Tooltip as UiTooltip,
 	TooltipContent as UiTooltipContent,
 	TooltipProvider as UiTooltipProvider,
 	TooltipTrigger as UiTooltipTrigger
 } from '@/components/ui/tooltip'
+import { useConfirm } from '@/composables/useConfirm'
+import { useFilterSidebar } from '@/composables/useFilterSidebar'
+import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import itemsConstant, {
 	ITEM_HEALTH_FILTER_STATES,
 	STATE_META_MAP,
 	type ItemHealthFilterState
 } from '@@/shared/constants/items.constant'
-import { FormMode } from '@@/shared/types/app.type'
 import type { StatsSnapshot } from '@@/shared/generated/patrolliAPI.schemas.type'
+import { FormMode } from '@@/shared/types/app.type'
 import type { ItemStatsConnectionState, ItemStatsEntry } from '@@/shared/types/item-stats-ws.type'
 import { ItemType, type IItem, type IItems } from '@@/shared/types/item.type'
 import type { ITemplate } from '@@/shared/types/template.type'
@@ -853,6 +854,19 @@ itemsStore.$onAction((context) => {
 										<UiIcon name="chart-line" size="16px" />
 										<span>View Stats</span>
 									</UiDropdownMenuItem>
+									<UiDropdownMenuItem
+										class="cursor-pointer gap-2"
+										v-show="prop.data.type === 'listener'"
+										@click="
+											itemsStore.toggleItemIpStatsModal(
+												prop.data.item_id,
+												getClusterUrls()
+											)
+										"
+									>
+										<UiIcon name="ip-network-outline" size="16px" />
+										<span>Ip Stats</span>
+									</UiDropdownMenuItem>
 									<UiTooltipProvider
 										v-if="getItemExecuteDisabledReason(prop.data)"
 										:delay-duration="200"
@@ -938,6 +952,12 @@ itemsStore.$onAction((context) => {
 		:prevent-close="itemsStore.executeModalShow"
 		@dismiss="toggleModalDetail(null)"
 		@execute="itemsStore.openExecuteModal($event)"
+	/>
+
+	<IpStatsModal
+		v-if="itemsStore.itemIpStatsModalShow && itemsStore.selectedItemId"
+		:showModal="itemsStore.itemIpStatsModalShow"
+		@update:showModal="itemsStore.toggleItemIpStatsModal(null)"
 	/>
 
 	<AppModalBulkStatus
