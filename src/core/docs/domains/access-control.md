@@ -14,7 +14,8 @@ Read this before changing authentication, permissions, user management, or pipel
 - Register every HTTP route and WebSocket in [`create_router`](../../crates/api/src/lib.rs) with an explicit [`Access`](../../crates/api/src/api_router.rs) policy. Only `Public` skips authentication. `Permission` and `AllOf` check global actions; `ResourceScoped` leaves the target-specific checks to the handler. `Authenticated` alone checks no grants.
 - [Authentication middleware](../../crates/api/src/jwt.rs) validates the token, resolves the current local account, and attaches an `Actor`. The [authorization loader](../../crates/core/src/db/authz.rs) loads current account state and grants in one statement, with optional target and destination roles. Invalid stored definitions fail closed. The actor attached to a request is a snapshot, not a lock on the account's authority.
 - Shared configuration operations use `Resource::Global` with `config:view`, `config:create`, `config:edit`, or `config:delete`. Member can read; Operator, Admin, and Superadmin can also write. Check every effective action for compound operations. Ordinary configuration operations check access at acceptance and may finish after later revocation.
-- Raw processor and sink writes ignore legacy routing fields and preserve existing connections. Pipeline APIs own pipeline wiring. A shared-config check is not a substitute for the pending owning-pipeline check on pipeline-owned resources.
+- Raw processor list and update routes can read and edit any processor, including pipeline-owned ones. That is intentional for now; per-pipeline checks on these routes are deferred. Raw processor and sink writes preserve stored connections; pipeline APIs own pipeline wiring. Hosts, items, and sinks remain shared configuration even when pipelines use them.
+- The raw processor create and delete routes, direct processor capture WebSocket, and aggregate processor builder route are removed. Use the pipeline canvas APIs and processor-group preview for pipeline resources.
 - [Item-stats WebSockets](../../crates/api/src/handlers/items/subscribe_stats.rs) require `config:view` before upgrade and reload current authority before each nonempty stats fetch. Idle sockets do not query the database. A fetch that already passed authorization may finish after revocation; the next denied or failed check closes the socket. Token expiry ends the session independently, even while idle.
 
 ## User management and recovery
@@ -34,10 +35,10 @@ Read this before changing authentication, permissions, user management, or pipel
 
 - Owners and callers with `pipelines:transfer_ownership` for all pipelines can transfer ownership to a local account. The same endpoint recovers an unowned pipeline. The new owner no longer needs an invitation, and the previous owner gets none automatically. Other invitations and the pipeline's running state are unchanged. A disabled recipient stays disabled.
 
+- The processor-group preview WebSocket requires `pipelines:capture`. Running an unsaved draft also requires `pipelines:edit` and `pipelines:preview_draft`. The server rechecks access and token expiry after capture setup or resume, before sending samples. Once connected, it keeps checking while the session is open. If access is lost, the API closes the session and stops starting new records. A processor chain already running for a record can finish, but the API discards its result.
+
 ## Policy not yet enforced by the API
 
-- The processor-group preview WebSocket requires `pipelines:capture`. Running an unsaved draft also requires `pipelines:edit` and `pipelines:preview_draft`. The server rechecks access and token expiry after capture setup or resume, before sending samples. Once connected, it keeps checking while the session is open. If access is lost, the API closes the session and stops starting new records. A processor chain already running for a record can finish, but the API discards its result.
-- Direct processor capture and other pipeline-owned resource checks still need API enforcement.
 - Role-definition management is separate from account role assignment. The action registry and policy checks exist, but role-definition management endpoints do not. Backend UI capability responses are also deferred. Derive any future capability responses from existing grants and safeguards; do not store menu permissions.
 
 ## Verification
