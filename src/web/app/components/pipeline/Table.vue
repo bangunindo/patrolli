@@ -13,6 +13,7 @@ import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
 import AppModalBulkStatus, { type IBulkStatusOption } from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
+import PipelineAccessModal from '@/components/pipeline/access/PipelineAccessModal.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
@@ -243,6 +244,18 @@ pipelineStore.$onAction((context) => {
 	}
 })
 
+const accessModalOpen = ref(false)
+const accessPipeline = ref<IPipelineItem | null>(null)
+
+function openAccessModal(pipeline: IPipelineItem) {
+	accessPipeline.value = pipeline
+	accessModalOpen.value = true
+}
+
+async function onAccessModalClosed(hasChanges: boolean) {
+	if (hasChanges) await pipelineStore.fetchPipelines(getClusterUrls())
+}
+
 async function navigateToBuilder(pipeline?: IPipelineItem) {
 	if (!pipeline?.id) {
 		router.push('/pipeline')
@@ -470,6 +483,14 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 							</UiDropdownMenuItem>
 							<UiDropdownMenuItem
 								class="cursor-pointer gap-2"
+								data-testid="pipeline-action-manage-access"
+								@click="openAccessModal(prop.data)"
+							>
+								<UiIcon name="account-multiple-outline" size="16px" />
+								<span>Manage Access</span>
+							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="cursor-pointer gap-2"
 								@click="
 									promptStatusSingle(
 										prop.data,
@@ -504,6 +525,14 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 				</div>
 			</template>
 		</AppTable>
+
+		<PipelineAccessModal
+			v-model:open="accessModalOpen"
+			:pipeline-id="accessPipeline?.id ?? null"
+			:pipeline-name="accessPipeline?.name"
+			:cluster-url="accessPipeline?.cluster_url"
+			@closed="onAccessModalClosed"
+		/>
 
 		<!-- Confirmation Modal Status (Start / Stop Pipeline) -->
 		<UiDialog v-model:open="showModalStatus">
