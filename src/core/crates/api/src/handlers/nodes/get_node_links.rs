@@ -26,6 +26,8 @@ pub struct NodeLink {
     pub peer_version: Option<String>,
     #[serde(serialize_with = "serialize_utc_as_local")]
     pub state_since: DateTime<Utc>,
+    pub dst_node_name: String,
+    pub src_node_name: String,
 }
 
 /// List the outgoing links last observed by a node.
@@ -51,8 +53,11 @@ pub async fn get_node_links(
 ) -> Result<ResponseData<Vec<NodeLink>>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
     let rows = client.query(
-        "SELECT src_node_id, dst_node_id, dst_address, status, reason, peer_version, state_since \
-         FROM cluster_node_links WHERE src_node_id = $1 ORDER BY dst_node_id",
+        "SELECT  src_node_id, dst_node_id, dst_address, status, reason, peer_version, state_since, src.name as src_node_name, dst.name as dst_node_name \
+         FROM cluster_node_links
+         LEFT JOIN cluster_nodes as src on src.node_id = src_node_id
+         LEFT JOIN cluster_nodes as dst on dst.node_id = dst_node_id
+         WHERE src_node_id = $1 ORDER BY dst_node_id",
         &[&id],
     ).await.ctx("query node links")?;
     let links = rows
@@ -66,6 +71,8 @@ pub async fn get_node_links(
                 reason: row.try_get("reason")?,
                 peer_version: row.try_get("peer_version")?,
                 state_since: row.try_get("state_since")?,
+                dst_node_name: row.try_get("dst_node_name")?,
+                src_node_name: row.try_get("src_node_name")?,
             })
         })
         .collect::<Result<Vec<_>, tokio_postgres::Error>>()
