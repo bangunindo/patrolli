@@ -5,14 +5,14 @@
 use crate::error::ApiResultExt;
 use crate::handlers::pipelines::graph::PipelineGraph;
 use crate::handlers::pipelines::runtime::load_graph;
-use crate::handlers::pipelines::{find_canvas, find_pipeline};
-use crate::jwt::AuthUser;
+use crate::handlers::pipelines::{find_canvas, find_viewable_pipeline};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
+use patrolli::authz::Actor;
 use patrolli::db::models::serialize_utc_as_local;
 use serde::Serialize;
 use std::sync::Arc;
@@ -53,7 +53,7 @@ pub struct GetPipelineGraphResponse {
 )]
 pub async fn get_pipeline_graph(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(actor): Extension<Actor>,
     Path((pipeline_id, canvas_id)): Path<(Uuid, Uuid)>,
 ) -> Result<ResponseData<GetPipelineGraphResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
@@ -67,7 +67,7 @@ pub async fn get_pipeline_graph(
         .ctx("start transaction")?;
 
     // check pipeline is visible and owns the canvas
-    find_pipeline(&tx, pipeline_id, auth_user.user_id, false).await?;
+    find_viewable_pipeline(&tx, pipeline_id, &actor).await?;
     let last_updated = find_canvas(&tx, pipeline_id, canvas_id).await?;
 
     let graph = load_graph(&tx, canvas_id).await.ctx("load graph")?;

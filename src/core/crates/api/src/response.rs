@@ -85,23 +85,6 @@ impl ResponseError {
         }));
         self
     }
-
-    pub fn into_json_value(self) -> serde_json::Value {
-        serde_json::to_value(self).unwrap_or_else(|_| {
-            serde_json::json!({
-                "status_code": 500,
-                "success": false,
-                "error": {
-                    "title": "Internal Server Error",
-                    "detail": "Failed to serialize error response"
-                }
-            })
-        })
-    }
-
-    pub fn into_json_string(self) -> String {
-        self.into_json_value().to_string()
-    }
 }
 
 impl<T> IntoResponse for ResponseData<T>
