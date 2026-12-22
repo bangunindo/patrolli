@@ -13,6 +13,7 @@ import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import AppBulkActionBar from '@/components/app/AppBulkActionBar.vue'
 import AppModalBulkStatus, { type IBulkStatusOption } from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
+import PipelineAccessModal from '@/components/pipeline/access/PipelineAccessModal.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
@@ -145,10 +146,6 @@ const headerTable = [
 		sortable: true
 	},
 	{
-		key: 'access',
-		title: 'Access'
-	},
-	{
 		key: 'assigned_resources',
 		title: 'Assigned Resources'
 	},
@@ -242,6 +239,18 @@ pipelineStore.$onAction((context) => {
 		})
 	}
 })
+
+const accessModalOpen = ref(false)
+const accessPipeline = ref<IPipelineItem | null>(null)
+
+function openAccessModal(pipeline: IPipelineItem) {
+	accessPipeline.value = pipeline
+	accessModalOpen.value = true
+}
+
+async function onAccessModalClosed(hasChanges: boolean) {
+	if (hasChanges) await pipelineStore.fetchPipelines(getClusterUrls())
+}
 
 async function navigateToBuilder(pipeline?: IPipelineItem) {
 	if (!pipeline?.id) {
@@ -400,22 +409,6 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 				</span>
 			</template>
 
-			<!-- Col: Access Badge (Figma Colors) -->
-			<template #col.access="prop">
-				<span
-					v-if="prop.data.access === 'public'"
-					class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-accent text-accent-foreground border border-primary/20"
-				>
-					Public
-				</span>
-				<span
-					v-else
-					class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#EEF2FF] text-[#4F46E5] dark:bg-indigo-950/60 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-800/60"
-				>
-					Private
-				</span>
-			</template>
-
 			<!-- Col: Assigned Resources (Figma Design) -->
 			<template #col.assigned_resources="prop">
 				<span class="text-xs font-medium text-slate-800 dark:text-slate-200">
@@ -470,6 +463,14 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 							</UiDropdownMenuItem>
 							<UiDropdownMenuItem
 								class="cursor-pointer gap-2"
+								data-testid="pipeline-action-manage-access"
+								@click="openAccessModal(prop.data)"
+							>
+								<UiIcon name="account-multiple-outline" size="16px" />
+								<span>Manage Access</span>
+							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="cursor-pointer gap-2"
 								@click="
 									promptStatusSingle(
 										prop.data,
@@ -504,6 +505,14 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 				</div>
 			</template>
 		</AppTable>
+
+		<PipelineAccessModal
+			v-model:open="accessModalOpen"
+			:pipeline-id="accessPipeline?.id ?? null"
+			:pipeline-name="accessPipeline?.name"
+			:cluster-url="accessPipeline?.cluster_url"
+			@closed="onAccessModalClosed"
+		/>
 
 		<!-- Confirmation Modal Status (Start / Stop Pipeline) -->
 		<UiDialog v-model:open="showModalStatus">
