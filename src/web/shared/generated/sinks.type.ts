@@ -50,7 +50,7 @@ export const ListSinksQueryParams = zod.object({
 export const ListSinksResponse = ResponseDataListSinkResponse
 
 /**
- * @summary Create a sink
+ * @summary Create a sink. Pipeline APIs manage its input connections.
  */
 export const CreateSinkBody = CreateSinkRequest
 
@@ -66,7 +66,7 @@ export const GetSinkParams = zod.object({
 export const GetSinkResponse = ResponseDataGetSinkResponse
 
 /**
- * @summary Update a sink
+ * @summary Update a sink's configuration without changing its input connections.
  */
 export const UpdateSinkParams = zod.object({
 	sink_id: zod.uuid().describe('Sink UUID')

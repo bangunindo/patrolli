@@ -65,8 +65,7 @@ export const useItemsStore = defineStore(
 			endpoint_ids: undefined,
 			template_ids: undefined,
 			states: undefined,
-			exclusivity: ['host', 'template_on_host'],
-			collect_item_stats: false
+			exclusivity: ['host', 'template_on_host']
 		})
 
 		const items = ref<IItems[]>([])

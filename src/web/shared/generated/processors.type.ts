@@ -37,14 +37,14 @@ export const ListProcessorsQueryParams = zod.object({
 export const ListProcessorsResponse = ResponseDataListProcessorResponse
 
 /**
- * @summary Create a processor
+ * @summary Create a processor. Pipeline APIs manage its input connections.
  */
 export const CreateProcessorBody = CreateProcessorRequest
 
 export const CreateProcessorResponse = ResponseDataCreateProcessorResponse
 
 /**
- * @summary Update a processor
+ * @summary Update a processor's configuration without changing its input connections.
  */
 export const UpdateProcessorParams = zod.object({
 	processor_id: zod.uuid().describe('Processor UUID')

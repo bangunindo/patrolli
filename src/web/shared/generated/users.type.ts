@@ -8,6 +8,7 @@
 import * as zod from 'zod'
 
 import {
+	AssignUserRoleRequest,
 	CreateUserRequest,
 	ResponseDataCreateUserResponse,
 	ResponseDataGetUserResponse,
@@ -67,9 +68,8 @@ export const DeleteUserParams = zod.object({
 export const DeleteUserResponse = ResponseDataTupleUnit
 
 /**
- * Only the fields present in the body are changed. This is also where another
- * user's password is changed, without their current password. It is meant for
- * admins and will be protected by RBAC in the future.
+ * Only supplied fields change. Password resets require users:reset_password,
+ * even for the caller; self-service uses the change-password endpoint.
  * @summary Update a user
  */
 export const UpdateUserParams = zod.object({
@@ -79,6 +79,17 @@ export const UpdateUserParams = zod.object({
 export const UpdateUserBody = UpdateUserRequest
 
 export const UpdateUserResponse = ResponseDataUpdateUserResponse
+
+/**
+ * @summary Assign a role using current target protection and destination delegation limits.
+ */
+export const AssignUserRoleParams = zod.object({
+	user_id: zod.uuid().describe('User UUID')
+})
+
+export const AssignUserRoleBody = AssignUserRoleRequest
+
+export const AssignUserRoleResponse = ResponseDataUpdateUserResponse
 
 /**
  * The next SSO login that matches the username links again, so this also fixes a

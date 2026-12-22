@@ -11,7 +11,11 @@ import AppInputText from '@/components/app/input/AppInputText.vue'
 import AppInputError from '@/components/app/input/AppInputError.vue'
 import CustomSlotRenderer from './CustomSlotRenderer.vue'
 import DynamicFieldRenderer from '../DynamicFieldRenderer.vue'
-import { formatFieldLabel, safeClone } from '@/app/services/forms/path-helper'
+import { formatFieldLabel } from '@/app/services/forms/path-helper'
+import {
+	buildDefaultObjectFromFields,
+	buildUnionBranchInitialValue
+} from '@/app/services/forms/union.utils'
 import { useDynamicField } from '../useDynamicField'
 
 const props = defineProps<{
@@ -52,6 +56,8 @@ const items = computed<any[]>(() => {
 
 const hasItems = computed(() => items.value.length > 0)
 
+const elementDescriptor = computed(() => props.descriptor.elementDescriptor)
+
 const childDescriptors = computed<FieldDescriptor[]>(() => {
 	if (props.descriptor.children && props.descriptor.children.length > 0) {
 		return props.descriptor.children
@@ -63,6 +69,7 @@ const childDescriptors = computed<FieldDescriptor[]>(() => {
 })
 
 const isPrimitive = computed(() => {
+	if (elementDescriptor.value) return false
 	return (
 		props.descriptor.widget === 'array-string' ||
 		(childDescriptors.value.length === 0 &&
@@ -121,29 +128,27 @@ const removePrimitiveItem = (idx: number) => {
 	ctx.syncModelFromForm(props.path)
 }
 
-const createDefaultObject = (children: FieldDescriptor[]): Record<string, any> => {
-	const obj: Record<string, any> = {}
-	for (const child of children) {
-		if (child.defaultValue !== undefined) {
-			obj[child.name] = safeClone(child.defaultValue)
-		} else if (child.zodType === 'array') {
-			obj[child.name] = []
-		} else if (child.zodType === 'boolean') {
-			obj[child.name] = false
-		} else if (child.zodType === 'object' && child.children) {
-			obj[child.name] = createDefaultObject(child.children)
-		}
-	}
-	return obj
-}
-
 const addObjectItem = () => {
 	if (disabled.value) return
-	const targetChildren =
-		childDescriptors.value.length > 0
-			? childDescriptors.value
-			: (props.descriptor.resolveChildren?.() ?? [])
-	const newObj = createDefaultObject(targetChildren)
+	let newObj: Record<string, any>
+	if (elementDescriptor.value?.widget === 'discriminated-union') {
+		const elDesc = elementDescriptor.value
+		const elHint = { ...(elDesc.hints || {}), ...hint.value }
+		const defaultBranch = elHint.discriminatorDefault || elDesc.options?.[0]?.value
+		newObj = defaultBranch
+			? buildUnionBranchInitialValue({
+					descriptor: elDesc,
+					branchKey: defaultBranch,
+					hint: elHint
+				})
+			: {}
+	} else {
+		const targetChildren =
+			childDescriptors.value.length > 0
+				? childDescriptors.value
+				: (props.descriptor.resolveChildren?.() ?? [])
+		newObj = buildDefaultObjectFromFields(targetChildren)
+	}
 	if (!Array.isArray(value.value)) {
 		objectKeys = [nextKey()]
 		setValue([newObj])
@@ -231,11 +236,18 @@ const removeObjectItem = (idx: number) => {
 			>
 				<div class="flex-1 flex flex-col gap-3">
 					<DynamicFieldRenderer
-						v-for="child in childDescriptors"
-						:key="`${path}.${idx}.${child.name}`"
-						:descriptor="child"
-						:path="`${path}.${idx}.${child.name}`"
+						v-if="elementDescriptor"
+						:descriptor="elementDescriptor"
+						:path="`${path}.${idx}`"
 					/>
+					<template v-else>
+						<DynamicFieldRenderer
+							v-for="child in childDescriptors"
+							:key="`${path}.${idx}.${child.name}`"
+							:descriptor="child"
+							:path="`${path}.${idx}.${child.name}`"
+						/>
+					</template>
 				</div>
 				<UiButton
 					type="button"

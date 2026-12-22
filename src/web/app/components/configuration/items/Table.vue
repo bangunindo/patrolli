@@ -85,7 +85,7 @@ const rowStatsByKey = computed<Record<string, RowStatsView>>(() => {
 	for (const row of itemsStore.items) {
 		const rowCluster = row.cluster_url || row.cluster_name
 		const entry = props.getItemStatsEntry?.(row.item_id, rowCluster)
-		const snapshot = entry?.stats?.snapshot ?? row.stats?.snapshot ?? null
+		const snapshot = entry?.stats?.snapshot ?? null
 		const connState = props.getClusterConnectionState?.(rowCluster)
 		const connectionIssue =
 			!snapshot && (connState === 'reconnecting' || connState === 'disconnected')

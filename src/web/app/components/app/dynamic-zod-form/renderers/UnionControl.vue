@@ -13,6 +13,7 @@ import UiCheckbox from '@/components/ui/checkbox/Checkbox.vue'
 import CustomSlotRenderer from './CustomSlotRenderer.vue'
 import DynamicFieldRenderer from '../DynamicFieldRenderer.vue'
 import { formatFieldLabel, safeClone } from '@/app/services/forms/path-helper'
+import { buildUnionBranchInitialValue } from '@/app/services/forms/union.utils'
 import { useDynamicField } from '../useDynamicField'
 
 const props = defineProps<{
@@ -106,29 +107,12 @@ const buildBranchChildPath = (child: FieldDescriptor) => {
 }
 
 const buildBranchInitialValue = (branchKey: string): Record<string, any> => {
-	const fields = unionBranches.value[branchKey] || []
-	const branchDefault = hint.value.branchDefaults?.[branchKey]
-
-	if (isExternalTagged.value) {
-		if (branchDefault !== undefined) {
-			return { [branchKey]: safeClone(branchDefault) }
-		}
-		const isPrimitiveBranch =
-			fields.length === 1 &&
-			fields[0].name === branchKey &&
-			fields[0].widget !== 'custom' &&
-			!fields[0].children?.length
-		return { [branchKey]: isPrimitiveBranch ? '' : {} }
-	}
-
-	const configField = fields.find((f) => f.name === 'config')
-	const nextConfig =
-		branchDefault !== undefined ? safeClone(branchDefault) : configField ? {} : undefined
-
-	return {
-		[discriminatorKey.value]: branchKey,
-		...(nextConfig !== undefined ? { config: nextConfig } : {})
-	}
+	return buildUnionBranchInitialValue({
+		descriptor: props.descriptor,
+		branchKey,
+		hint: hint.value,
+		prevValue: value.value
+	})
 }
 
 const onBranchChange = (newVal: any) => {
@@ -225,7 +209,14 @@ watch(
 	<div :data-invalid="!!error" :class="{ 'has-error': !!error }" class="w-full">
 		<CustomSlotRenderer v-if="customSlot" :render-fn="customSlot" :slot-props="slotProps" />
 
-		<div v-else class="flex flex-col gap-3 p-3 border border-border rounded-lg bg-muted/30">
+		<div
+			v-else
+			:class="
+				hint.hideGroup
+					? 'flex flex-col gap-3'
+					: 'flex flex-col gap-3 p-3 border border-border rounded-lg bg-muted/30'
+			"
+		>
 			<!-- Mode 1: Checkbox for null | single-object -->
 			<template v-if="isOptionalObjectUnion">
 				<div class="flex items-center justify-between gap-2 py-1">

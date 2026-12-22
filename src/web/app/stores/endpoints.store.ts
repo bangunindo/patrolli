@@ -332,24 +332,6 @@ export const useEndpointsStore = defineStore(
 			currentEndpoint.value = endpoint
 		}
 
-		const setDetailCanvas = async (payload) => {
-			endpointFormMode.value = FormMode.UPDATE
-
-			try {
-				const response = await endpointsApi.getEndpoints({ name: payload.name })
-
-				if (response?.success) {
-					const { endpoints } = response.data
-					const data = endpoints.find((h) => h.endpoint_id == payload.endpoint_id) ?? null
-					currentEndpoint.value = data
-				}
-			} catch (err: any) {
-				error.value = err.message || 'Failed to fetch hosts'
-			} finally {
-				loading.table = false
-			}
-		}
-
 		return {
 			filter,
 			pagination,
@@ -369,8 +351,7 @@ export const useEndpointsStore = defineStore(
 			bulkDeleteEndpoints,
 			endpointModalShow,
 			endpointFormMode,
-			toggleEndpointModalForm,
-			setDetailCanvas
+			toggleEndpointModalForm
 		}
 	},
 	{ persist: false }
