@@ -3,7 +3,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { UiHint } from '@@/shared/types/dynamic-form.type'
-import { SeverityNumberSchema } from '@@/shared/generated/patrolliAPI.schemas.type'
+import {
+	listenerIpStatsMaxEntriesDefault,
+	listenerIpStatsTtlDefault,
+	SeverityNumberSchema
+} from '@@/shared/generated/patrolliAPI.schemas.type'
+
+export const listenerIpStatsDefaults = {
+	max_entries: listenerIpStatsMaxEntriesDefault,
+	ttl: listenerIpStatsTtlDefault
+}
 
 export const itemConfigBranchDefaults: Record<string, Record<string, any>> = {
 	snmp: { oid: '' },
@@ -201,6 +210,9 @@ export const itemHints: Record<string, UiHint> = {
 		label: 'Expect Every (Seconds)',
 		placeholder: 'Unset (never stale)',
 		emptyPolicy: 'null'
+	},
+	'config.listener.config.ip_stats': {
+		branchDefaults: { enabled: listenerIpStatsDefaults }
 	},
 	'config.listener.config.unforwarded': {
 		label: 'Unforwarded Behavior',

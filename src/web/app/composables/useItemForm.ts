@@ -23,7 +23,8 @@ import { ItemCategory, ItemType } from '@@/shared/types/item.type'
 import {
 	itemHints,
 	appliedTemplateItemHints,
-	itemConfigBranchDefaults
+	itemConfigBranchDefaults,
+	listenerIpStatsDefaults
 } from '@/app/services/forms/ui-hints/item.hints'
 import { safeClone } from '@/app/services/forms/path-helper'
 
@@ -580,6 +581,12 @@ export function useItemForm(options: {
 				if (data.config.config.oid === undefined || data.config.config.oid === null) {
 					data.config.config.oid = ''
 				}
+			}
+		} else if (data.config?.type === 'listener') {
+			const ipStats = data.config.config?.ip_stats
+			// An empty object is sanitized to null, which would disable IP stats
+			if (ipStats && Object.keys(ipStats).length === 0) {
+				data.config.config.ip_stats = { ...listenerIpStatsDefaults }
 			}
 		}
 
