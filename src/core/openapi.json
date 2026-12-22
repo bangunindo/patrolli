@@ -2732,6 +2732,16 @@
               }
             }
           },
+          "409": {
+            "description": "Listener is used by a lookup table",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {

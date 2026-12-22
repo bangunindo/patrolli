@@ -117,3 +117,63 @@ async fn lookup_table_file_and_bgp_sources() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 }
+
+#[tokio::test]
+async fn listener_delete_rejects_lookup_table_references() {
+    let h = Harness::start().await;
+    let admin = h.user_with_role("lookup_admin", "superadmin").await;
+    let listener = Uuid::now_v7();
+    let unused_listener = Uuid::now_v7();
+    h.pool.get().await.unwrap().execute(
+        "INSERT INTO listeners (listener_id, name, type, adm_status, last_updated, config) VALUES ($1, 'routes', 'bgp', 1, now(), '{}'::jsonb), ($2, 'unused', 'bgp', 1, now(), '{}'::jsonb)",
+        &[&listener, &unused_listener],
+    ).await.unwrap();
+    let mut payload = json!({
+        "name": "routes", "adm_status": 1,
+        "source": {"type": "bgp", "listener": listener}
+    });
+    let (status, created) = send(
+        h.request(Method::POST, "/api/v1/lookup-tables", &admin)
+            .json(&payload),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let table_path = format!(
+        "/api/v1/lookup-tables/{}",
+        created["data"]["lookup_table_id"].as_str().unwrap()
+    );
+    let listener_path = format!("/api/v1/listeners/{listener}");
+    for adm_status in [1, 0] {
+        payload["adm_status"] = json!(adm_status);
+        let (status, updated) =
+            send(h.request(Method::PUT, &table_path, &admin).json(&payload)).await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        let (status, error) = send(h.request(Method::DELETE, &listener_path, &admin)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{error}");
+        let client = h.pool.get().await.unwrap();
+        let row = client
+            .query_one(
+                "SELECT EXISTS (SELECT 1 FROM listeners WHERE listener_id = $1)",
+                &[&listener],
+            )
+            .await
+            .unwrap();
+        assert!(row.get::<_, bool>(0));
+        let (status, unchanged) = send(h.request(Method::GET, &table_path, &admin)).await;
+        assert_eq!(status, StatusCode::OK, "{unchanged}");
+        assert_eq!(unchanged["data"], updated["data"]);
+    }
+    let (status, body) = send(h.request(
+        Method::DELETE,
+        &format!("/api/v1/listeners/{unused_listener}"),
+        &admin,
+    ))
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(h.request(Method::DELETE, &table_path, &admin)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(h.request(Method::DELETE, &listener_path, &admin)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(h.request(Method::DELETE, &listener_path, &admin)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
