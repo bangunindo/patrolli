@@ -13,7 +13,6 @@ pub mod list_items_by_state;
 pub mod subscribe_stats;
 pub mod update_applied_template_item;
 pub mod update_host_item;
-pub mod update_item;
 pub mod update_template_item;
 
 use chrono::{DateTime, Utc};
@@ -30,30 +29,24 @@ use patrolli::db::models::serialize_utc_as_local;
 use serde::{Deserialize, Serialize};
 pub use update_applied_template_item::update_applied_template_item;
 pub use update_host_item::update_host_item;
-#[allow(deprecated)]
-pub use update_item::update_item;
 pub use update_template_item::update_template_item;
 
 use axum::http::StatusCode;
 use deadpool_postgres::Transaction;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::str::FromStr;
-use std::sync::Arc;
-use tracing::warn;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 use crate::error::ApiResultExt;
 use crate::response::ResponseError;
-use crate::state::AppState;
 use patrolli::cache::item::{ItemState, StatsSnapshot};
 use patrolli::config::endpoint::EndpointKind;
 use patrolli::config::item::{Config, ItemKind, Retry};
 use patrolli::db::schema::HostEndpoints;
 use patrolli::payload::{KvPair, ValueOwned};
-use patrolli_proto::v1::ItemStatsRequest;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -67,7 +60,6 @@ use patrolli_proto::v1::ItemStatsRequest;
         update_host_item::update_host_item,
         update_template_item::update_template_item,
         update_applied_template_item::update_applied_template_item,
-        update_item::update_item,
         delete_item::delete_item,
         execute_now::execute_now,
     ),
@@ -80,6 +72,7 @@ use patrolli_proto::v1::ItemStatsRequest;
         ValueOwned,
         KvPair,
         StatsSnapshot,
+        ItemsStatsResponse,
         ItemState
     ))
 )]
@@ -292,73 +285,6 @@ impl StatsMerge {
     pub(crate) fn finish(&mut self) -> impl Iterator<Item = (Uuid, StatsSnapshot)> + use<> {
         std::mem::take(&mut self.held).into_iter()
     }
-}
-
-pub(crate) async fn collect_item_stats(
-    state: Arc<AppState>,
-    item_ids: Vec<Uuid>,
-) -> HashMap<Uuid, ItemsStatsResponse> {
-    // An empty page asks for nothing. `InterComm::item_stats` and every node's
-    // `gather` already treat empty ids as "no items", so this only skips building
-    // a request that would come back empty.
-    if item_ids.is_empty() {
-        return HashMap::new();
-    }
-
-    let req_timeout = std::time::Duration::from_secs(5);
-
-    let req = ItemStatsRequest {
-        item_ids: item_ids
-            .into_iter()
-            .map(|x| x.into_bytes().to_vec().into())
-            .collect(),
-        ..Default::default()
-    };
-    let mut stream = match state.inter_comm.item_stats(req, req_timeout).await {
-        Ok(v) => v,
-        Err(e) => {
-            // A peer that cannot answer costs us stats for this response, not correctness.
-            warn!(error = %e, "item stats unavailable, returning empty stats");
-            return HashMap::new();
-        }
-    };
-
-    let mut out = HashMap::new();
-    let mut merge = StatsMerge::new(std::mem::take(&mut stream.listener_items));
-    // Until the stats are pushed as they arrive, wait for every node: the
-    // receiver disconnects once the last one has answered or timed out.
-    while let Ok(s) = stream.receiver.recv_async().await {
-        // only trust stats if `since` is set and `error` is None
-        let trusted_since = match (s.since, &s.error) {
-            (Some(_), Some(error)) => {
-                warn!(error = ?error, "peer reported an error collecting item stats");
-                None
-            }
-            (Some(since), None) => Some(since.with_timezone(&Utc)),
-            (None, error) => {
-                warn!(error = ?error, "item stats missing the `since` field");
-                None
-            }
-        };
-        if trusted_since.is_none() {
-            continue;
-        }
-        for (item_id, snapshot) in s.stats {
-            // A monitored item: the first node holding it wins. Seen on two
-            // nodes only briefly, while its host moves. A listener item is
-            // held back, for the merge below.
-            if let Some(snapshot) = merge.push(item_id, snapshot) {
-                out.entry(item_id)
-                    .or_insert_with(|| ItemsStatsResponse::from(snapshot));
-            }
-        }
-    }
-    out.extend(
-        merge
-            .finish()
-            .map(|(item_id, snapshot)| (item_id, ItemsStatsResponse::from(snapshot))),
-    );
-    out
 }
 
 /// An item's `retry` as its `items.retry` column: NULL when it sets none, so
