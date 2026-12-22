@@ -10854,7 +10854,6 @@
         "required": [
           "pipeline_id",
           "name",
-          "visibility",
           "sink_count",
           "host_count",
           "adm_status",
@@ -10895,12 +10894,6 @@
           "sink_count": {
             "type": "integer",
             "format": "int64"
-          },
-          "visibility": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Always `0` (private).",
-            "deprecated": true
           }
         }
       },
@@ -12320,7 +12313,6 @@
         "required": [
           "pipeline_id",
           "name",
-          "visibility",
           "adm_status",
           "created_at",
           "last_updated",
@@ -12375,12 +12367,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          "visibility": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Always `0` (private).",
-            "deprecated": true
           }
         }
       },
@@ -14489,7 +14475,6 @@
             "required": [
               "pipeline_id",
               "name",
-              "visibility",
               "adm_status",
               "created_at",
               "last_updated",
@@ -14544,12 +14529,6 @@
                   "type": "string",
                   "format": "uuid"
                 }
-              },
-              "visibility": {
-                "type": "integer",
-                "format": "int32",
-                "description": "Always `0` (private).",
-                "deprecated": true
               }
             }
           },
