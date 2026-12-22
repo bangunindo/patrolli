@@ -276,12 +276,6 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         )
         .route(
             MethodFilter::PUT,
-            "/api/v1/items/{item_id}",
-            Permission(ConfigEdit),
-            items::update_item,
-        )
-        .route(
-            MethodFilter::PUT,
             "/api/v1/items/{item_id}/host",
             Permission(ConfigEdit),
             items::update_host_item,

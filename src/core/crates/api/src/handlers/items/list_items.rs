@@ -5,7 +5,6 @@
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
 use crate::handlers::list_filters::LabelFilter;
-use crate::items::{ItemsStatsResponse, collect_item_stats};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{extract::State, http::StatusCode};
@@ -76,16 +75,8 @@ pub struct ListItemResponseInner {
     pub root_item_id: Uuid,
     pub root_template_id: Option<Uuid>,
     pub root_template_name: Option<String>,
-
-    /// Deprecated. Use `/ws/v1/items/subscribe_stats` instead.
-    /// This field will be removed once Patrolli Web has migrated to the WebSocket endpoint.
-    #[deprecated(
-        note = "Use /ws/v1/items/subscribe_stats instead. This field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
-    )]
-    pub stats: Option<ItemsStatsResponse>,
 }
 
-#[allow(deprecated)]
 impl TryFrom<&tokio_postgres::Row> for ListItemResponseInner {
     type Error = Box<dyn std::error::Error>;
 
@@ -129,9 +120,6 @@ impl TryFrom<&tokio_postgres::Row> for ListItemResponseInner {
             root_item_id: row.try_get(ItemColumn::RootItemId.as_str())?,
             root_template_id: row.try_get(ItemColumn::RootTemplateId.as_str())?,
             root_template_name: row.try_get(ItemColumn::RootTemplateName.as_str())?,
-
-            // Not stored in DB
-            stats: None,
         })
     }
 }
@@ -205,8 +193,6 @@ pub struct ListItemParams {
     pub processor_id: Option<uuid::Uuid>,
     /// If specified, only return items that are of the specified types
     pub types: Option<Vec<ItemKind>>,
-    /// If `true``, try to collect ItemStats from peers in cluster.
-    pub collect_item_stats: Option<bool>,
 }
 
 fn default_list_item_limit() -> u64 {
@@ -297,23 +283,11 @@ pub(super) async fn fetch_rows(
         ("bearerAuth" = [])
     )
 )]
-#[allow(deprecated)]
 pub async fn list_items(
     State(state): State<Arc<AppState>>,
     ApiQuery(params): ApiQuery<ListItemParams>,
 ) -> Result<ResponseData<ListItemResponse>, ResponseError> {
-    let collect_stats = params.collect_item_stats.unwrap_or(false);
-    let (mut item_rows, total) = list_from_database(&state, params).await?;
-
-    // Collect item stats from peers
-    if collect_stats && !item_rows.is_empty() {
-        let mut collected_item_stats =
-            collect_item_stats(state, item_rows.iter().map(|r| r.item_id).collect()).await;
-
-        for row in item_rows.iter_mut() {
-            row.stats = collected_item_stats.remove(&row.item_id);
-        }
-    }
+    let (item_rows, total) = list_from_database(&state, params).await?;
 
     Ok(
         ResponseData::from_status(StatusCode::OK).with_data(ListItemResponse {

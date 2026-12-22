@@ -544,7 +544,6 @@ async fn item_variants_and_read_routes_require_current_grants() {
 
     operator_grant(&h, "config:edit", false).await;
     let updates = [
-        format!("/api/v1/items/{local}"),
         format!("/api/v1/items/{local}/host"),
         format!("/api/v1/items/{source}/template"),
         format!("/api/v1/items/{derived}/applied-template"),
