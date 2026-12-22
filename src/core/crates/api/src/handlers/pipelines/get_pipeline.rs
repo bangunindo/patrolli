@@ -3,13 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
-use crate::handlers::pipelines::{PipelineDetail, find_pipeline, load_detail};
-use crate::jwt::AuthUser;
+use crate::handlers::pipelines::{PipelineDetail, find_viewable_pipeline, load_detail};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use patrolli::authz::Actor;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -32,11 +32,11 @@ use uuid::Uuid;
 )]
 pub async fn get_pipeline(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(actor): Extension<Actor>,
     Path(pipeline_id): Path<Uuid>,
 ) -> Result<ResponseData<PipelineDetail>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
-    let pipeline = find_pipeline(&*client, pipeline_id, auth_user.user_id, false).await?;
+    let pipeline = find_viewable_pipeline(&*client, pipeline_id, &actor).await?;
     let detail = load_detail(&*client, pipeline).await?;
 
     Ok(ResponseData::from_status(StatusCode::OK).with_data(detail))

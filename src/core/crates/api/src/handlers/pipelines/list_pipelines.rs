@@ -4,8 +4,7 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
-use crate::handlers::pipelines::{PIPELINE_COLUMNS, row_to_pipeline, visible_to};
-use crate::jwt::AuthUser;
+use crate::handlers::pipelines::{PIPELINE_COLUMNS, row_to_pipeline, viewable_pipelines};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
@@ -13,11 +12,12 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
+use patrolli::authz::Actor;
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::{
     AdmStatus, HostTemplates, Items, PipelineCanvases, PipelineNodeSinks, PipelineNodeSourceItems,
-    PipelineNodes, Pipelines, Visibility,
+    PipelineNodes, Pipelines,
 };
 use sea_query::extension::postgres::PgExpr;
 use sea_query::{
@@ -27,6 +27,7 @@ use sea_query::{
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tokio_postgres::IsolationLevel;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -72,8 +73,6 @@ impl From<PipelineOrderBy> for ColumnRef {
 pub struct ListPipelineResponseInner {
     pub pipeline_id: Uuid,
     pub name: String,
-    #[schema(value_type = i16)]
-    pub visibility: Visibility,
     pub sink_count: i64,
     pub host_count: i64,
     pub owner_user_id: Option<Uuid>,
@@ -91,7 +90,6 @@ fn row_to_list_pipeline(row: &tokio_postgres::Row) -> anyhow::Result<ListPipelin
     Ok(ListPipelineResponseInner {
         pipeline_id: pipeline.pipeline_id,
         name: pipeline.name,
-        visibility: pipeline.visibility,
         sink_count: row.try_get("sink_count")?,
         host_count: row.try_get("host_count")?,
         owner_user_id: pipeline.owner_user_id,
@@ -109,7 +107,7 @@ pub struct ListPipelineResponse {
 
 /// List pipelines
 ///
-/// Returns public pipelines and the caller's private ones.
+/// Returns only pipelines the caller can view. The total excludes inaccessible pipelines.
 #[utoipa::path(
     get,
     path = "/pipelines",
@@ -125,17 +123,23 @@ pub struct ListPipelineResponse {
 )]
 pub async fn list_pipelines(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(actor): Extension<Actor>,
     ApiQuery(params): ApiQuery<ListPipelineRequest>,
 ) -> Result<ResponseData<ListPipelineResponse>, ResponseError> {
-    let client = state.db_pool.get().await.ctx("get database connection")?;
+    let mut client = state.db_pool.get().await.ctx("get database connection")?;
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .ctx("start transaction")?;
 
-    // list visible pipelines, filtered
     let mut query = DbQuery::select();
     query
         .columns(PIPELINE_COLUMNS)
         .from(Pipelines::Table)
-        .cond_where(visible_to(auth_user.user_id));
+        .cond_where(viewable_pipelines(&actor));
 
     if let Some(name) = &params.name {
         query.and_where(Expr::col(Pipelines::Name).ilike(format!("%{}%", name)));
@@ -225,7 +229,7 @@ pub async fn list_pipelines(
     query.limit(params.limit).offset(params.offset);
 
     let (sql, values) = query.build_postgres(PostgresQueryBuilder);
-    let rows = client
+    let rows = tx
         .query(sql.as_str(), &values.as_params())
         .await
         .ctx("execute query")?;
@@ -238,10 +242,13 @@ pub async fn list_pipelines(
 
     // count all matches, ignoring limit and offset
     let (sql, values) = total_query.build_postgres(PostgresQueryBuilder);
-    let total: i64 = client
-        .query_one_scalar(sql.as_str(), &values.as_params())
+    let total: i64 = tx
+        .query_one(sql.as_str(), &values.as_params())
         .await
-        .ctx("execute total count query")?;
+        .ctx("execute total count query")?
+        .try_get(0)
+        .ctx("parse total count")?;
+    tx.commit().await.ctx("commit transaction")?;
 
     Ok(
         ResponseData::from_status(StatusCode::OK).with_data(ListPipelineResponse {

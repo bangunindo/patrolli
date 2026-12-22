@@ -11,9 +11,8 @@ use crate::handlers::pipelines::runtime::{
     check_stored_processors, delete_processors, load_node_content, route_items, sync_runtime,
 };
 use crate::handlers::pipelines::{
-    find_canvas, find_pipeline, fmt_ids, missing_ids, node_not_found, now,
+    authorize_pipeline_write, find_canvas, fmt_ids, missing_ids, node_not_found, now,
 };
-use crate::jwt::AuthUser;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use anyhow::Context;
@@ -22,6 +21,7 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::GenericClient;
+use patrolli::authz::{Action, Actor};
 use patrolli::config::processor::ProcessorKind;
 use patrolli::db::schema::{
     AdmStatus, HostTemplates, Items, PipelineHosts, PipelineNodeProcessors, PipelineNodeSinks,
@@ -79,6 +79,7 @@ fn validation_error(detail: impl Into<String>) -> ResponseError {
     responses(
         (status = 200, description = "Saved node, a source with its first page of items", body = ResponseData<GetPipelineNodeResponse>),
         (status = 400, description = "Validation error", body = ResponseError),
+        (status = 403, description = "Pipeline editing not permitted", body = ResponseError),
         (status = 404, description = "Pipeline, canvas or node not found, or pipeline not visible to the caller", body = ResponseError),
         (status = 409, description = "The node was saved after the caller read it", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -90,7 +91,7 @@ fn validation_error(detail: impl Into<String>) -> ResponseError {
 )]
 pub async fn update_pipeline_node(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(actor): Extension<Actor>,
     Path((pipeline_id, canvas_id, node_id)): Path<(Uuid, Uuid, Uuid)>,
     Json(payload): Json<UpdatePipelineNodeRequest>,
 ) -> Result<ResponseData<GetPipelineNodeResponse>, ResponseError> {
@@ -110,7 +111,8 @@ pub async fn update_pipeline_node(
     let tx = client.transaction().await.ctx("start transaction")?;
 
     // lock pipeline, check it owns the canvas and the node
-    let pipeline = find_pipeline(&tx, pipeline_id, auth_user.user_id, true).await?;
+    let (pipeline, _) =
+        authorize_pipeline_write(&tx, pipeline_id, &actor, Action::PipelinesEdit).await?;
     find_canvas(&tx, pipeline_id, canvas_id).await?;
     let (sql, values) = DbQuery::select()
         .columns([

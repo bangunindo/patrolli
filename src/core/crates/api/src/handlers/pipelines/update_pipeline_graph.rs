@@ -8,14 +8,16 @@ use crate::handlers::pipelines::graph::{GraphNodeKind, PipelineGraphInput};
 use crate::handlers::pipelines::runtime::{
     delete_processors, insert_hidden_processors, load_graph, sync_runtime,
 };
-use crate::handlers::pipelines::{find_canvas, find_pipeline, fmt_ids, missing_ids, now};
-use crate::jwt::AuthUser;
+use crate::handlers::pipelines::{
+    authorize_pipeline_write, find_canvas, fmt_ids, missing_ids, now,
+};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
+use patrolli::authz::{Action, Actor};
 use patrolli::db::schema::{
     AdmStatus, PipelineCanvases, PipelineNodeProcessorGroups, PipelineNodeProcessors,
     PipelineNodeRelations, PipelineNodeSources, PipelineNodes,
@@ -62,6 +64,7 @@ struct CurrentNode {
     responses(
         (status = 200, description = "Saved graph", body = ResponseData<GetPipelineGraphResponse>),
         (status = 400, description = "Validation error", body = ResponseError),
+        (status = 403, description = "Pipeline editing not permitted", body = ResponseError),
         (status = 404, description = "Pipeline or canvas not found, or pipeline not visible to the caller", body = ResponseError),
         (status = 409, description = "The canvas was saved after the caller read it", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -73,7 +76,7 @@ struct CurrentNode {
 )]
 pub async fn update_pipeline_graph(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(actor): Extension<Actor>,
     Path((pipeline_id, canvas_id)): Path<(Uuid, Uuid)>,
     Json(payload): Json<UpdatePipelineGraphRequest>,
 ) -> Result<ResponseData<GetPipelineGraphResponse>, ResponseError> {
@@ -85,7 +88,8 @@ pub async fn update_pipeline_graph(
     let tx = client.transaction().await.ctx("start transaction")?;
 
     // lock pipeline, check it owns the canvas and nobody saved it since it was read
-    let pipeline = find_pipeline(&tx, pipeline_id, auth_user.user_id, true).await?;
+    let (pipeline, _) =
+        authorize_pipeline_write(&tx, pipeline_id, &actor, Action::PipelinesEdit).await?;
     let last_updated = find_canvas(&tx, pipeline_id, canvas_id).await?;
     if last_updated != payload.last_updated {
         return Err(ResponseError::from_status(StatusCode::CONFLICT)

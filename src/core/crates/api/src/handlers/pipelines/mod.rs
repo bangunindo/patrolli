@@ -8,9 +8,11 @@ pub mod get_pipeline;
 pub mod get_pipeline_graph;
 pub mod get_pipeline_node;
 mod graph;
+mod invitations;
 pub mod list_pipelines;
 pub mod preview_pipeline_node;
 mod runtime;
+mod transfer_pipeline_ownership;
 pub mod update_pipeline;
 pub mod update_pipeline_graph;
 pub mod update_pipeline_node;
@@ -20,19 +22,23 @@ pub use delete_pipeline::delete_pipeline;
 pub use get_pipeline::get_pipeline;
 pub use get_pipeline_graph::get_pipeline_graph;
 pub use get_pipeline_node::get_pipeline_node;
+pub use invitations::{list_pipeline_invitations, patch_pipeline_invitations};
 pub use list_pipelines::{PipelineOrderBy, list_pipelines};
+pub use transfer_pipeline_ownership::transfer_pipeline_ownership;
 pub use update_pipeline::update_pipeline;
 pub use update_pipeline_graph::update_pipeline_graph;
 pub use update_pipeline_node::update_pipeline_node;
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::ResponseError;
 use axum::http::StatusCode;
 use chrono::{DateTime, SubsecRound, Utc};
 use deadpool_postgres::GenericClient;
+use patrolli::authz::{Action, Actor, PipelineAccess, PipelineRole, Resource};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{
-    AdmStatus, PipelineCanvases, PipelineHosts, PipelineSinks, Pipelines, Visibility,
+    AdmStatus, PipelineCanvases, PipelineHosts, PipelineSinks, PipelineUserRoles, Pipelines, Users,
 };
 use sea_query::{
     Cond, Expr, ExprTrait, IntoColumnRef, IntoTableRef, LockType, Order, PostgresQueryBuilder,
@@ -44,10 +50,9 @@ use std::collections::{BTreeSet, HashSet};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
-const PIPELINE_COLUMNS: [Pipelines; 7] = [
+const PIPELINE_COLUMNS: [Pipelines; 6] = [
     Pipelines::PipelineId,
     Pipelines::Name,
-    Pipelines::Visibility,
     Pipelines::OwnerUserId,
     Pipelines::AdmStatus,
     Pipelines::CreatedAt,
@@ -66,6 +71,9 @@ const PIPELINE_COLUMNS: [Pipelines; 7] = [
         update_pipeline_graph::update_pipeline_graph,
         get_pipeline_node::get_pipeline_node,
         update_pipeline_node::update_pipeline_node,
+        invitations::list_pipeline_invitations::list_pipeline_invitations,
+        invitations::patch_pipeline_invitations::patch_pipeline_invitations,
+        transfer_pipeline_ownership::transfer_pipeline_ownership,
     ),
     components(schemas(
         PipelineOrderBy,
@@ -100,7 +108,6 @@ pub struct PipelinesHandler;
 pub struct ManagedPipeline {
     pub pipeline_id: Uuid,
     pub name: String,
-    pub visibility: Visibility,
     pub owner_user_id: Option<Uuid>,
     pub adm_status: AdmStatus,
     pub created_at: DateTime<Utc>,
@@ -108,13 +115,11 @@ pub struct ManagedPipeline {
 }
 
 fn row_to_pipeline(row: &tokio_postgres::Row) -> anyhow::Result<ManagedPipeline> {
-    let visibility: i16 = row.try_get("visibility")?;
     let adm_status: i16 = row.try_get("adm_status")?;
 
     Ok(ManagedPipeline {
         pipeline_id: row.try_get("pipeline_id")?,
         name: row.try_get("name")?,
-        visibility: visibility.try_into()?,
         owner_user_id: row.try_get("owner_user_id")?,
         adm_status: adm_status.try_into()?,
         created_at: row.try_get("created_at")?,
@@ -133,9 +138,7 @@ pub struct PipelineCanvas {
 pub struct PipelineDetail {
     pub pipeline_id: Uuid,
     pub name: String,
-    #[schema(value_type = i16)]
-    pub visibility: Visibility,
-    /// Null when the owner was deleted. Such a pipeline is always public.
+    /// Null when the owner was deleted.
     pub owner_user_id: Option<Uuid>,
     #[schema(value_type = i16)]
     pub adm_status: AdmStatus,
@@ -148,19 +151,138 @@ pub struct PipelineDetail {
     pub canvases: Vec<PipelineCanvas>,
 }
 
-/// Public pipelines, plus the private ones `user_id` owns.
-fn visible_to(user_id: Uuid) -> Cond {
+fn viewable_pipelines(actor: &Actor) -> Cond {
+    let unrelated_pipeline = Resource::Pipeline(PipelineAccess {
+        owner_user_id: None,
+        invitation: None,
+    });
+    if actor.allows(Action::PipelinesView, unrelated_pipeline) {
+        return Cond::all();
+    }
+
+    let invitations = DbQuery::select()
+        .column(PipelineUserRoles::PipelineId)
+        .from(PipelineUserRoles::Table)
+        .and_where(Expr::col(PipelineUserRoles::UserId).eq(actor.user_id()))
+        .and_where(
+            Expr::col((PipelineUserRoles::Table, PipelineUserRoles::PipelineId))
+                .equals((Pipelines::Table, Pipelines::PipelineId)),
+        )
+        .take();
+
     Cond::any()
-        .add(Expr::col(Pipelines::Visibility).eq(Visibility::Public as i16))
-        .add(Expr::col(Pipelines::OwnerUserId).eq(user_id))
+        .add(Expr::col(Pipelines::OwnerUserId).eq(actor.user_id()))
+        .add(Expr::exists(invitations))
 }
 
-/// Loads a pipeline `user_id` can see, optionally locking its row until the
-/// transaction ends.
-async fn find_pipeline(
+async fn find_viewable_pipeline(
     client: &impl GenericClient,
     pipeline_id: Uuid,
-    user_id: Uuid,
+    actor: &Actor,
+) -> Result<ManagedPipeline, ResponseError> {
+    query_pipeline(client, pipeline_id, viewable_pipelines(actor), false).await
+}
+
+async fn lock_pipeline_recipients(
+    tx: &deadpool_postgres::Transaction<'_>,
+    user_ids: &[Uuid],
+) -> Result<HashSet<Uuid>, ResponseError> {
+    // Account removal locks users in UUID order before touching their pipelines.
+    let (sql, values) = DbQuery::select()
+        .column(Users::UserId)
+        .from(Users::Table)
+        .and_where(Expr::col(Users::UserId).is_in(user_ids.iter().copied()))
+        .order_by(Users::UserId, Order::Asc)
+        .lock(LockType::KeyShare)
+        .build_postgres(PostgresQueryBuilder);
+    tx.query(&sql, &values.as_params())
+        .await
+        .ctx("lock pipeline recipients")?
+        .iter()
+        .map(|row| row.try_get(0))
+        .collect::<Result<_, _>>()
+        .ctx("read pipeline recipients")
+}
+
+fn parse_pipeline_role(role: &str) -> anyhow::Result<PipelineRole> {
+    match role {
+        "viewer" => Ok(PipelineRole::Viewer),
+        "editor" => Ok(PipelineRole::Editor),
+        _ => anyhow::bail!("unknown pipeline invitation role"),
+    }
+}
+
+async fn authorize_pipeline_write(
+    tx: &deadpool_postgres::Transaction<'_>,
+    pipeline_id: Uuid,
+    actor: &Actor,
+    action: Action,
+) -> Result<(ManagedPipeline, Resource<'static>), ResponseError> {
+    authorize_pipeline_actions(tx, pipeline_id, actor, &[action]).await
+}
+
+async fn authorize_pipeline_actions(
+    tx: &deadpool_postgres::Transaction<'_>,
+    pipeline_id: Uuid,
+    actor: &Actor,
+    actions: &[Action],
+) -> Result<(ManagedPipeline, Resource<'static>), ResponseError> {
+    let pipeline = query_pipeline(tx, pipeline_id, Cond::all(), true).await?;
+    let resource = Resource::Pipeline(pipeline_access(tx, &pipeline, actor).await?);
+    for &action in actions {
+        require_pipeline_action(actor, action, pipeline_id, resource)?;
+    }
+    Ok((pipeline, resource))
+}
+
+async fn pipeline_access(
+    client: &impl GenericClient,
+    pipeline: &ManagedPipeline,
+    actor: &Actor,
+) -> Result<PipelineAccess, ResponseError> {
+    // For writes the caller reads invitations after taking the parent lock.
+    let invitation = if pipeline.owner_user_id == Some(actor.user_id()) {
+        None
+    } else {
+        let (sql, values) = DbQuery::select()
+            .column(PipelineUserRoles::Role)
+            .from(PipelineUserRoles::Table)
+            .and_where(Expr::col(PipelineUserRoles::PipelineId).eq(pipeline.pipeline_id))
+            .and_where(Expr::col(PipelineUserRoles::UserId).eq(actor.user_id()))
+            .build_postgres(PostgresQueryBuilder);
+        let row = client
+            .query_opt(sql.as_str(), &values.as_params())
+            .await
+            .ctx("query pipeline invitation")?;
+        row.map(|row| parse_pipeline_role(row.try_get(0)?))
+            .transpose()
+            .ctx("read pipeline invitation")?
+    };
+    Ok(PipelineAccess {
+        owner_user_id: pipeline.owner_user_id,
+        invitation,
+    })
+}
+
+fn require_pipeline_action(
+    actor: &Actor,
+    action: Action,
+    pipeline_id: Uuid,
+    resource: Resource<'_>,
+) -> Result<(), ResponseError> {
+    require(actor, action, resource).map_err(|denied| {
+        if actor.allows(Action::PipelinesView, resource) {
+            denied
+        } else {
+            not_found(pipeline_id)
+        }
+    })
+}
+
+async fn query_pipeline(
+    client: &impl GenericClient,
+    pipeline_id: Uuid,
+    condition: Cond,
     lock: bool,
 ) -> Result<ManagedPipeline, ResponseError> {
     let mut query = DbQuery::select();
@@ -168,7 +290,7 @@ async fn find_pipeline(
         .columns(PIPELINE_COLUMNS)
         .from(Pipelines::Table)
         .and_where(Expr::col(Pipelines::PipelineId).eq(pipeline_id))
-        .cond_where(visible_to(user_id));
+        .cond_where(condition);
     if lock {
         query.lock(LockType::Update);
     }
@@ -240,7 +362,6 @@ async fn load_detail(
     Ok(PipelineDetail {
         pipeline_id: id,
         name: pipeline.name,
-        visibility: pipeline.visibility,
         owner_user_id: pipeline.owner_user_id,
         adm_status: pipeline.adm_status,
         created_at: pipeline.created_at,
