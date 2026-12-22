@@ -133,9 +133,14 @@ async fn config_actions_follow_current_grants_with_the_same_token() {
         };
         let (status, body) = send(h.request(Method::GET, &path, &user)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        let update_target = if resource == "items" {
+            format!("{path}/{}/host", Uuid::now_v7())
+        } else {
+            format!("{path}/{}", Uuid::now_v7())
+        };
         for (method, target) in [
             (Method::POST, create_path.clone()),
-            (Method::PUT, format!("{path}/{}", Uuid::now_v7())),
+            (Method::PUT, update_target),
             (Method::DELETE, format!("{path}/{}", Uuid::now_v7())),
         ] {
             let expected = if resource == "processors" && method != Method::PUT {
