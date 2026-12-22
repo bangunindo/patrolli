@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::{COLUMNS, LookupTableResponse, not_found, row_to_table};
+use super::types::{LookupTableResponse, not_found, row_to_table};
 use crate::{
     error::ApiResultExt,
     response::{ResponseData, ResponseError},
@@ -12,6 +12,10 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
+use patrolli::db::query::{LookupTableParams, lookup_tables};
+use patrolli::db::schema::{LOOKUP_TABLE_COLUMNS, LookupTables};
+use sea_query::{Expr, ExprTrait, PostgresQueryBuilder};
+use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -29,11 +33,13 @@ pub async fn get_lookup_table(
     Path(id): Path<Uuid>,
 ) -> Result<ResponseData<LookupTableResponse>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
+    let mut params = LookupTableParams::new();
+    params.with_columns(LOOKUP_TABLE_COLUMNS.to_vec());
+    let (sql, values) = lookup_tables(params)
+        .and_where(Expr::col(LookupTables::LookupTableId).eq(id))
+        .build_postgres(PostgresQueryBuilder);
     let row = client
-        .query_opt(
-            &format!("SELECT {COLUMNS} FROM lookup_tables WHERE lookup_table_id = $1"),
-            &[&id],
-        )
+        .query_opt(&sql, &values.as_params())
         .await
         .ctx("query lookup table")?
         .ok_or_else(|| not_found(id))?;

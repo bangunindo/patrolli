@@ -2,9 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::{
-    COLUMNS, LookupTableRequest, LookupTableResponse, not_found, row_to_table, validate_bgp,
-};
+use super::types::{LookupTableRequest, LookupTableResponse, not_found, row_to_table};
+use super::validation::validate_bgp;
 use crate::{
     error::ApiResultExt,
     response::{ResponseData, ResponseError},
@@ -17,6 +16,9 @@ use axum::{
 };
 use chrono::Utc;
 use patrolli::config::lookup_table::{KeyKind, SourceKind};
+use patrolli::db::schema::{LOOKUP_TABLE_COLUMNS, LookupTables};
+use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
+use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -45,10 +47,24 @@ pub async fn update_lookup_table(
     let status = adm_status as i16;
     let tx = client.transaction().await.ctx("start transaction")?;
     validate_bgp(&tx, &table).await?;
-    let row = tx.query_opt(
-        &format!("UPDATE lookup_tables SET name=$2, type=$3, adm_status=$4, labels=$5, last_updated=$6, source=$7, key_type=$8, key=$9 WHERE lookup_table_id=$1 RETURNING {COLUMNS}"),
-        &[&table.id, &table.name, &source_kind, &status, &labels, &Utc::now(), &source, &key_kind, &key],
-    ).await.ctx("update lookup table")?.ok_or_else(|| not_found(id))?;
+    let (sql, values) = DbQuery::update()
+        .table(LookupTables::Table)
+        .value(LookupTables::Name, table.name)
+        .value(LookupTables::Type, source_kind)
+        .value(LookupTables::AdmStatus, status)
+        .value(LookupTables::Labels, labels)
+        .value(LookupTables::LastUpdated, Utc::now())
+        .value(LookupTables::Source, source)
+        .value(LookupTables::KeyType, key_kind)
+        .value(LookupTables::Key, key)
+        .and_where(Expr::col(LookupTables::LookupTableId).eq(id))
+        .returning(DbQuery::returning().exprs(LOOKUP_TABLE_COLUMNS.map(Expr::from)))
+        .build_postgres(PostgresQueryBuilder);
+    let row = tx
+        .query_opt(&sql, &values.as_params())
+        .await
+        .ctx("update lookup table")?
+        .ok_or_else(|| not_found(id))?;
     let response = row_to_table(&row).ctx("parse lookup table")?;
     tx.commit().await.ctx("commit transaction")?;
     Ok(ResponseData::from_status(StatusCode::OK).with_data(response))

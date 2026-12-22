@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::not_found;
+use super::types::not_found;
 use crate::{
     error::ApiResultExt,
     response::{ResponseData, ResponseError},
@@ -12,6 +12,9 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
+use patrolli::db::schema::LookupTables;
+use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
+use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -29,11 +32,12 @@ pub async fn delete_lookup_table(
     Path(id): Path<Uuid>,
 ) -> Result<ResponseData<()>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
+    let (sql, values) = DbQuery::delete()
+        .from_table(LookupTables::Table)
+        .and_where(Expr::col(LookupTables::LookupTableId).eq(id))
+        .build_postgres(PostgresQueryBuilder);
     let affected = client
-        .execute(
-            "DELETE FROM lookup_tables WHERE lookup_table_id = $1",
-            &[&id],
-        )
+        .execute(&sql, &values.as_params())
         .await
         .ctx("delete lookup table")?;
     if affected == 0 {

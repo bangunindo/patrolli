@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::{COLUMNS, LookupTableRequest, LookupTableResponse, row_to_table, validate_bgp};
+use super::types::{LookupTableRequest, LookupTableResponse, row_to_table};
+use super::validation::validate_bgp;
 use crate::{
     error::ApiResultExt,
     response::{ResponseData, ResponseError},
@@ -11,6 +12,9 @@ use crate::{
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::Utc;
 use patrolli::config::lookup_table::{KeyKind, SourceKind};
+use patrolli::db::schema::{LOOKUP_TABLE_COLUMNS, LookupTables};
+use sea_query::{Expr, PostgresQueryBuilder, Query as DbQuery};
+use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -38,10 +42,37 @@ pub async fn create_lookup_table(
     let status = adm_status as i16;
     let tx = client.transaction().await.ctx("start transaction")?;
     validate_bgp(&tx, &table).await?;
-    let row = tx.query_one(
-        &format!("INSERT INTO lookup_tables (lookup_table_id, name, type, adm_status, labels, last_updated, source, key_type, key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING {COLUMNS}"),
-        &[&table.id, &table.name, &source_kind, &status, &labels, &Utc::now(), &source, &key_kind, &key],
-    ).await.ctx("create lookup table")?;
+    let (sql, values) = DbQuery::insert()
+        .into_table(LookupTables::Table)
+        .columns([
+            LookupTables::LookupTableId,
+            LookupTables::Name,
+            LookupTables::Type,
+            LookupTables::AdmStatus,
+            LookupTables::Labels,
+            LookupTables::LastUpdated,
+            LookupTables::Source,
+            LookupTables::KeyType,
+            LookupTables::Key,
+        ])
+        .values([
+            table.id.into(),
+            table.name.into(),
+            source_kind.into(),
+            status.into(),
+            labels.into(),
+            Utc::now().into(),
+            source.into(),
+            key_kind.into(),
+            key.into(),
+        ])
+        .ctx("build insert query")?
+        .returning(DbQuery::returning().exprs(LOOKUP_TABLE_COLUMNS.map(Expr::from)))
+        .build_postgres(PostgresQueryBuilder);
+    let row = tx
+        .query_one(&sql, &values.as_params())
+        .await
+        .ctx("create lookup table")?;
     let response = row_to_table(&row).ctx("parse lookup table")?;
     tx.commit().await.ctx("commit transaction")?;
     Ok(ResponseData::from_status(StatusCode::CREATED).with_data(response))

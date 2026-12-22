@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::{COLUMNS, LookupTableResponse, row_to_table};
+use super::types::{LookupTableResponse, row_to_table};
 use crate::{
     error::ApiResultExt,
     response::{ResponseData, ResponseError},
@@ -12,6 +12,11 @@ use axum::{
     extract::{Query, State},
     http::StatusCode,
 };
+use patrolli::db::query::{LookupTableParams, lookup_tables};
+use patrolli::db::schema::{LOOKUP_TABLE_COLUMNS, LookupTables};
+use sea_query::extension::postgres::PgExpr;
+use sea_query::{Expr, Func, Order, PostgresQueryBuilder};
+use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::{IntoParams, ToSchema};
@@ -50,21 +55,34 @@ pub async fn list_lookup_tables(
     let client = state.db_pool.get().await.ctx("get database connection")?;
     let limit = i64::try_from(params.limit).bad_request("Invalid limit")?;
     let offset = i64::try_from(params.offset).bad_request("Invalid offset")?;
-    let name = params.name.map(|name| format!("%{name}%"));
-    let rows = client.query(
-        &format!("SELECT {COLUMNS} FROM lookup_tables WHERE ($1::text IS NULL OR name ILIKE $1) ORDER BY name, lookup_table_id LIMIT $2 OFFSET $3"),
-        &[&name, &limit, &offset],
-    ).await.ctx("query lookup tables")?;
+    let mut query_params = LookupTableParams::new();
+    query_params.with_columns(LOOKUP_TABLE_COLUMNS.to_vec());
+    let mut query = lookup_tables(query_params);
+    if let Some(name) = params.name {
+        query.and_where(Expr::col(LookupTables::Name).ilike(format!("%{name}%")));
+    }
+    let mut total_query = query.clone();
+    total_query
+        .clear_selects()
+        .expr(Func::count(Expr::col(LookupTables::LookupTableId)));
+    query
+        .order_by(LookupTables::Name, Order::Asc)
+        .order_by(LookupTables::LookupTableId, Order::Asc)
+        .limit(limit as u64)
+        .offset(offset as u64);
+    let (sql, values) = query.build_postgres(PostgresQueryBuilder);
+    let rows = client
+        .query(&sql, &values.as_params())
+        .await
+        .ctx("query lookup tables")?;
     let lookup_tables = rows
         .iter()
         .map(row_to_table)
         .collect::<anyhow::Result<Vec<_>>>()
         .ctx("parse lookup tables")?;
+    let (sql, values) = total_query.build_postgres(PostgresQueryBuilder);
     let total: i64 = client
-        .query_one(
-            "SELECT count(*) FROM lookup_tables WHERE ($1::text IS NULL OR name ILIKE $1)",
-            &[&name],
-        )
+        .query_one(&sql, &values.as_params())
         .await
         .ctx("count lookup tables")?
         .get(0);
