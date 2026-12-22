@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
-use crate::items::{ItemsStatsResponse, collect_item_stats};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{
@@ -67,16 +66,8 @@ pub struct ItemSchema {
     pub root_item_id: Uuid,
     pub root_template_id: Option<Uuid>,
     pub root_template_name: Option<String>,
-
-    /// Deprecated. Use `/ws/v1/items/subscribe_stats` instead.
-    /// This field will be removed once Patrolli Web has migrated to the WebSocket endpoint.
-    #[deprecated(
-        note = "Use /ws/v1/items/subscribe_stats instead. This field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
-    )]
-    pub stats: Option<ItemsStatsResponse>,
 }
 
-#[allow(deprecated)]
 impl TryFrom<&tokio_postgres::Row> for ItemSchema {
     type Error = Box<dyn std::error::Error>;
 
@@ -123,9 +114,6 @@ impl TryFrom<&tokio_postgres::Row> for ItemSchema {
             root_item_id: row.try_get(ItemColumn::RootItemId.as_str())?,
             root_template_id: row.try_get(ItemColumn::RootTemplateId.as_str())?,
             root_template_name: row.try_get(ItemColumn::RootTemplateName.as_str())?,
-
-            // Not stored in DB
-            stats: None,
         })
     }
 }
@@ -149,7 +137,6 @@ impl TryFrom<&tokio_postgres::Row> for ItemSchema {
         ("bearerAuth" = [])
     )
 )]
-#[allow(deprecated)]
 pub async fn get_item(
     State(state): State<Arc<AppState>>,
     Path(item_id): Path<Uuid>,
@@ -192,11 +179,7 @@ pub async fn get_item(
         ItemColumn::RootTemplateName,
     ];
     let row = fetch_item(&state, item_id, columns).await?;
-    let mut resp: ItemSchema = (&row).try_into().ctx("parse item from database row")?;
-
-    resp.stats = collect_item_stats(state, vec![item_id])
-        .await
-        .remove(&item_id);
+    let resp: ItemSchema = (&row).try_into().ctx("parse item from database row")?;
 
     Ok(ResponseData::from_status(StatusCode::OK).with_data(resp))
 }

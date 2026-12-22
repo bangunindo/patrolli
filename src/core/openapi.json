@@ -1237,15 +1237,6 @@
                 "$ref": "#/components/schemas/ItemKind"
               }
             }
-          },
-          {
-            "name": "collect_item_stats",
-            "in": "query",
-            "description": "If `true``, try to collect ItemStats from peers in cluster.",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
           }
         ],
         "responses": {
@@ -1760,94 +1751,6 @@
             }
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "tags": [
-          "items"
-        ],
-        "summary": "Update an item by ID",
-        "description": "Deprecated: use PUT /items/{item_id}/host, PUT /items/{item_id}/template or\nPUT /items/{item_id}/applied-template instead.",
-        "operationId": "update_item",
-        "parameters": [
-          {
-            "name": "item_id",
-            "in": "path",
-            "description": "Item UUID",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateItemRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Item updated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseData_UpdateItemRequest"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Account disabled or permission denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Item not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          }
-        },
-        "deprecated": true,
         "security": [
           {
             "bearerAuth": []
@@ -9956,17 +9859,6 @@
               "null"
             ]
           },
-          "stats": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ItemsStatsResponse",
-                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "template_id": {
             "type": [
               "string",
@@ -10684,17 +10576,6 @@
             "type": [
               "string",
               "null"
-            ]
-          },
-          "stats": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ItemsStatsResponse",
-                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
-              },
-              {
-                "type": "null"
-              }
             ]
           },
           "template_id": {
@@ -13942,17 +13823,6 @@
                   "null"
                 ]
               },
-              "stats": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/ItemsStatsResponse",
-                    "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
               "template_id": {
                 "type": [
                   "string",
@@ -14882,94 +14752,6 @@
               },
               "sticky_monitored_by": {
                 "type": "boolean"
-              }
-            }
-          },
-          "status_code": {
-            "type": "integer",
-            "format": "int32",
-            "example": 200,
-            "minimum": 0
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
-      "ResponseData_UpdateItemRequest": {
-        "type": "object",
-        "description": "Successful response",
-        "required": [
-          "status_code",
-          "success"
-        ],
-        "properties": {
-          "data": {
-            "type": "object",
-            "required": [
-              "flags",
-              "adm_status",
-              "config",
-              "labels"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32",
-                "default": 1
-              },
-              "config": {
-                "$ref": "#/components/schemas/ItemConfig"
-              },
-              "endpoint_id": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "uuid"
-              },
-              "flags": {
-                "type": "integer",
-                "format": "int32",
-                "default": 0
-              },
-              "labels": {},
-              "listener_id": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "uuid"
-              },
-              "name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "retry": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/ItemRetry",
-                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "schedule": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "timeout_ms": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int32"
               }
             }
           },
@@ -16745,75 +16527,6 @@
           },
           "sticky_monitored_by": {
             "type": "boolean"
-          }
-        }
-      },
-      "UpdateItemRequest": {
-        "type": "object",
-        "required": [
-          "flags",
-          "adm_status",
-          "config",
-          "labels"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32",
-            "default": 1
-          },
-          "config": {
-            "$ref": "#/components/schemas/ItemConfig"
-          },
-          "endpoint_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "flags": {
-            "type": "integer",
-            "format": "int32",
-            "default": 0
-          },
-          "labels": {},
-          "listener_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "retry": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ItemRetry",
-                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "schedule": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "timeout_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
           }
         }
       },
