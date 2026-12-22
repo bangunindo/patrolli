@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { AxiosRequestConfig } from 'axios'
+import { httpService } from '@/app/services/http.service'
 import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
 import type {
 	IBulkItemBffResponse,
@@ -12,11 +12,13 @@ import type {
 	IItemByStateListParams,
 	IItemByStateListResponse,
 	IItemForm,
+	IItemIpStatsParams,
+	IItemIPStatsResponse,
 	IItemListParams,
 	IItemListResponse,
 	IItemResponse
 } from '@@/shared/types/item.type'
-import { httpService } from '@/app/services/http.service'
+import type { AxiosRequestConfig } from 'axios'
 
 const itemsApi = {
 	path: '/api/items',
@@ -47,6 +49,19 @@ const itemsApi = {
 				...config,
 				params: query
 			},
+			clusterURLs
+		)
+	},
+
+	async getItemIpStats(
+		itemId: string,
+		query: IItemIpStatsParams,
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
+	): Promise<IItemIPStatsResponse | undefined> {
+		return httpService.get(
+			`${this.path}/${itemId}/ip-stats`,
+			{ ...config, params: query },
 			clusterURLs
 		)
 	},
