@@ -2,12 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::pipelines::runtime::{rename_hidden_processors, sync_runtime};
 use crate::handlers::pipelines::{
-    PipelineDetail, find_pipeline, fmt_ids, load_detail, missing_ids, now,
+    PIPELINE_COLUMNS, PipelineDetail, authorize_pipeline_write, fmt_ids, load_detail, missing_ids,
+    now, row_to_pipeline,
 };
-use crate::jwt::AuthUser;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -15,10 +16,11 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::GenericClient;
+use patrolli::authz::{Action, Actor};
 use patrolli::db::schema::{
     AdmStatus, HostTemplates, Hosts, ItemProcessors, Items, PipelineCanvases, PipelineHosts,
     PipelineNodeSinks, PipelineNodeSourceItems, PipelineNodeSources, PipelineNodes, PipelineSinks,
-    Pipelines, Sinks, Visibility,
+    Pipelines, Sinks,
 };
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -36,9 +38,6 @@ pub struct UpdatePipelineRequest {
     /// The `last_updated` of the pipeline when it was read.
     pub last_updated: DateTime<Utc>,
     pub name: String,
-    /// Only the owner can change it.
-    #[schema(value_type = i16)]
-    pub visibility: Visibility,
     #[schema(value_type = i16)]
     pub adm_status: AdmStatus,
     pub host_ids: BTreeSet<Uuid>,
@@ -61,7 +60,8 @@ pub struct PipelineSubsetInUse {
 
 /// Update a pipeline
 ///
-/// Replaces the name, visibility, status and the host and sink subsets.
+/// Replaces the name, status, and available hosts and sinks. Changing status or
+/// the available hosts and sinks requires their respective permissions.
 /// Disabling a pipeline stops what its sources receive from going further,
 /// without sending it anywhere else.
 #[utoipa::path(
@@ -78,7 +78,7 @@ pub struct PipelineSubsetInUse {
     responses(
         (status = 200, description = "Pipeline updated", body = ResponseData<PipelineDetail>),
         (status = 400, description = "Validation error", body = ResponseError),
-        (status = 403, description = "Only the owner can change the visibility", body = ResponseError),
+        (status = 403, description = "One or more pipeline changes are not permitted", body = ResponseError),
         (status = 404, description = "Pipeline not found or not visible to the caller", body = ResponseError),
         (status = 409, description = "The pipeline was saved after the caller read it, or a dropped host or sink is still used; `error.data` is a PipelineSubsetInUse", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -90,7 +90,7 @@ pub struct PipelineSubsetInUse {
 )]
 pub async fn update_pipeline(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(actor): Extension<Actor>,
     Path(pipeline_id): Path<Uuid>,
     Json(payload): Json<UpdatePipelineRequest>,
 ) -> Result<ResponseData<PipelineDetail>, ResponseError> {
@@ -105,20 +105,20 @@ pub async fn update_pipeline(
     let tx = client.transaction().await.ctx("start transaction")?;
 
     // lock pipeline, check nobody saved it since it was read
-    let pipeline = find_pipeline(&tx, pipeline_id, auth_user.user_id, true).await?;
+    let (pipeline, resource) =
+        authorize_pipeline_write(&tx, pipeline_id, &actor, Action::PipelinesEdit).await?;
     if pipeline.last_updated != payload.last_updated {
         return Err(ResponseError::from_status(StatusCode::CONFLICT)
             .with_title("Pipeline changed")
             .with_detail("The pipeline was saved after it was read. Read it again and retry."));
     }
-
-    // check only the owner changes visibility
-    if payload.visibility != pipeline.visibility
-        && pipeline.owner_user_id != Some(auth_user.user_id)
+    if pipeline.adm_status as i16 != payload.adm_status as i16 {
+        require(&actor, Action::PipelinesOperate, resource)?;
+    }
+    let detail = load_detail(&tx, pipeline.clone()).await?;
+    if detail.host_ids.iter().ne(&payload.host_ids) || detail.sink_ids.iter().ne(&payload.sink_ids)
     {
-        return Err(ResponseError::from_status(StatusCode::FORBIDDEN)
-            .with_title("Not the owner")
-            .with_detail("Only the owner can change the visibility of this pipeline"));
+        require(&actor, Action::PipelinesManageHostsSinks, resource)?;
     }
 
     // check hosts and sinks exist
@@ -140,7 +140,6 @@ pub async fn update_pipeline(
     }
 
     // find what still uses the dropped hosts and sinks
-    let detail = load_detail(&tx, pipeline.clone()).await?;
     let dropped_hosts: Vec<Uuid> = detail
         .host_ids
         .iter()
@@ -305,13 +304,14 @@ pub async fn update_pipeline(
         .table(Pipelines::Table)
         .values([
             (Pipelines::Name, payload.name.clone().into()),
-            (Pipelines::Visibility, (payload.visibility as i16).into()),
             (Pipelines::AdmStatus, (payload.adm_status as i16).into()),
             (Pipelines::LastUpdated, now.into()),
         ])
         .and_where(Expr::col(Pipelines::PipelineId).eq(pipeline_id))
+        .returning(DbQuery::returning().columns(PIPELINE_COLUMNS))
         .build_postgres(PostgresQueryBuilder);
-    tx.execute(sql.as_str(), &values.as_params())
+    let row = tx
+        .query_one(sql.as_str(), &values.as_params())
         .await
         .ctx("update pipeline")?;
 
@@ -331,7 +331,7 @@ pub async fn update_pipeline(
             .bad_request("Validation error")?;
     }
 
-    let pipeline = find_pipeline(&tx, pipeline_id, auth_user.user_id, false).await?;
+    let pipeline = row_to_pipeline(&row).ctx("parse updated pipeline")?;
     let detail = load_detail(&tx, pipeline).await?;
     tx.commit().await.ctx("commit transaction")?;
 

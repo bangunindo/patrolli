@@ -918,7 +918,6 @@ mod tests {
 #[cfg(test)]
 mod masking_tests {
     use super::*;
-    use crate::handlers::processors::create_processor::CreateProcessorRequest;
     use crate::handlers::processors::update_processor::UpdateProcessorRequest;
     use serde_json::json;
 
@@ -943,16 +942,11 @@ mod masking_tests {
                 config["config"]["masks"][0]["value_regex"] = json!(pattern);
             }
             let body = json!({"name": "mask", "adm_status": 1, "config": config});
-            let create = serde_json::from_value::<CreateProcessorRequest>(body.clone());
             let update = serde_json::from_value::<UpdateProcessorRequest>(body);
             let group: GraphProcessorGroupContentInput = serde_json::from_value(json!({
                 "processors": [{"processor_id": Uuid::now_v7(), "name": "mask", "config": config}]
             }))
             .unwrap();
-            assert_eq!(
-                create.is_ok_and(|request| request.validate().is_ok()),
-                valid
-            );
             assert_eq!(
                 update.is_ok_and(|request| request.validate().is_ok()),
                 valid

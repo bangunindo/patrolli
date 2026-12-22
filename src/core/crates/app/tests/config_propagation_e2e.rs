@@ -548,7 +548,7 @@ async fn runtime_policies_reload_independently_and_only_affect_new_tokens() -> R
 #[tokio::test]
 async fn api_changes_reach_the_running_node() -> Result<()> {
     setup::setup_logging();
-    let (db, _pool) = setup::setup_db().await;
+    let (db, pool) = setup::setup_db().await;
     let dir = tempfile::tempdir()?;
     let control: PathBuf = dir.path().join("control.jsonl");
     let toggled: PathBuf = dir.path().join("toggled.jsonl");
@@ -754,13 +754,10 @@ async fn api_changes_reach_the_running_node() -> Result<()> {
     // input: the delete then logs an upsert (the inputs go first) and a delete
     // in one transaction, and the node has to take the delete as the latest.
     info!("deleting the toggled sink");
-    let processor_id = node
-        .create(
-            "/processors",
-            &json!({ "name": "unused", "adm_status": 1, "config": { "type": "null" } }),
-            "processor_id",
-        )
-        .await?;
+    let mut conn = pool.get().await?;
+    let tx = conn.transaction().await?;
+    let processor_id = setup::create_processor(&tx, "unused").await?;
+    tx.commit().await?;
     toggled_sink["inputs"] = json!([processor_id]);
     node.call(Method::PUT, &toggled_path, Some(&toggled_sink))
         .await?;

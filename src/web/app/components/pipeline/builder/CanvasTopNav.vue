@@ -5,13 +5,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { computed, onUnmounted, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Badge as UiBadge } from '@/components/ui/badge'
 import { Button as UiButton } from '@/components/ui/button'
 import UiIcon from '@/components/ui/icon/Icon.vue'
 import { Separator as UiSeparator } from '@/components/ui/separator'
 import HostSelectorPopover from '@/components/pipeline/HostSelectorPopover.vue'
+import PipelineAccessModal from '@/components/pipeline/access/PipelineAccessModal.vue'
 import SinkSelectorPopover from '@/components/pipeline/SinkSelectorPopover.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
@@ -91,6 +92,8 @@ const mappedSinks = computed<ISinkSelectorItem[]>(() =>
 const selectedHostIds = computed(() => store.pipelineDetail?.host_ids || [])
 const selectedSinkIds = computed(() => store.pipelineDetail?.sink_ids || [])
 
+const accessModalOpen = ref(false)
+
 function goBack() {
 	router.push('/pipeline')
 }
@@ -143,6 +146,19 @@ function goBack() {
 
 			<div class="flex items-center gap-2">
 				<UiButton
+					variant="outline"
+					size="xs"
+					class="gap-1 text-[10px] border-primary text-primary hover:bg-accent hover:text-accent-foreground"
+					title="Manage who can access this pipeline"
+					:disabled="!store.pipelineDetail"
+					data-testid="builder-access-button"
+					@click="accessModalOpen = true"
+				>
+					<UiIcon name="account-multiple-outline" size="14px" />
+					<span>Access</span>
+				</UiButton>
+
+				<UiButton
 					size="xs"
 					class="gap-1 text-[10px]"
 					title="Select hosts for this pipeline"
@@ -188,6 +204,13 @@ function goBack() {
 			</div>
 		</div>
 	</div>
+
+	<PipelineAccessModal
+		v-model:open="accessModalOpen"
+		:pipeline-id="store.pipelineId"
+		:pipeline-name="store.pipelineDetail?.name"
+		:cluster-url="store.clusterUrl ?? undefined"
+	/>
 
 	<HostSelectorPopover
 		:model-value="store.hostSelectorModalOpen"

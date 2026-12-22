@@ -11,12 +11,13 @@ import {
 	ListItemsQueryParams,
 	ListItemsResponse
 } from '@@/shared/generated/items.type'
-import { z } from 'zod'
 import type {
 	ExecuteNowResponse,
-	ResponseDataExecuteNowResponse
+	ResponseDataExecuteNowResponse,
+	ResponseDataItemIpStatsResponseOutput
 } from '@@/shared/generated/patrolliAPI.schemas.type'
 import type { IBaseResponse, IFilterParam, TAdmStatus } from '@@/shared/types/api.type'
+import { z } from 'zod'
 
 export const ZodItem = GetItemResponse.shape.data.unwrap()
 export const ZodItems = ListItemsResponse.shape.data.unwrap().shape.items.element
@@ -111,6 +112,7 @@ export const TemplateItemFormSchema = CreateTemplateItemBody.extend({
 
 export interface IItemForm extends z.infer<typeof ItemFormSchema> {}
 export interface IItemTemplateForm extends z.infer<typeof CreateTemplateItemBody> {}
+export interface IItemIPStatsResponse extends ResponseDataItemIpStatsResponseOutput {}
 
 export interface IItemListParams
 	extends Partial<z.infer<typeof ListItemsQueryParams>>, IFilterParam {
@@ -144,6 +146,14 @@ export interface IItemByStateListParams {
 	offset?: number
 }
 
+export interface IItemIpStatsParams {
+	ip?: string
+	sort?: 'ip' | 'first_seen' | 'last_seen' | 'total_records'
+	order?: 'asc' | 'desc'
+	limit?: number
+	offset?: number
+}
+
 export interface IItemListResponse extends IBaseResponse {
 	data: {
 		items: IItems[]
@@ -163,6 +173,8 @@ export interface IItemByStateListResponse extends IBaseResponse {
 export interface IItemResponse extends IBaseResponse {
 	data?: IItem
 }
+
+export interface IItemIpStats extends Pick<IItemIPStatsResponse, 'data'> {}
 
 export type IExecuteNowData = ExecuteNowResponse
 

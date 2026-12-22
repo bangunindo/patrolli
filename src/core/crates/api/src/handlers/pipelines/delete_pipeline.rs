@@ -3,14 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
-use crate::handlers::pipelines::find_pipeline;
+use crate::handlers::pipelines::authorize_pipeline_write;
 use crate::handlers::pipelines::runtime::{delete_processors, owned_processor_ids};
-use crate::jwt::AuthUser;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use patrolli::authz::{Action, Actor};
 use patrolli::db::schema::Pipelines;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -21,8 +21,7 @@ type DeletePipelineResponse = ();
 
 /// Delete a pipeline
 ///
-/// Only the owner can delete a pipeline. A pipeline whose owner was deleted
-/// can be deleted by anyone.
+/// Requires pipeline ownership or the `pipelines:delete` grant for all pipelines.
 #[utoipa::path(
     delete,
     path = "/pipelines/{pipeline_id}",
@@ -31,7 +30,7 @@ type DeletePipelineResponse = ();
     ),
     responses(
         (status = 204, description = "Pipeline deleted", body = ResponseData<DeletePipelineResponse>),
-        (status = 403, description = "Caller is not the owner", body = ResponseError),
+        (status = 403, description = "Pipeline deletion not permitted", body = ResponseError),
         (status = 404, description = "Pipeline not found or not visible to the caller", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -42,22 +41,13 @@ type DeletePipelineResponse = ();
 )]
 pub async fn delete_pipeline(
     State(state): State<Arc<AppState>>,
-    Extension(auth_user): Extension<AuthUser>,
+    Extension(actor): Extension<Actor>,
     Path(pipeline_id): Path<Uuid>,
 ) -> Result<ResponseData<DeletePipelineResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start transaction")?;
 
-    // lock pipeline, only its owner can delete it
-    let pipeline = find_pipeline(&tx, pipeline_id, auth_user.user_id, true).await?;
-    if pipeline
-        .owner_user_id
-        .is_some_and(|owner| owner != auth_user.user_id)
-    {
-        return Err(ResponseError::from_status(StatusCode::FORBIDDEN)
-            .with_title("Not the owner")
-            .with_detail("Only the owner can delete this pipeline"));
-    }
+    authorize_pipeline_write(&tx, pipeline_id, &actor, Action::PipelinesDelete).await?;
 
     // collect processors before the nodes that reference them are gone
     let processor_ids = owned_processor_ids(&tx, pipeline_id)

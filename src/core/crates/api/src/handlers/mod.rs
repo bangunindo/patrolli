@@ -15,7 +15,6 @@ mod list_filters;
 pub(super) mod listeners;
 pub(super) mod nodes;
 pub(super) mod pipelines;
-pub(super) mod processor_builder;
 pub(super) mod processors;
 pub(super) mod sinks;
 pub(super) mod templates;
