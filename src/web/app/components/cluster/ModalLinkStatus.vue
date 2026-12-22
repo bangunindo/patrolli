@@ -5,11 +5,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { useClusterStore } from '@/stores/cluster.store'
-import { storeToRefs } from 'pinia'
-import { computed, watch } from 'vue'
+import { useClusterStore } from '@/stores/cluster.store';
+import { storeToRefs } from 'pinia';
+import { computed, watch } from 'vue';
 
 const headerTable = [
+	{ key: 'src_node_name', title: 'Node Name' },
 	{ key: 'src_node_id', title: 'Source Node' },
 	{ key: 'dst_address', title: 'Destination Node' },
 	{ key: 'status', title: 'Connection Status' },
