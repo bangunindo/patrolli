@@ -17,7 +17,7 @@ use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::{
     AdmStatus, HostTemplates, Items, PipelineCanvases, PipelineNodeSinks, PipelineNodeSourceItems,
-    PipelineNodes, Pipelines, Visibility,
+    PipelineNodes, Pipelines,
 };
 use sea_query::extension::postgres::PgExpr;
 use sea_query::{
@@ -73,10 +73,6 @@ impl From<PipelineOrderBy> for ColumnRef {
 pub struct ListPipelineResponseInner {
     pub pipeline_id: Uuid,
     pub name: String,
-    /// Always `0` (private).
-    #[deprecated(note = "Pipelines are private.")]
-    #[schema(value_type = i16)]
-    pub visibility: Visibility,
     pub sink_count: i64,
     pub host_count: i64,
     pub owner_user_id: Option<Uuid>,
@@ -88,14 +84,12 @@ pub struct ListPipelineResponseInner {
     pub last_updated: DateTime<Utc>,
 }
 
-#[allow(deprecated)]
 fn row_to_list_pipeline(row: &tokio_postgres::Row) -> anyhow::Result<ListPipelineResponseInner> {
     let pipeline = row_to_pipeline(row)?;
 
     Ok(ListPipelineResponseInner {
         pipeline_id: pipeline.pipeline_id,
         name: pipeline.name,
-        visibility: Visibility::Private,
         sink_count: row.try_get("sink_count")?,
         host_count: row.try_get("host_count")?,
         owner_user_id: pipeline.owner_user_id,

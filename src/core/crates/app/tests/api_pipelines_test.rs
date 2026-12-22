@@ -118,7 +118,6 @@ async fn create_returns_the_pipeline_with_one_empty_canvas() {
     .await;
 
     assert_eq!(created["name"], "p1");
-    assert_eq!(created["visibility"], 0, "private by default");
     assert_eq!(created["adm_status"], 1, "enabled by default");
     assert_eq!(created["owner_user_id"], json!(alice.user_id));
     assert_eq!(created["host_ids"], json!([host_a, host_b]));
@@ -140,7 +139,7 @@ async fn create_returns_the_pipeline_with_one_empty_canvas() {
         json!({ "name": "p2", "visibility": 5, "adm_status": 0 }),
     )
     .await;
-    assert_eq!(created["visibility"], 0);
+    assert!(created.get("visibility").is_none());
     assert_eq!(created["adm_status"], 0);
     assert_eq!(created["host_ids"], json!([]));
     assert_eq!(created["sink_ids"], json!([]));
@@ -225,7 +224,7 @@ async fn list_filters_pipeline_access_before_paging_and_counting() {
     assert_eq!(names(&all), ["alice private", "alice public", "bob public"]);
     let first = &all["pipelines"][0];
     assert_eq!(first["owner_user_id"], json!(alice.user_id));
-    assert_eq!(first["visibility"], 0);
+    assert!(first.get("visibility").is_none());
     assert!(first.get("canvases").is_none(), "list rows carry no detail");
 
     let all = list(&h, &bob, "").await;
@@ -584,8 +583,12 @@ async fn unowned_pipeline_is_hidden_from_uninvited_readers() {
     assert_eq!(body["data"]["owner_user_id"], Value::Null);
     assert_eq!(body["data"]["adm_status"], private["adm_status"]);
     assert_eq!(get(&h, &viewer, id).await.0, StatusCode::OK);
-    assert_eq!(body["data"]["visibility"], 0);
-    assert_eq!(list(&h, &admin, "").await["pipelines"][0]["visibility"], 0);
+    assert!(body["data"].get("visibility").is_none());
+    assert!(
+        list(&h, &admin, "").await["pipelines"][0]
+            .get("visibility")
+            .is_none()
+    );
     assert_eq!(delete(&h, &bob, id).await.0, StatusCode::NOT_FOUND);
     assert_eq!(delete(&h, &admin, id).await.0, StatusCode::NO_CONTENT);
 }
@@ -3236,7 +3239,7 @@ async fn editor_can_operate_but_cannot_change_available_hosts_or_sinks() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["name"], "edited");
     assert_eq!(body["data"]["adm_status"], 0);
-    assert_eq!(body["data"]["visibility"], 0);
+    assert!(body["data"].get("visibility").is_none());
     assert_eq!(body["data"]["host_ids"], json!([]));
     assert_eq!(body["data"]["sink_ids"], json!([]));
 }

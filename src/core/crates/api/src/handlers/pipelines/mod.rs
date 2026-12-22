@@ -39,7 +39,6 @@ use patrolli::authz::{Action, Actor, PipelineAccess, PipelineRole, Resource};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{
     AdmStatus, PipelineCanvases, PipelineHosts, PipelineSinks, PipelineUserRoles, Pipelines, Users,
-    Visibility,
 };
 use sea_query::{
     Cond, Expr, ExprTrait, IntoColumnRef, IntoTableRef, LockType, Order, PostgresQueryBuilder,
@@ -139,10 +138,6 @@ pub struct PipelineCanvas {
 pub struct PipelineDetail {
     pub pipeline_id: Uuid,
     pub name: String,
-    /// Always `0` (private).
-    #[deprecated(note = "Pipelines are private.")]
-    #[schema(value_type = i16)]
-    pub visibility: Visibility,
     /// Null when the owner was deleted.
     pub owner_user_id: Option<Uuid>,
     #[schema(value_type = i16)]
@@ -310,7 +305,6 @@ async fn query_pipeline(
 }
 
 /// Adds the host and sink subsets and the canvases to a pipeline.
-#[allow(deprecated)]
 async fn load_detail(
     client: &impl GenericClient,
     pipeline: ManagedPipeline,
@@ -368,7 +362,6 @@ async fn load_detail(
     Ok(PipelineDetail {
         pipeline_id: id,
         name: pipeline.name,
-        visibility: Visibility::Private,
         owner_user_id: pipeline.owner_user_id,
         adm_status: pipeline.adm_status,
         created_at: pipeline.created_at,
