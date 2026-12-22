@@ -21,7 +21,6 @@ test.describe('Pipeline Management Feature', () => {
 			const tableHeader = pipelinePage.table.locator('thead')
 			await expect(tableHeader.getByText(/pipeline name/i)).toBeVisible()
 			await expect(tableHeader.getByText(/status/i)).toBeVisible()
-			await expect(tableHeader.getByText(/access/i)).toBeVisible()
 			await expect(tableHeader.getByText(/assigned resources/i)).toBeVisible()
 			await expect(tableHeader.getByText(/last update/i)).toBeVisible()
 		})
@@ -91,7 +90,6 @@ test.describe('Pipeline Management Feature', () => {
 				await pipelinePage.searchPipeline(pipelineName)
 				const pipelineRow = pipelinePage.getPipelineRow(pipelineName)
 				await expect(pipelineRow).toBeVisible()
-				await expect(pipelineRow.getByText('Private', { exact: true })).toBeVisible()
 
 				// 3. Edit Metadata
 				const detailPromise = pipelinePage.page
@@ -125,7 +123,6 @@ test.describe('Pipeline Management Feature', () => {
 				await pipelinePage.searchPipeline(editedName)
 				const editedRow = pipelinePage.getPipelineRow(editedName)
 				await expect(editedRow).toBeVisible()
-				await expect(editedRow.getByText('Private', { exact: true })).toBeVisible()
 
 				// 4. Toggle Status (Stop Pipeline)
 				await pipelinePage.openPipelineAction(editedName, 'Stop')

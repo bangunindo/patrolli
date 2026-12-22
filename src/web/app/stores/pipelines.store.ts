@@ -183,7 +183,6 @@ export const usePipelineStore = defineStore(
 				status,
 				adm_status: item.adm_status,
 				visibility: item.visibility,
-				memberCount: typeof item.member_count === 'number' ? item.member_count : undefined,
 				assignedHostsCount: item.host_count ?? hostIds.length,
 				assignedSinksCount: item.sink_count ?? sinkIds.length,
 				lastUpdate: formatUtcDate(item.last_updated, undefined, 'Just now'),
@@ -385,7 +384,6 @@ export const usePipelineStore = defineStore(
 				const payload: CreatePipelineRequest = {
 					name: form.name.trim(),
 					adm_status: 1,
-					visibility: 0,
 					host_ids: form.assignedHosts,
 					sink_ids: form.assignedSinks
 				}

@@ -566,7 +566,6 @@ describe('Pipeline Store & Multicluster Integration', () => {
 			{
 				name: 'Test Pipeline',
 				adm_status: 1,
-				visibility: 0,
 				host_ids: ['host-1'],
 				sink_ids: ['sink-1']
 			},

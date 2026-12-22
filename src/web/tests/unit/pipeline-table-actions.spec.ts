@@ -91,7 +91,6 @@ describe('Pipeline Table & Bulk Selection', () => {
 				<div v-if="data?.length" class="mock-app-table">
 					<slot name="col.name" :data="data[0]" />
 					<slot name="col.status" :data="data[0]" />
-					<slot name="col.access" :data="data[0]" />
 					<slot name="col.assigned_resources" :data="data[0]" />
 					<slot name="col.action" :data="data[0]" />
 				</div>

@@ -27,8 +27,6 @@ export interface IPipelineItem {
 	status: PipelineStatus
 	adm_status?: number
 	visibility?: number
-	/** Invited users, excluding the owner. Undefined until core returns `member_count`. */
-	memberCount?: number
 	assignedHostsCount: number
 	assignedSinksCount: number
 	lastUpdate: string
