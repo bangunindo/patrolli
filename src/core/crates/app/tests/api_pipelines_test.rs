@@ -1273,6 +1273,18 @@ async fn processor_group_preview_checks_pipeline_access_and_closes_after_revocat
         next_preview_message(&mut editor_socket).await,
         json!({"type":"reset","draft_id":2})
     );
+    let (mut saved_socket, _) = connect(&editor).await.unwrap();
+    for socket in [&mut saved_socket, &mut editor_socket] {
+        socket
+            .send(WsMessage::Text(
+                r#"{"type":"draft","id":3,"processors":42}"#.into(),
+            ))
+            .await
+            .unwrap();
+        let reply = next_preview_message(socket).await;
+        assert_eq!(reply["type"], "draft_rejected", "{reply}");
+        assert_eq!(reply["draft_id"], 3);
+    }
     let (status, body) = send(
         h.request(
             Method::PATCH,
@@ -1294,6 +1306,13 @@ async fn processor_group_preview_checks_pipeline_access_and_closes_after_revocat
     })
     .await
     .expect("draft socket should close after role downgrade");
+    saved_socket
+        .send(WsMessage::Text(
+            r#"{"type":"draft","id":4,"processors":[]}"#.into(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(next_preview_message(&mut saved_socket).await, viewer_reply);
     assert!(
         connect(&editor).await.is_ok(),
         "former editor can reconnect for saved preview"

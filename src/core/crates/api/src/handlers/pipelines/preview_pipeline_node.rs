@@ -508,7 +508,8 @@ async fn drive(
                                     return Ok(Some("access_lost"));
                                 }
                             }
-                            authority.draft_active.store(true, Ordering::Relaxed);
+                            // Draft permission is required while validation is in flight, too.
+                            let was_draft_active = authority.draft_active.swap(true, Ordering::Relaxed);
                             let Some(draft) = run_blocking(&authority.cancelled, move || {
                                 let draft: DraftRequest = serde_json::from_str(&text)?;
                                 Ok::<_, anyhow::Error>((draft.id, parse_draft(draft.processors)))
@@ -537,6 +538,7 @@ async fn drive(
                                     send_all(socket, messages).await?;
                                 }
                                 Err(e) => {
+                                    authority.draft_active.store(was_draft_active, Ordering::Relaxed);
                                     let detail = format!("{e:#}");
                                     send(socket, &ServerMessage::DraftRejected { draft_id: id, detail }).await?;
                                 }
