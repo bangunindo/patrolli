@@ -16,7 +16,6 @@ import type {
 import type z from 'zod'
 
 export type PipelineStatus = 'running' | 'stopped' | 'draft'
-export type PipelineAccess = 'public' | 'private'
 
 export type IPipelineQueryParams = z.infer<typeof ListPipelinesQueryParams>
 export type IGetPipelineParams = z.infer<typeof GetPipelineParams>
@@ -27,7 +26,6 @@ export interface IPipelineItem {
 	code: string
 	status: PipelineStatus
 	adm_status?: number
-	access: PipelineAccess
 	visibility?: number
 	assignedHostsCount: number
 	assignedSinksCount: number
@@ -57,7 +55,6 @@ export interface ISinkSelectorItem {
 export interface IPipelineCreateForm {
 	name: string
 	cluster_url: string
-	access: PipelineAccess
 	visibility: number
 	adm_status: number
 	accessibleUsers: string[]

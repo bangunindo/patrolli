@@ -67,11 +67,6 @@ function getSinkName(sinkId: string) {
 	return pipelineStore.sinkNameCache[sinkId] || sinkId
 }
 
-function selectAccess(access: 'public' | 'private') {
-	pipelineStore.form.access = access
-	pipelineStore.form.visibility = access === 'public' ? 1 : 0
-}
-
 function removeHost(hostId: string) {
 	const idx = pipelineStore.form.assignedHosts.indexOf(hostId)
 	if (idx > -1) pipelineStore.form.assignedHosts.splice(idx, 1)
@@ -234,78 +229,6 @@ async function handleCreate() {
 						placeholder="enter pipeline name"
 						required
 					/>
-				</div>
-
-				<!-- Field: Pipeline Access -->
-				<div class="flex flex-col gap-2">
-					<div class="flex items-center gap-1.5">
-						<label class="text-xs font-semibold text-slate-800 dark:text-slate-200">
-							Pipeline Access <span class="text-[#DA1E28] font-bold">*</span>
-						</label>
-						<UiIcon name="information-outline" size="14px" class="text-slate-400" />
-					</div>
-
-					<div class="flex flex-col gap-3">
-						<!-- Radio Public matching Figma -->
-						<div
-							class="flex items-start gap-2.5 cursor-pointer select-none"
-							@click="selectAccess('public')"
-						>
-							<div
-								class="w-4 h-4 mt-0.5 rounded-full border flex items-center justify-center shrink-0 transition-colors"
-								:class="
-									pipelineStore.form.access === 'public'
-										? 'border-sky-600'
-										: 'border-slate-300 dark:border-slate-600'
-								"
-							>
-								<div
-									v-if="pipelineStore.form.access === 'public'"
-									class="w-2 h-2 rounded-full bg-sky-600"
-								/>
-							</div>
-							<div class="flex flex-col">
-								<span
-									class="text-xs font-medium text-slate-900 dark:text-slate-100"
-								>
-									Public
-								</span>
-								<span class="text-xs text-slate-400 dark:text-slate-500">
-									Accessible to all team members
-								</span>
-							</div>
-						</div>
-
-						<!-- Radio Private matching Figma -->
-						<div
-							class="flex items-start gap-2.5 cursor-pointer select-none"
-							@click="selectAccess('private')"
-						>
-							<div
-								class="w-4 h-4 mt-0.5 rounded-full border flex items-center justify-center shrink-0 transition-colors"
-								:class="
-									pipelineStore.form.access === 'private'
-										? 'border-sky-600'
-										: 'border-slate-300 dark:border-slate-600'
-								"
-							>
-								<div
-									v-if="pipelineStore.form.access === 'private'"
-									class="w-2 h-2 rounded-full bg-sky-600"
-								/>
-							</div>
-							<div class="flex flex-col">
-								<span
-									class="text-xs font-medium text-slate-900 dark:text-slate-100"
-								>
-									Private
-								</span>
-								<span class="text-xs text-slate-400 dark:text-slate-500">
-									Only visible to you and workspace administrators
-								</span>
-							</div>
-						</div>
-					</div>
 				</div>
 			</div>
 
