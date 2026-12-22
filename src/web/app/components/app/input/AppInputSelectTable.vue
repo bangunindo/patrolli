@@ -224,8 +224,6 @@ const iconMap = {
 	Host: 'server',
 	Endpoint: 'api',
 	Listener: 'api',
-	Items: 'database',
-	Processor: 'cog',
 	Sink: 'server',
 	'': 'cog'
 }

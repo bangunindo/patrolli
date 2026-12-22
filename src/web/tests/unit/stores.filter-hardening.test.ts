@@ -14,8 +14,7 @@ const {
 	mockGetTemplates,
 	mockGetPipelines,
 	mockGetUsers,
-	mockGetUserSummary,
-	mockGetProcessors
+	mockGetUserSummary
 } = vi.hoisted(() => ({
 	mockGetEndpoints: vi.fn(),
 	mockGetHosts: vi.fn(),
@@ -25,8 +24,7 @@ const {
 	mockGetTemplates: vi.fn(),
 	mockGetPipelines: vi.fn(),
 	mockGetUsers: vi.fn(),
-	mockGetUserSummary: vi.fn(),
-	mockGetProcessors: vi.fn()
+	mockGetUserSummary: vi.fn()
 }))
 
 vi.mock('@/app/api/endpoints.api', () => ({
@@ -67,15 +65,10 @@ vi.mock('@/app/api/users.api', () => ({
 	}
 }))
 
-vi.mock('@/app/api/processors.api', () => ({
-	default: { get: mockGetProcessors }
-}))
-
 import { useEndpointsStore } from '@/stores/endpoints.store'
 import { useHostsStore } from '@/stores/hosts.store'
 import { useItemsStore } from '@/stores/items.store'
 import { usePipelineStore } from '@/stores/pipelines.store'
-import { useProcessorStore } from '@/stores/processors.store'
 import { useTemplatesStore } from '@/stores/templates.store'
 import { useUsersStore } from '@/stores/users.store'
 
@@ -223,42 +216,6 @@ describe('store error isolation and stale-request hardening', () => {
 		store.filter.limit = 50
 		store.pagination.rows = 50
 		store.resetFilter()
-		expect(store.filter.limit).toBe(10)
-		expect(store.pagination.rows).toBe(10)
-	})
-
-	it('ignores stale fetchProcessors responses and exposes resetFilter', async () => {
-		const store = useProcessorStore()
-		let resolveFirst!: (val: any) => void
-		mockGetProcessors
-			.mockImplementationOnce(
-				() =>
-					new Promise((resolve) => {
-						resolveFirst = resolve
-					})
-			)
-			.mockResolvedValueOnce({
-				success: true,
-				data: { processors: [{ processor_id: 'pr2', name: 'New' }], total: 1 }
-			})
-
-		const first = store.fetchProcessors()
-		const second = store.fetchProcessors()
-		await second
-		resolveFirst({
-			success: true,
-			data: { processors: [{ processor_id: 'pr1', name: 'Stale' }], total: 10 }
-		})
-		await first
-
-		expect(store.processors.map((p) => p.processor_id)).toEqual(['pr2'])
-		expect(store.pagination.totalRecords).toBe(1)
-
-		store.filter.name = 'abc'
-		store.filter.limit = 50
-		store.pagination.rows = 50
-		store.resetFilter()
-		expect(store.filter.name).toBeUndefined()
 		expect(store.filter.limit).toBe(10)
 		expect(store.pagination.rows).toBe(10)
 	})

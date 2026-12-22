@@ -111,6 +111,36 @@ export interface ISinkNodeData {
 	type: string
 }
 
+export type ProcessorSaveState = 'draft' | 'saved' | 'unsaved'
+
+function stableStringify(value: unknown): string {
+	if (value === null || typeof value !== 'object') {
+		return JSON.stringify(value)
+	}
+	if (Array.isArray(value)) {
+		return `[${value.map((item) => (item === undefined ? 'null' : stableStringify(item))).join(',')}]`
+	}
+	const record = value as Record<string, unknown>
+	const keys = Object.keys(record)
+		.filter((k) => record[k] !== undefined)
+		.sort()
+	return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(record[k])}`).join(',')}}`
+}
+
+function serializeProcessorForSnapshot(p: IGroupProcessorItem): string {
+	const rawCfg = p.config
+	const procType = rawCfg?.type || rawCfg?.module || p.module || 'null'
+	const normalizedConfig = {
+		type: procType,
+		...(procType !== 'null' && rawCfg?.config !== undefined ? { config: rawCfg.config } : {})
+	}
+	return stableStringify({
+		name: p.name || 'Processor',
+		adm_status: p.status !== false ? 1 : 0,
+		config: normalizedConfig
+	})
+}
+
 export function mapProcessorsForPreviewDraft(rawProcessors: IGroupProcessorItem[] = []) {
 	return rawProcessors.map((p) => {
 		let cfg = p.config
@@ -264,6 +294,78 @@ export const usePipelineBuildStore = defineStore(
 			isOpen: false
 		})
 
+		const savedProcessorSnapshots = ref<
+			Record<string, Record<string, { index: number; signature: string }>>
+		>({})
+
+		function captureSavedProcessorsSnapshot(
+			nodeId: string,
+			processors: IGroupProcessorItem[] = []
+		) {
+			const snap: Record<string, { index: number; signature: string }> = {}
+			processors.forEach((p, idx) => {
+				snap[p.processor_id] = {
+					index: idx,
+					signature: serializeProcessorForSnapshot(p)
+				}
+			})
+			savedProcessorSnapshots.value[nodeId] = snap
+		}
+
+		function getProcessorSaveStates(nodeId?: string): Record<string, ProcessorSaveState> {
+			if (!nodeId) return {}
+			const node = nodes.value.find((n: any) => n.id === nodeId || n.node_id === nodeId)
+			const currentProcs: IGroupProcessorItem[] = node?.data?.processors || []
+			const nodeSnap = node
+				? (savedProcessorSnapshots.value[node.id] ?? savedProcessorSnapshots.value[nodeId])
+				: savedProcessorSnapshots.value[nodeId]
+			const states: Record<string, ProcessorSaveState> = {}
+			currentProcs.forEach((p, idx) => {
+				if (!nodeSnap || !nodeSnap[p.processor_id]) {
+					states[p.processor_id] = 'draft'
+					return
+				}
+				const saved = nodeSnap[p.processor_id]
+				states[p.processor_id] =
+					saved.index === idx && saved.signature === serializeProcessorForSnapshot(p)
+						? 'saved'
+						: 'unsaved'
+			})
+			return states
+		}
+
+		function getProcessorSaveState(nodeId?: string, processorId?: string): ProcessorSaveState {
+			if (!nodeId || !processorId) return 'draft'
+			return getProcessorSaveStates(nodeId)[processorId] ?? 'draft'
+		}
+
+		function hasSavedProcessorSnapshot(nodeId?: string): boolean {
+			if (!nodeId) return false
+			const node = nodes.value.find((n: any) => n.id === nodeId || n.node_id === nodeId)
+			return Boolean(
+				node
+					? (savedProcessorSnapshots.value[node.id] ??
+							savedProcessorSnapshots.value[nodeId])
+					: savedProcessorSnapshots.value[nodeId]
+			)
+		}
+
+		function hasUnsavedProcessorChanges(nodeId?: string): boolean {
+			if (!nodeId) return false
+			const node = nodes.value.find((n: any) => n.id === nodeId || n.node_id === nodeId)
+			if (!node) return false
+			const currentProcs: IGroupProcessorItem[] = node.data?.processors || []
+			const nodeSnap =
+				savedProcessorSnapshots.value[node.id] ?? savedProcessorSnapshots.value[nodeId]
+			if (!nodeSnap) return currentProcs.length > 0
+			if (currentProcs.length !== Object.keys(nodeSnap).length) return true
+			return currentProcs.some((p, idx) => {
+				const saved = nodeSnap[p.processor_id]
+				if (!saved) return true
+				return saved.index !== idx || saved.signature !== serializeProcessorForSnapshot(p)
+			})
+		}
+
 		async function fetchPipelineItems() {
 			const hostIds = pipelineDetail.value?.host_ids
 			if (!hostIds || hostIds.length === 0) {
@@ -314,6 +416,7 @@ export const usePipelineBuildStore = defineStore(
 			isDirty.value = false
 			nodes.value = []
 			edges.value = []
+			savedProcessorSnapshots.value = {}
 			selectedNode.value = undefined
 			hostSelectorModalOpen.value = false
 			sinkSelectorModalOpen.value = false
@@ -505,6 +608,7 @@ export const usePipelineBuildStore = defineStore(
 
 		function buildGraphRepresentation() {
 			selectedNode.value = undefined
+			savedProcessorSnapshots.value = {}
 			const existingNodes = canvasGraph.value?.graph?.nodes || []
 			const existingRelations = canvasGraph.value?.graph?.relations || []
 
@@ -578,12 +682,7 @@ export const usePipelineBuildStore = defineStore(
 											p.config?.module ||
 											'null',
 										status: isStatusActive,
-										adm_status:
-											p.adm_status !== undefined
-												? Number(p.adm_status)
-												: isStatusActive
-													? 1
-													: 2,
+										adm_status: isStatusActive ? 1 : 0,
 										item_ids: p.item_ids || [],
 										type: p.type || 'Transform',
 										config: p.config
@@ -593,6 +692,7 @@ export const usePipelineBuildStore = defineStore(
 						const activeCount = normalizedProcessors.filter(
 							(p) => p.status !== false
 						).length
+						captureSavedProcessorsSnapshot(nodeId, normalizedProcessors)
 						nodeData = {
 							id: nodeId,
 							node_id: nodeId,
@@ -1085,6 +1185,7 @@ export const usePipelineBuildStore = defineStore(
 		function removeNode(id: string) {
 			nodes.value = nodes.value.filter((n: any) => n.id !== id)
 			edges.value = edges.value.filter((e: any) => e.source !== id && e.target !== id)
+			delete savedProcessorSnapshots.value[id]
 			if (selectedNode.value && (selectedNode.value as any).id === id) {
 				selectedNode.value = undefined
 			}
@@ -1179,7 +1280,10 @@ export const usePipelineBuildStore = defineStore(
 			const node = nodes.value.find((n: any) => n.id === nodeId)
 			if (!node) return
 			if (!node.data.processors) node.data.processors = []
-			node.data.processors.push(item)
+			node.data.processors.push({
+				...item,
+				adm_status: item.status !== false ? 1 : 0
+			})
 			syncProcessorCounts(node)
 			markDirty()
 		}
@@ -1195,10 +1299,25 @@ export const usePipelineBuildStore = defineStore(
 				(p: IGroupProcessorItem) => p.processor_id === processorId
 			)
 			if (idx !== -1) {
-				node.data.processors[idx] = {
-					...node.data.processors[idx],
-					...updated
+				const prev = node.data.processors[idx]
+				const normalizedStatus =
+					updated.status !== undefined
+						? { status: updated.status, adm_status: updated.status !== false ? 1 : 0 }
+						: updated.adm_status !== undefined
+							? {
+									status: Number(updated.adm_status) === 1,
+									adm_status: Number(updated.adm_status) === 1 ? 1 : 0
+								}
+							: {}
+				const next: IGroupProcessorItem = {
+					...prev,
+					...updated,
+					...normalizedStatus
 				}
+				if (serializeProcessorForSnapshot(prev) === serializeProcessorForSnapshot(next)) {
+					return
+				}
+				node.data.processors[idx] = next
 				syncProcessorCounts(node)
 				markDirty()
 			}
@@ -1221,7 +1340,11 @@ export const usePipelineBuildStore = defineStore(
 				(p: IGroupProcessorItem) => p.processor_id === processorId
 			)
 			if (item) {
-				item.status = status !== undefined ? status : !item.status
+				const nextStatus = status !== undefined ? status : !item.status
+				const nextAdmStatus = nextStatus ? 1 : 0
+				if (item.status === nextStatus && item.adm_status === nextAdmStatus) return
+				item.status = nextStatus
+				item.adm_status = nextAdmStatus
 				syncProcessorCounts(node)
 				markDirty()
 			}
@@ -1230,6 +1353,15 @@ export const usePipelineBuildStore = defineStore(
 		function reorderProcessorGroup(nodeId: string, fromIndex: number, toIndex: number) {
 			const node = nodes.value.find((n: any) => n.id === nodeId)
 			if (!node || !node.data?.processors) return
+			if (
+				fromIndex === toIndex ||
+				fromIndex < 0 ||
+				toIndex < 0 ||
+				fromIndex >= node.data.processors.length ||
+				toIndex >= node.data.processors.length
+			) {
+				return
+			}
 			const procs = [...node.data.processors]
 			const [moved] = procs.splice(fromIndex, 1)
 			procs.splice(toIndex, 0, moved)
@@ -1237,15 +1369,36 @@ export const usePipelineBuildStore = defineStore(
 			markDirty()
 		}
 
+		function bulkEnableProcessors(nodeId: string, processorIds: string[]) {
+			const node = nodes.value.find((n: any) => n.id === nodeId)
+			if (!node || !node.data?.processors) return
+			const targetIds = new Set(processorIds)
+			let changed = false
+			node.data.processors.forEach((p: IGroupProcessorItem) => {
+				if (targetIds.has(p.processor_id) && (p.status === false || p.adm_status !== 1)) {
+					p.status = true
+					p.adm_status = 1
+					changed = true
+				}
+			})
+			if (!changed) return
+			syncProcessorCounts(node)
+			markDirty()
+		}
+
 		function bulkDisableProcessors(nodeId: string, processorIds: string[]) {
 			const node = nodes.value.find((n: any) => n.id === nodeId)
 			if (!node || !node.data?.processors) return
 			const targetIds = new Set(processorIds)
+			let changed = false
 			node.data.processors.forEach((p: IGroupProcessorItem) => {
-				if (targetIds.has(p.processor_id)) {
+				if (targetIds.has(p.processor_id) && (p.status !== false || p.adm_status !== 0)) {
 					p.status = false
+					p.adm_status = 0
+					changed = true
 				}
 			})
+			if (!changed) return
 			syncProcessorCounts(node)
 			markDirty()
 		}
@@ -1254,9 +1407,11 @@ export const usePipelineBuildStore = defineStore(
 			const node = nodes.value.find((n: any) => n.id === nodeId)
 			if (!node || !node.data?.processors) return
 			const targetIds = new Set(processorIds)
-			node.data.processors = node.data.processors.filter(
+			const nextProcs = node.data.processors.filter(
 				(p: IGroupProcessorItem) => !targetIds.has(p.processor_id)
 			)
+			if (nextProcs.length === node.data.processors.length) return
+			node.data.processors = nextProcs
 			syncProcessorCounts(node)
 			markDirty()
 		}
@@ -1292,78 +1447,6 @@ export const usePipelineBuildStore = defineStore(
 			}
 		}
 
-		/** Mutate a processor group and persist per-node via saveNodeContent() (or executeSaveGraph() for unsaved nodes), rolling back on failure. */
-		async function commitProcessorChange(
-			targetNodeId: string,
-			mutate: () => void
-		): Promise<boolean> {
-			if (loading.saving) return false
-
-			const node = nodes.value.find((n: any) => n.id === targetNodeId)
-			if (!node) return false
-
-			const previousProcessors = node.data?.processors
-				? JSON.parse(JSON.stringify(node.data.processors))
-				: []
-			const wasDirty = isDirty.value
-
-			const rollbackTarget = () => {
-				if (node.data) {
-					node.data.processors = previousProcessors
-					syncProcessorCounts(node)
-				}
-			}
-
-			const existsInBackend = Boolean(
-				canvasGraph.value?.graph?.nodes?.some(
-					(gn: any) => gn.node_id === ((node as any).node_id || node.id)
-				)
-			)
-
-			if (
-				existsInBackend &&
-				pipelineId.value &&
-				canvasId.value &&
-				canvasId.value !== 'default'
-			) {
-				mutate()
-				loading.saving = true
-				error.value = null
-				try {
-					const cUrls = clusterUrl.value ? [clusterUrl.value] : undefined
-					await saveNodeContent(node, cUrls)
-					if (!wasDirty) {
-						isDirty.value = false
-					}
-					return true
-				} catch (err: any) {
-					rollbackTarget()
-					isDirty.value = wasDirty
-					error.value = extractErrorMessage(err, 'Failed to save processor node')
-					if (!isHttpOrAxiosError(err)) {
-						notifyNonAxiosError('Failed to save processor', error.value ?? '')
-					}
-					return false
-				} finally {
-					loading.saving = false
-				}
-			}
-
-			mutate()
-			const result = await executeSaveGraph()
-			const targetFailed = !result.stage1Ok || result.failedNodeIds.has(targetNodeId)
-
-			if (targetFailed) {
-				rollbackTarget()
-				if (!wasDirty && (!result.stage1Ok || result.failedNodeIds.size <= 1)) {
-					isDirty.value = false
-				}
-				return false
-			}
-
-			return true
-		}
-
 		function openCreateProcessorFormModal(targetNodeId: string) {
 			if (!targetNodeId) return
 			const processorStore = useProcessorStore()
@@ -1375,22 +1458,22 @@ export const usePipelineBuildStore = defineStore(
 				async (formData: any) => {
 					const newId = generateUuidV7()
 					const { procType, config } = buildProcessorPayloadConfig(formData)
+					const isEnabled =
+						formData.adm_status !== undefined ? Number(formData.adm_status) === 1 : true
 					const newItem: IGroupProcessorItem = {
 						processor_id: newId,
 						name: formData.name || 'Processor',
 						module: procType,
-						status:
-							formData.adm_status !== undefined ? formData.adm_status === 1 : true,
+						status: isEnabled,
+						adm_status: isEnabled ? 1 : 0,
 						type: 'Transform',
 						config
 					}
-					return commitProcessorChange(targetNodeId, () => {
-						addProcessorToGroup(targetNodeId, newItem)
-					})
+					addProcessorToGroup(targetNodeId, newItem)
+					return true
 				},
 				{
-					lockedCluster: currentCluster,
-					hideInputItemsAndProcessors: true
+					lockedCluster: currentCluster
 				}
 			)
 		}
@@ -1404,7 +1487,7 @@ export const usePipelineBuildStore = defineStore(
 				({
 					processor_id: item.processor_id,
 					name: item.name,
-					adm_status: item.status !== false ? 1 : 2,
+					adm_status: item.status !== false ? 1 : 0,
 					config: {
 						type: (item.module || 'null') as any,
 						module: (item.module || 'null') as any,
@@ -1419,47 +1502,21 @@ export const usePipelineBuildStore = defineStore(
 				targetProcessor,
 				async (formData: any) => {
 					const { procType, config } = buildProcessorPayloadConfig(formData)
-					return commitProcessorChange(targetNodeId, () => {
-						updateProcessorInGroup(targetNodeId, item.processor_id, {
-							name: formData.name,
-							module: procType,
-							status:
-								formData.adm_status !== undefined
-									? formData.adm_status === 1
-									: true,
-							config
-						})
+					const isEnabled =
+						formData.adm_status !== undefined ? Number(formData.adm_status) === 1 : true
+					updateProcessorInGroup(targetNodeId, item.processor_id, {
+						name: formData.name,
+						module: procType,
+						status: isEnabled,
+						adm_status: isEnabled ? 1 : 0,
+						config
 					})
+					return true
 				},
 				{
-					lockedCluster: currentCluster,
-					hideInputItemsAndProcessors: true
+					lockedCluster: currentCluster
 				}
 			)
-		}
-
-		async function fetchClusterProcessorIds(clusterURLs?: string[]): Promise<Set<string>> {
-			try {
-				const clusterList = await fetchAllPages(async (limit, offset) => {
-					const clusterProcRes = await processorsApi.get(
-						offset > 0 ? { limit, offset } : { limit },
-						clusterURLs
-					)
-					const items =
-						(clusterProcRes?.data as any)?.processors ||
-						(clusterProcRes?.data as any)?.pipelines ||
-						[]
-					return {
-						items,
-						total: (clusterProcRes?.data as any)?.total
-					}
-				})
-				return new Set<string>(
-					clusterList.map((cp: any) => cp.processor_id || cp.pipeline_id)
-				)
-			} catch {
-				return new Set<string>()
-			}
 		}
 
 		function parseSourceNodeContent(sourceNodeRes: any): { items: any[]; total?: number } {
@@ -1548,11 +1605,7 @@ export const usePipelineBuildStore = defineStore(
 			return items.map(extractRawItemId).filter(Boolean)
 		}
 
-		async function saveNodeContent(
-			node: INode,
-			clusterURLs?: string[],
-			getClusterProcIds?: () => Promise<Set<string>>
-		): Promise<void> {
+		async function saveNodeContent(node: INode, clusterURLs?: string[]): Promise<void> {
 			const pId = pipelineId.value
 			const cId = canvasId.value
 			const nodeId = (node as any).node_id || node.id
@@ -1621,17 +1674,6 @@ export const usePipelineBuildStore = defineStore(
 				const currentBackendIds = new Set(backendProcessors.map((p: any) => p.processor_id))
 
 				const rawProcessors = node.data?.processors || []
-				const needsClusterProcLookup = rawProcessors.some(
-					(p: any) =>
-						p.processor_id &&
-						!currentBackendIds.has(p.processor_id) &&
-						!p.source_processor_id
-				)
-				const clusterProcIds = needsClusterProcLookup
-					? await (getClusterProcIds
-							? getClusterProcIds()
-							: fetchClusterProcessorIds(clusterURLs))
-					: new Set<string>()
 
 				const mappedProcessors = rawProcessors.map((p: any) => {
 					let cfg = p.config
@@ -1644,11 +1686,8 @@ export const usePipelineBuildStore = defineStore(
 
 					let procId = p.processor_id
 					// If the processor is new to this group (not in currentBackendIds)
-					// and its ID already belongs to a registered cluster processor or missing, assign a fresh UUID
-					if (
-						!currentBackendIds.has(procId) &&
-						(!procId || clusterProcIds.has(procId) || p.source_processor_id)
-					) {
+					// and is cloned from a cluster processor or missing an ID, assign a fresh UUID
+					if (!currentBackendIds.has(procId) && (!procId || p.source_processor_id)) {
 						procId = generateUuidV7()
 						p.processor_id = procId
 					}
@@ -1656,12 +1695,7 @@ export const usePipelineBuildStore = defineStore(
 					return {
 						processor_id: procId,
 						name: p.name || 'Processor',
-						adm_status:
-							p.status !== false
-								? 1
-								: p.adm_status !== undefined && p.adm_status !== 1
-									? p.adm_status
-									: 0,
+						adm_status: p.status !== false ? 1 : 0,
 						config: cfg
 					}
 				})
@@ -1719,10 +1753,17 @@ export const usePipelineBuildStore = defineStore(
 						clusterURLs
 					)
 					if (retryRes?.success) {
+						if (node.type === 'processor') {
+							captureSavedProcessorsSnapshot(node.id, node.data?.processors || [])
+						}
 						return
 					}
 				}
 				throw new Error(`Failed to save content for node: ${node.label || nodeId}`)
+			}
+
+			if (node.type === 'processor') {
+				captureSavedProcessorsSnapshot(node.id, node.data?.processors || [])
 			}
 		}
 
@@ -1846,16 +1887,9 @@ export const usePipelineBuildStore = defineStore(
 
 				// Stage 2: Save content for each active node in parallel using Promise.allSettled
 				const activeNodes = [...nodes.value]
-				let clusterProcIdsPromise: Promise<Set<string>> | null = null
-				const getClusterProcIds = () => {
-					if (!clusterProcIdsPromise) {
-						clusterProcIdsPromise = fetchClusterProcessorIds(cUrls)
-					}
-					return clusterProcIdsPromise
-				}
 
 				const nodeResults = await Promise.allSettled(
-					activeNodes.map((n) => saveNodeContent(n, cUrls, getClusterProcIds))
+					activeNodes.map((n) => saveNodeContent(n, cUrls))
 				)
 
 				const failures: string[] = []
@@ -2415,8 +2449,14 @@ export const usePipelineBuildStore = defineStore(
 			removeProcessorFromGroup,
 			toggleProcessorStatus,
 			reorderProcessorGroup,
+			bulkEnableProcessors,
 			bulkDisableProcessors,
 			bulkDeleteProcessors,
+			savedProcessorSnapshots,
+			hasSavedProcessorSnapshot,
+			getProcessorSaveState,
+			getProcessorSaveStates,
+			hasUnsavedProcessorChanges,
 			fetchFullProcessorForGroup,
 			openCreateProcessorFormModal,
 			openEditProcessorFormModal,

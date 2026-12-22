@@ -17,6 +17,7 @@ patrolli.workspace = true
 patrolli-api = { path = "../api" }
 patrolli-cluster.workspace = true
 patrolli-dns.workspace = true
+patrolli-inspect = { path = "../inspect" }
 patrolli-listener.workspace = true
 patrolli-monitor.workspace = true
 patrolli-processor.workspace = true

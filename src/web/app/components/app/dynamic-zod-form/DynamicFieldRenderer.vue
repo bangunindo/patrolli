@@ -24,6 +24,7 @@ import AttributeFilterControl from './renderers/AttributeFilterControl.vue'
 import LogAttrsControl from './renderers/LogAttrsControl.vue'
 import CodeControl from './renderers/CodeControl.vue'
 import JsonControl from './renderers/JsonControl.vue'
+import PrimitiveUnionControl from './renderers/PrimitiveUnionControl.vue'
 
 const props = defineProps<{
 	descriptor: FieldDescriptor
@@ -44,7 +45,9 @@ const resolvedHint = computed(() => {
 
 provide(RESOLVED_HINT_KEY, resolvedHint)
 
-const isVisible = computed(() => isFieldVisible(resolvedHint.value, ctx.rootValues.value || {}))
+const isVisible = computed(() =>
+	isFieldVisible(resolvedHint.value, ctx.rootValues.value || {}, resolvedPath.value)
+)
 
 const widgetType = computed(() => resolvedHint.value.widget || props.descriptor.widget)
 
@@ -66,6 +69,7 @@ const controlComponent = computed(() => {
 		return SelectControl
 	}
 	if (w === 'discriminated-union') return UnionControl
+	if (w === 'primitive-union') return PrimitiveUnionControl
 	if (w === 'array-string' || w === 'array-object' || props.descriptor.zodType === 'array') {
 		return ArrayControl
 	}

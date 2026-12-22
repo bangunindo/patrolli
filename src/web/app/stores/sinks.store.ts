@@ -17,8 +17,6 @@ import {
 } from '@/app/helpers/bulk.helper'
 import type { TAdmStatus } from '@@/shared/types/api.type'
 import { FormMode } from '@@/shared/types/app.type'
-import type { IItemSelect } from '@@/shared/types/item.type'
-import type { IProcessorSelect } from '@@/shared/types/processor.type'
 import {
 	SinkChanelCompression,
 	SinkChanelType,
@@ -58,8 +56,6 @@ export const useSinksStore = defineStore(
 			types?: any[]
 			compressions?: any[]
 			channelTypes?: any[]
-			items?: IItemSelect[]
-			processors?: IProcessorSelect[]
 		}>({
 			types: Object.entries(SinkConfigType).map(([key, value]) => ({
 				label: key.replaceAll('_', ' '),
@@ -72,9 +68,7 @@ export const useSinksStore = defineStore(
 			channelTypes: Object.entries(SinkChanelType).map(([key, value]) => ({
 				label: key,
 				value: value
-			})),
-			items: undefined,
-			processors: undefined
+			}))
 		})
 
 		let tableRequestId = 0
@@ -304,22 +298,6 @@ export const useSinksStore = defineStore(
 			currentSink.value = sink
 		}
 
-		const setDetailCanvas = async (payload) => {
-			sinkFormMode.value = FormMode.UPDATE
-
-			try {
-				const response = await sinksApi.getSinkById(payload.sink_id)
-
-				if (response?.success) {
-					currentSink.value = response.data ?? null
-				}
-			} catch (err: any) {
-				error.value = err.message || 'Failed to fetch hosts'
-			} finally {
-				loading.table = false
-			}
-		}
-
 		return {
 			pagination,
 			filter,
@@ -341,8 +319,7 @@ export const useSinksStore = defineStore(
 
 			sinkModalShow,
 			sinkFormMode,
-			toggleSinkModalForm,
-			setDetailCanvas
+			toggleSinkModalForm
 		}
 	},
 	{ persist: false }

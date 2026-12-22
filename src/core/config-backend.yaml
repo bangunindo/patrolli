@@ -6,6 +6,8 @@
 # rows from YAML; the first API-enabled node seeds auth. See config-full.yaml for
 # JSON examples and upgrade instructions. YAML logging applies during startup.
 global:
+  # Enable read-only inspection of this process over /run/patrolli/inspect.sock.
+  # inspect: {}
   logger:
     level: info
     print_trace: true

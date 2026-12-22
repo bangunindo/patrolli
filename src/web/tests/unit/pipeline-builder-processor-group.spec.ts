@@ -14,11 +14,24 @@ import pipelinesApi from '@/app/api/pipelines.api'
 import processorsApi from '@/app/api/processors.api'
 import EdgeItemsModal from '@/components/pipeline/builder/modals/EdgeItemsModal.vue'
 import ProcessorGroupDrawer from '@/components/pipeline/builder/ProcessorGroupDrawer.vue'
-import Form from '@/components/configuration/processor/Form.vue'
+import Form from '@/components/pipeline/builder/processor/Form.vue'
 import BuilderProcessorNode from '@/components/pipeline/builder/nodes/BuilderProcessorNode.vue'
 import BuilderSinkNode from '@/components/pipeline/builder/nodes/BuilderSinkNode.vue'
 import BuilderCanvas from '@/components/pipeline/builder/BuilderCanvas.vue'
 import PreviewDataModal from '@/components/pipeline/builder/modals/PreviewDataModal.vue'
+
+const dropdownMenuStubs = {
+	UiDropdownMenu: { template: '<div class="ui-dropdown-menu"><slot /></div>' },
+	UiDropdownMenuTrigger: { template: '<div class="ui-dropdown-menu-trigger"><slot /></div>' },
+	UiDropdownMenuContent: { template: '<div class="ui-dropdown-menu-content"><slot /></div>' },
+	UiDropdownMenuItem: {
+		props: ['disabled'],
+		emits: ['select'],
+		template:
+			'<button type="button" class="ui-dropdown-menu-item" :disabled="disabled" @click="!disabled && $emit(\'select\', $event)"><slot /></button>'
+	},
+	UiDropdownMenuSeparator: { template: '<hr />' }
+}
 
 describe('Pipeline Builder - Processor Group Feature', () => {
 	beforeEach(() => {
@@ -390,7 +403,7 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(item3Input.checked).toBe(false)
 	})
 
-	it('ProcessorGroupDrawer separates View Detail and Edit Processor in 3-dots action menu', async () => {
+	it('ProcessorGroupDrawer shows View / Edit, Disable, and Delete in 3-dots action menu', async () => {
 		const store = usePipelineBuildStore()
 		const processorStore = useProcessorStore()
 
@@ -425,13 +438,8 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		const wrapper = mount(ProcessorGroupDrawer, {
 			global: {
 				stubs: {
-					'b-checkbox': {
-						name: 'BCheckbox',
-						template:
-							'<div class="b-checkbox-stub"><input type="checkbox" :checked="checked !== undefined ? checked : modelValue" /></div>',
-						props: ['modelValue', 'checked']
-					},
-					AppInputText: true
+					AppInputText: true,
+					...dropdownMenuStubs
 				}
 			}
 		})
@@ -440,12 +448,12 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 
 		const actionButton = wrapper.find('button[title="Actions"]')
 		expect(actionButton.exists()).toBe(true)
-		await actionButton.trigger('click')
-		await flushPromises()
 
-		const updatedMenuButtons = wrapper.findAll('.shadow-xl button')
+		const updatedMenuButtons = wrapper.findAll('.ui-dropdown-menu-item')
 		expect(updatedMenuButtons.length).toBe(3)
 		expect(updatedMenuButtons.some((b) => b.text().includes('Preview Data'))).toBe(false)
+		expect(updatedMenuButtons.some((b) => b.text().includes('Disable'))).toBe(true)
+		expect(updatedMenuButtons.some((b) => b.text().includes('Delete'))).toBe(true)
 		const viewEditBtn = updatedMenuButtons.find((b) => b.text().includes('View / Edit'))
 		expect(viewEditBtn).toBeDefined()
 
@@ -459,20 +467,23 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(store.previewDataModal.nodeId).toBe(procNode.id)
 	})
 
-	it('ProcessorGroupDrawer Add Processor opens modal form and saves processor via saveGraph', async () => {
+	it('ProcessorGroupDrawer Add Processor opens modal form and adds processor to local draft', async () => {
 		const store = usePipelineBuildStore()
 		const processorStore = useProcessorStore()
 		store.pipelineId = 'pipe-1'
 		store.canvasId = 'canvas-1'
+		const graphSpy = vi.spyOn(pipelinesApi, 'updatePipelineGraph')
+		const nodeSpy = vi.spyOn(pipelinesApi, 'updatePipelineNode')
 
 		const procNode = store.addProcessorNode(100, 200, 'Test Group')
 		store.selectedNode = procNode
+		store.isDirty = false
 
 		const wrapper = mount(ProcessorGroupDrawer, {
 			global: {
 				stubs: {
-					'b-checkbox': true,
-					AppInputText: true
+					AppInputText: true,
+					...dropdownMenuStubs
 				}
 			}
 		})
@@ -487,7 +498,6 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(processorStore.processorModalShow).toBe(true)
 		expect(processorStore.processorFormMode).toBe(FormMode.ADD)
 		expect(typeof processorStore.customSubmitHandler).toBe('function')
-		expect(processorStore.hideInputItemsAndProcessors).toBe(true)
 		expect(processorStore.lockedCluster).toBeDefined()
 
 		// Simulate form submit
@@ -508,9 +518,12 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(created.processor_id).toMatch(
 			/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 		)
+		expect(store.isDirty).toBe(true)
+		expect(graphSpy).not.toHaveBeenCalled()
+		expect(nodeSpy).not.toHaveBeenCalled()
 	})
 
-	it('Processor Form locks cluster (read-only) and hides input_items & input_processors when hideInputItemsAndProcessors is enabled', async () => {
+	it('Processor Form locks cluster (read-only) and submits valid payload', async () => {
 		const pinia = createPinia()
 		setActivePinia(pinia)
 		const processorStore = useProcessorStore()
@@ -525,41 +538,19 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 				return true
 			},
 			{
-				lockedCluster: 'http://test-pipeline-cluster.local:8080',
-				hideInputItemsAndProcessors: true
+				lockedCluster: 'http://test-pipeline-cluster.local:8080'
 			}
 		)
 
 		const wrapper = mount(Form, {
-			props: {
-				showCancel: true
-			},
 			global: {
 				plugins: [pinia],
 				stubs: {
-					'b-card': {
-						template: '<div><slot name="header"/><slot/><slot name="footer"/></div>'
-					},
-					'b-icon': true,
-					'b-heading': true,
-					'b-flex': { template: '<div><slot/></div>' },
-					'b-flex-item': { template: '<div><slot/></div>' },
-					'b-button': {
-						template: '<button type="button"><slot/></button>'
-					},
 					AppInputCluster: {
 						name: 'AppInputCluster',
 						template:
 							'<div class="app-input-cluster-stub" :data-disabled="disabled" :data-cluster="modelValue"></div>',
 						props: ['modelValue', 'disabled']
-					},
-					AppInputItem: {
-						name: 'AppInputItem',
-						template: '<div class="app-input-item-stub"></div>'
-					},
-					AppInputProcessor: {
-						name: 'AppInputProcessor',
-						template: '<div class="app-input-processor-stub"></div>'
 					},
 					AppInputText: true
 				}
@@ -576,17 +567,11 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			'http://test-pipeline-cluster.local:8080'
 		)
 
-		// 2. Input items and input processors slots are NOT rendered
-		expect(wrapper.find('.app-input-item-stub').exists()).toBe(false)
-		expect(wrapper.find('.app-input-processor-stub').exists()).toBe(false)
-
-		// 3. Trigger submit via DynamicZodForm
+		// 2. Trigger submit via DynamicZodForm
 		const dynamicForm = wrapper.findComponent({ name: 'DynamicZodForm' })
 		dynamicForm.vm.$emit('submit', {
 			name: 'Test Processor',
 			adm_status: 1,
-			input_items: ['item-1'],
-			input_processors: ['proc-1'],
 			config: {
 				type: 'drop_attributes',
 				config: {}
@@ -594,12 +579,18 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		})
 		await flushPromises()
 
-		expect(submittedPayload).not.toBeNull()
-		expect(submittedPayload.input_items).toEqual([])
-		expect(submittedPayload.input_processors).toEqual([])
+		expect(submittedPayload).toEqual({
+			name: 'Test Processor',
+			adm_status: 1,
+			config: {
+				type: 'drop_attributes',
+				module: 'drop_attributes',
+				config: {}
+			}
+		})
 	})
 
-	it('BuilderProcessorNode + Processor button opens modal form and saves processor into processor group', async () => {
+	it('BuilderProcessorNode + Processor button opens modal form and adds processor to local draft', async () => {
 		const store = usePipelineBuildStore()
 		const processorStore = useProcessorStore()
 		store.pipelineId = 'pipe-1'
@@ -633,7 +624,6 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(processorStore.processorModalShow).toBe(true)
 		expect(processorStore.processorFormMode).toBe(FormMode.ADD)
 		expect(typeof processorStore.customSubmitHandler).toBe('function')
-		expect(processorStore.hideInputItemsAndProcessors).toBe(true)
 
 		// Submit form
 		await processorStore.customSubmitHandler!({
@@ -866,7 +856,7 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(store.isDirty).toBe(true)
 	})
 
-	it('loads processor group with disabled status (adm_status: 2) on reload and correctly updates activeCount', async () => {
+	it('loads processor group with disabled status (adm_status: 0) on reload and correctly updates activeCount', async () => {
 		const store = usePipelineBuildStore()
 		const procNodeId = 'proc-group-node-101'
 
@@ -911,7 +901,7 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			}
 		} as any)
 
-		// getPipelineNode returns real content with adm_status: 1 (active) and 2 (disabled)
+		// getPipelineNode returns real content with adm_status: 1 (active) and 0 (disabled)
 		vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue({
 			success: true,
 			data: {
@@ -928,7 +918,7 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 						{
 							processor_id: 'p-2',
 							name: 'Disabled Drop',
-							adm_status: 2,
+							adm_status: 0,
 							config: { type: 'drop_attributes' }
 						}
 					]
@@ -950,7 +940,7 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		expect(procNode?.data.activeCount).toBe(1)
 	})
 
-	it('renders Disabled badge and line-through text in ProcessorGroupDrawer for disabled processor', () => {
+	it('renders Disabled badge and line-through text in ProcessorGroupDrawer for disabled processor', async () => {
 		const store = usePipelineBuildStore()
 
 		const procNode = {
@@ -976,13 +966,14 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			}
 		}
 
+		store.nodes = [procNode as any]
 		store.selectedNode = procNode as any
 
 		const wrapper = mount(ProcessorGroupDrawer, {
 			global: {
 				stubs: {
 					AppInputText: true,
-					'b-checkbox': true
+					...dropdownMenuStubs
 				}
 			}
 		})
@@ -998,9 +989,21 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		const disabledSpan = nameSpans.find((el) => el.text().includes('Disabled Processor'))
 		expect(disabledSpan).toBeDefined()
 		expect(disabledSpan?.classes()).toContain('line-through')
+
+		// Verify disabled processor action dropdown shows Enable and toggles status back to active
+		const menus = wrapper.findAll('.ui-dropdown-menu-content')
+		expect(menus.length).toBe(2)
+		const disabledMenuButtons = menus[1]!.findAll('.ui-dropdown-menu-item')
+		const enableBtn = disabledMenuButtons.find((b) => b.text().trim() === 'Enable')
+		expect(enableBtn).toBeDefined()
+
+		await enableBtn!.trigger('click')
+		await flushPromises()
+
+		expect(procNode.data.processors[1]!.status).toBe(true)
 	})
 
-	it('connects PreviewDataModal to Nitro BFF pipeline node preview WebSocket endpoint and handles PR #61 protocol', async () => {
+	function stubMockWebSocket() {
 		const createdSockets: Array<{
 			url: string
 			sent: string[]
@@ -1042,6 +1045,16 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		}
 
 		vi.stubGlobal('WebSocket', MockWebSocket)
+
+		return {
+			createdSockets,
+			MockWebSocket,
+			restore: () => vi.stubGlobal('WebSocket', OriginalWebSocket)
+		}
+	}
+
+	it('connects PreviewDataModal to Nitro BFF pipeline node preview WebSocket endpoint and handles PR #61 protocol', async () => {
+		const { createdSockets, MockWebSocket, restore } = stubMockWebSocket()
 
 		try {
 			const pinia = createPinia()
@@ -1090,7 +1103,8 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 
 			const wrapper = mount(PreviewDataModal, {
 				global: {
-					plugins: [pinia]
+					plugins: [pinia],
+					stubs: dropdownMenuStubs
 				}
 			})
 
@@ -1186,6 +1200,13 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			expect((wrapper.vm as any).capturedRecords[1].status).toBe('WARNING')
 			expect((wrapper.vm as any).capturedRecords[2].status).toBe('FILTERED')
 
+			const renderedRecordTitles = wrapper
+				.findAll('[data-testid="preview-record-card"]')
+				.map((el) => el.text())
+			expect(renderedRecordTitles[0]).toContain('Record #1')
+			expect(renderedRecordTitles[1]).toContain('Record #2')
+			expect(renderedRecordTitles[2]).toContain('Record #3')
+
 			const recordCard = wrapper
 				.findAll('.cursor-pointer')
 				.find((el) => el.text().includes('Record #2'))
@@ -1195,8 +1216,22 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 
 			expect(wrapper.text()).toContain('Back to List')
 			expect(wrapper.text()).toContain('Viewing Record #2')
-			expect(wrapper.text()).toContain('2 Records')
-			expect(wrapper.text()).toContain('attribute lookup skipped a rule')
+			const diffToolbar = wrapper.find('[data-testid="preview-diff-toolbar"]')
+			expect(diffToolbar.text()).toContain('2 Records')
+			expect(diffToolbar.find('[data-testid="output-tab-1"]').exists()).toBe(true)
+			expect(diffToolbar.find('[data-testid="output-tab-all"]').exists()).toBe(true)
+			expect(wrapper.find('[data-testid="preview-record-error"]').text()).toContain(
+				'attribute lookup skipped a rule'
+			)
+			expect(wrapper.text()).toContain('"part": 1')
+			expect(wrapper.text()).not.toContain('"part": 2')
+
+			await wrapper.find('[data-testid="output-tab-1"]').trigger('click')
+			await wrapper.vm.$nextTick()
+			expect(wrapper.text()).toContain('"part": 2')
+
+			await wrapper.find('[data-testid="output-tab-all"]').trigger('click')
+			await wrapper.vm.$nextTick()
 			expect(wrapper.text()).toContain('"part": 1')
 			expect(wrapper.text()).toContain('"part": 2')
 
@@ -1225,6 +1260,7 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			await wrapper.vm.$nextTick()
 			expect((wrapper.vm as any).capturedRecords.length).toBe(3)
 			expect((wrapper.vm as any).capturedRecords.map((r: any) => r.id)).toEqual([2, 3, 4])
+			expect(wrapper.text()).toContain('Viewing Record #2')
 
 			const backBtn = wrapper.findAll('button').find((b) => b.text().includes('Back to List'))
 			expect(backBtn).toBeDefined()
@@ -1241,13 +1277,12 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			expect(sock.close).not.toHaveBeenCalled()
 			expect(JSON.parse(sock.sent[sock.sent.length - 1]!)).toEqual({ type: 'pause' })
 
+			const sentCountAfterPause = sock.sent.length
 			store.toggleProcessorStatus('node-uuid-1', 'proc-uuid-2')
 			await wrapper.vm.$nextTick()
 
-			const secondDraft = JSON.parse(sock.sent[sock.sent.length - 1]!)
-			expect(secondDraft.type).toBe('draft')
-			expect(secondDraft.id).toBe(2)
-			expect(secondDraft.processors[1].adm_status).toBe(0)
+			expect(sock.sent.length).toBe(sentCountAfterPause)
+			expect(JSON.parse(sock.sent[sock.sent.length - 1]!)).toEqual({ type: 'pause' })
 
 			const recordCard3 = wrapper
 				.findAll('.cursor-pointer')
@@ -1256,20 +1291,41 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			await wrapper.vm.$nextTick()
 			expect((wrapper.vm as any).viewMode).toBe('detail')
 
-			sock.onmessage?.({
-				data: JSON.stringify({ type: 'reset', draft_id: 2 })
-			})
-			await wrapper.vm.$nextTick()
-			expect((wrapper.vm as any).viewMode).toBe('list')
-			expect(wrapper.text()).toContain('Sorry, Data not found.')
-
 			const startBtn = wrapper.find('button[title="Start pooling"]')
 			expect(startBtn.exists()).toBe(true)
 			await startBtn.trigger('click')
 			await wrapper.vm.$nextTick()
 
 			expect((wrapper.vm as any).isPooling).toBe(true)
+			const secondDraft = JSON.parse(sock.sent[sock.sent.length - 2]!)
+			expect(secondDraft.type).toBe('draft')
+			expect(secondDraft.id).toBe(2)
+			expect(secondDraft.processors[1].adm_status).toBe(0)
 			expect(JSON.parse(sock.sent[sock.sent.length - 1]!)).toEqual({ type: 'resume' })
+
+			sock.onmessage?.({
+				data: JSON.stringify({ type: 'reset', draft_id: 2 })
+			})
+			await wrapper.vm.$nextTick()
+			expect((wrapper.vm as any).viewMode).toBe('list')
+			expect((wrapper.vm as any).capturedRecords.length).toBe(0)
+			expect((wrapper.vm as any).selectedRecordIndex).toBe(0)
+			expect(wrapper.text()).not.toContain('Record #3')
+
+			sock.onmessage?.({
+				data: JSON.stringify({
+					type: 'record',
+					draft_id: 2,
+					sample: 13,
+					index: 0,
+					before: { msg: 'replayed' },
+					after: [{ msg: 'replayed-out' }],
+					error: null
+				})
+			})
+			await wrapper.vm.$nextTick()
+			expect((wrapper.vm as any).capturedRecords.map((r: any) => r.id)).toEqual([1])
+			expect(wrapper.text()).toContain('Record #1')
 
 			const closeBtn = wrapper.find('button[title="Close Modal"]')
 			await closeBtn.trigger('click')
@@ -1286,45 +1342,12 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 
 			wrapper.unmount()
 		} finally {
-			vi.stubGlobal('WebSocket', OriginalWebSocket)
+			restore()
 		}
 	})
 
 	it('does not endlessly reconnect when WebSocket closes and resolves cluster prefix from pipeline detail canvases', async () => {
-		const createdSockets: Array<{
-			url: string
-			readyState: number
-			onopen: ((ev: any) => void) | null
-			onmessage: ((ev: any) => void) | null
-			onclose: ((ev: any) => void) | null
-			onerror: ((ev: any) => void) | null
-		}> = []
-
-		const OriginalWebSocket = globalThis.WebSocket
-		class MockWebSocket {
-			static CONNECTING = 0
-			static OPEN = 1
-			static CLOSING = 2
-			static CLOSED = 3
-
-			url: string
-			readyState = MockWebSocket.CONNECTING
-			onopen: ((ev: any) => void) | null = null
-			onmessage: ((ev: any) => void) | null = null
-			onclose: ((ev: any) => void) | null = null
-			onerror: ((ev: any) => void) | null = null
-			send = vi.fn()
-			close = vi.fn(() => {
-				this.readyState = MockWebSocket.CLOSED
-			})
-
-			constructor(url: string) {
-				this.url = url
-				createdSockets.push(this)
-			}
-		}
-
-		vi.stubGlobal('WebSocket', MockWebSocket)
+		const { createdSockets, restore } = stubMockWebSocket()
 		vi.useFakeTimers()
 
 		try {
@@ -1359,7 +1382,8 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 
 			const wrapper = mount(PreviewDataModal, {
 				global: {
-					plugins: [pinia]
+					plugins: [pinia],
+					stubs: dropdownMenuStubs
 				}
 			})
 
@@ -1379,7 +1403,456 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 			wrapper.unmount()
 		} finally {
 			vi.useRealTimers()
+			restore()
+		}
+	})
+
+	it('renders aligned JSON diff, supports Next/Prev Diff wrap-around, and syncs scroll between Before and After panes', async () => {
+		const OriginalWebSocket = globalThis.WebSocket
+		const sockets: any[] = []
+		class DiffMockWebSocket {
+			static OPEN = 1
+			url: string
+			readyState = 1
+			onopen: ((ev: any) => void) | null = null
+			onmessage: ((ev: any) => void) | null = null
+			onclose: ((ev: any) => void) | null = null
+			onerror: ((ev: any) => void) | null = null
+			send = vi.fn()
+			close = vi.fn()
+			constructor(url: string) {
+				this.url = url
+				sockets.push(this)
+			}
+		}
+		vi.stubGlobal('WebSocket', DiffMockWebSocket)
+
+		try {
+			const pinia = createPinia()
+			setActivePinia(pinia)
+			const store = usePipelineBuildStore(pinia)
+			store.pipelineId = 'pipe-diff-1'
+			store.canvasId = 'canvas-diff-1'
+			store.clusterUrl = '/patrolli'
+			const node = {
+				id: 'node-diff-1',
+				node_id: 'node-diff-1',
+				type: 'processor',
+				data: { name: 'Diff Group', processors: [] }
+			} as any
+			store.nodes = [node]
+			store.selectedNode = node
+			store.openPreviewDataModal('node-diff-1')
+
+			const wrapper = mount(PreviewDataModal, {
+				global: { plugins: [pinia], stubs: dropdownMenuStubs }
+			})
+			await flushPromises()
+
+			sockets[0].onmessage?.({
+				data: JSON.stringify({
+					type: 'record',
+					sample: 1,
+					before: { k1: 'old', same1: 1, same2: 2, k2: 'remove-me' },
+					after: [{ k1: 'new', same1: 1, same2: 2, k3: 'added' }],
+					error: null
+				})
+			})
+			await wrapper.vm.$nextTick()
+
+			const recordCard = wrapper
+				.findAll('.cursor-pointer')
+				.find((el) => el.text().includes('Record #1'))
+			await recordCard?.trigger('click')
+			await wrapper.vm.$nextTick()
+
+			const beforePane = wrapper.find('[data-testid="json-diff-pane-before"]')
+			const afterPane = wrapper.find('[data-testid="json-diff-pane-after"]')
+			expect(beforePane.exists()).toBe(true)
+			expect(afterPane.exists()).toBe(true)
+			expect(beforePane.classes()).toContain('relative')
+			expect(afterPane.classes()).toContain('relative')
+
+			const beforeEl = beforePane.element as HTMLElement
+			const afterEl = afterPane.element as HTMLElement
+
+			expect(beforePane.findAll('[data-diff-type="modified"]').length).toBeGreaterThan(0)
+			expect(afterPane.findAll('[data-diff-type="modified"]').length).toBeGreaterThan(0)
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('0 / 2 diffs')
+
+			const diffToolbar = wrapper.find('[data-testid="preview-diff-toolbar"]')
+			expect(diffToolbar.text()).toContain('Record #1')
+
+			const nextBtn = wrapper.find('[data-testid="diff-next-btn"]')
+			const prevBtn = wrapper.find('[data-testid="diff-prev-btn"]')
+
+			await nextBtn.trigger('click')
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('1 / 2 diffs')
+			expect(beforeEl.scrollTop).toBe(afterEl.scrollTop)
+
+			const activeRow = beforePane.find('[data-hunk-index="0"]')
+			expect(activeRow.exists()).toBe(true)
+			expect(activeRow.classes()).not.toContain('border-sky-500')
+			const activeGutter = activeRow.find('span.sticky')
+			expect(activeGutter.exists()).toBe(true)
+			expect(activeGutter.classes()).toContain('border-sky-500')
+			await nextBtn.trigger('click')
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('2 / 2 diffs')
+			expect(beforeEl.scrollTop).toBe(afterEl.scrollTop)
+			await nextBtn.trigger('click')
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('1 / 2 diffs')
+			await prevBtn.trigger('click')
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toBe('2 / 2 diffs')
+			expect(beforeEl.scrollTop).toBe(afterEl.scrollTop)
+
+			// Programmatic jumpToDiff scroll must be ignored by handlePaneScroll before rAF reset
+			beforeEl.scrollLeft = 99
+			afterEl.scrollLeft = 10
+			await beforePane.trigger('scroll')
+			expect(afterEl.scrollLeft).toBe(10)
+
+			await new Promise((resolve) => setTimeout(resolve, 25))
+			beforeEl.scrollTop = 120
+			beforeEl.scrollLeft = 45
+			await beforePane.trigger('scroll')
+			expect(afterEl.scrollTop).toBe(120)
+			expect(afterEl.scrollLeft).toBe(45)
+
+			await new Promise((resolve) => setTimeout(resolve, 25))
+			afterEl.scrollTop = 200
+			afterEl.scrollLeft = 80
+			await afterPane.trigger('scroll')
+			expect(beforeEl.scrollTop).toBe(200)
+			expect(beforeEl.scrollLeft).toBe(80)
+
+			const syncToggle = wrapper.find('[data-testid="sync-scroll-toggle"]')
+			await syncToggle.trigger('click')
+			expect(syncToggle.text()).toContain('OFF')
+
+			await new Promise((resolve) => setTimeout(resolve, 25))
+			beforeEl.scrollTop = 10
+			beforeEl.scrollLeft = 5
+			await beforePane.trigger('scroll')
+			expect(afterEl.scrollTop).toBe(200)
+			expect(afterEl.scrollLeft).toBe(80)
+
+			// Clamps out-of-bounds selectedOutputIndex back to 0 so diff still computes against output[0]
+			;(wrapper.vm as any).selectedOutputIndex = 5
+			await wrapper.vm.$nextTick()
+			expect(beforePane.findAll('[data-diff-type="unchanged"]').length).toBeGreaterThan(0)
+			expect(wrapper.find('[data-testid="diff-counter"]').text()).toContain('/ 2 diffs')
+
+			wrapper.unmount()
+		} finally {
 			vi.stubGlobal('WebSocket', OriginalWebSocket)
 		}
+	})
+
+	it('tracks processor save states (saved, draft, unsaved) across load, edit, reorder, revert, delete, and saveGraph', async () => {
+		const store = usePipelineBuildStore()
+		const procNodeId = 'proc-state-node-1'
+
+		vi.spyOn(pipelinesApi, 'getPipelineById').mockResolvedValue({
+			success: true,
+			data: {
+				pipeline_id: 'pipe-state-1',
+				canvases: [{ canvas_id: 'canvas-state-1' }]
+			}
+		} as any)
+		vi.spyOn(pipelinesApi, 'getPipelineGraph').mockResolvedValue({
+			success: true,
+			data: {
+				canvas_id: 'canvas-state-1',
+				last_updated: '2026-10-22T10:00:00Z',
+				graph: {
+					nodes: [
+						{
+							node_id: procNodeId,
+							kind: 'processor_group',
+							position_x: 100,
+							position_y: 100,
+							data: { name: 'State Group', processors: [] }
+						}
+					],
+					relations: []
+				}
+			}
+		} as any)
+		vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue({
+			success: true,
+			data: {
+				node_id: procNodeId,
+				last_updated: '2026-10-22T10:00:00Z',
+				kind: 'processor_group',
+				data: {
+					processors: [
+						{
+							processor_id: 'p-a',
+							name: 'Alpha',
+							adm_status: 1,
+							config: { type: 'drop_attributes', config: { keys: { record: ['a'] } } }
+						},
+						{
+							processor_id: 'p-b',
+							name: 'Beta',
+							adm_status: 1,
+							config: { type: 'drop_attributes', config: { keys: { record: ['b'] } } }
+						}
+					]
+				}
+			}
+		} as any)
+		vi.spyOn(pipelinesApi, 'updatePipelineGraph').mockResolvedValue({
+			success: true,
+			data: { last_updated: '2026-10-22T10:05:00Z' }
+		} as any)
+		vi.spyOn(pipelinesApi, 'updatePipelineNode').mockResolvedValue({
+			success: true,
+			data: {}
+		} as any)
+
+		await store.loadBuilder('pipe-state-1', 'canvas-state-1')
+
+		// Initially loaded processors are saved
+		expect(store.getProcessorSaveState(procNodeId, 'p-a')).toBe('saved')
+		expect(store.getProcessorSaveState(procNodeId, 'p-b')).toBe('saved')
+		expect(store.hasUnsavedProcessorChanges(procNodeId)).toBe(false)
+
+		// Adding a new processor marks it as draft
+		store.addProcessorToGroup(procNodeId, {
+			processor_id: 'p-c',
+			name: 'Gamma',
+			module: 'null',
+			status: true,
+			adm_status: 1,
+			config: { type: 'null' }
+		})
+		expect(store.getProcessorSaveState(procNodeId, 'p-c')).toBe('draft')
+		expect(store.hasUnsavedProcessorChanges(procNodeId)).toBe(true)
+
+		// Editing a saved processor marks it as unsaved, reverting returns it to saved
+		store.updateProcessorInGroup(procNodeId, 'p-a', { name: 'Alpha Edited' })
+		expect(store.getProcessorSaveState(procNodeId, 'p-a')).toBe('unsaved')
+		store.updateProcessorInGroup(procNodeId, 'p-a', { name: 'Alpha' })
+		expect(store.getProcessorSaveState(procNodeId, 'p-a')).toBe('saved')
+
+		// Toggling status marks it unsaved, toggling back returns it to saved
+		store.toggleProcessorStatus(procNodeId, 'p-b')
+		expect(store.getProcessorSaveState(procNodeId, 'p-b')).toBe('unsaved')
+		store.toggleProcessorStatus(procNodeId, 'p-b')
+		expect(store.getProcessorSaveState(procNodeId, 'p-b')).toBe('saved')
+
+		// Reordering marks moved saved processors as unsaved
+		store.reorderProcessorGroup(procNodeId, 0, 1)
+		expect(store.getProcessorSaveState(procNodeId, 'p-a')).toBe('unsaved')
+		expect(store.getProcessorSaveState(procNodeId, 'p-b')).toBe('unsaved')
+
+		// Saving persists and updates snapshot so all become saved
+		const saved = await store.saveGraph()
+		expect(saved).toBe(true)
+		expect(store.getProcessorSaveState(procNodeId, 'p-a')).toBe('saved')
+		expect(store.getProcessorSaveState(procNodeId, 'p-b')).toBe('saved')
+		expect(store.getProcessorSaveState(procNodeId, 'p-c')).toBe('saved')
+		expect(store.hasUnsavedProcessorChanges(procNodeId)).toBe(false)
+
+		// Deleting a saved processor marks the node as having unsaved changes
+		store.removeProcessorFromGroup(procNodeId, 'p-c')
+		expect(store.hasUnsavedProcessorChanges(procNodeId)).toBe(true)
+	})
+
+	it('does not mark canvas dirty when updateProcessorInGroup receives identical values', () => {
+		const store = usePipelineBuildStore()
+		const procNodeId = 'proc-noop-edit-1'
+		store.nodes = [
+			{
+				id: procNodeId,
+				node_id: procNodeId,
+				type: 'processor',
+				position: { x: 0, y: 0 },
+				data: {
+					name: 'Noop Group',
+					processors: [
+						{
+							processor_id: 'p-1',
+							name: 'Filter Step',
+							module: 'attribute_filter',
+							status: true,
+							adm_status: 1,
+							config: { type: 'attribute_filter', config: { match: { a: '1' } } }
+						}
+					]
+				}
+			} as any
+		]
+		store.isDirty = false
+
+		store.updateProcessorInGroup(procNodeId, 'p-1', {
+			name: 'Filter Step',
+			module: 'attribute_filter',
+			status: true,
+			adm_status: 1,
+			config: { type: 'attribute_filter', config: { match: { a: '1' } } }
+		})
+		expect(store.isDirty).toBe(false)
+
+		store.updateProcessorInGroup(procNodeId, 'p-1', {
+			name: 'Filter Step Renamed'
+		})
+		expect(store.isDirty).toBe(true)
+	})
+
+	it('bulk enables disabled processors and updates counts and dirty state', () => {
+		const store = usePipelineBuildStore()
+		const procNode = store.addProcessorNode(100, 100, 'Bulk Enable Group')
+
+		store.addProcessorToGroup(procNode.id, {
+			processor_id: 'p-1',
+			name: 'Disabled 1',
+			module: 'null',
+			status: false,
+			adm_status: 0
+		})
+		store.addProcessorToGroup(procNode.id, {
+			processor_id: 'p-2',
+			name: 'Disabled 2',
+			module: 'null',
+			status: false,
+			adm_status: 0
+		})
+		store.isDirty = false
+
+		store.bulkEnableProcessors(procNode.id, ['p-1', 'p-2'])
+
+		expect(procNode.data.processors[0].status).toBe(true)
+		expect(procNode.data.processors[0].adm_status).toBe(1)
+		expect(procNode.data.processors[1].status).toBe(true)
+		expect(procNode.data.processors[1].adm_status).toBe(1)
+		expect(procNode.data.activeCount).toBe(2)
+		expect(store.isDirty).toBe(true)
+	})
+
+	it('clears stale savedProcessorSnapshots entries on buildGraphRepresentation()', () => {
+		const store = usePipelineBuildStore()
+		store.savedProcessorSnapshots = {
+			'stale-node-id': {
+				'stale-proc-id': { index: 0, signature: '{}' }
+			}
+		}
+
+		store.canvasGraph = {
+			canvas_id: 'canvas-new',
+			graph: {
+				nodes: [
+					{
+						node_id: 'fresh-node-id',
+						kind: 'processor_group',
+						position_x: 100,
+						position_y: 100,
+						data: {
+							name: 'Fresh Group',
+							processors: [
+								{
+									processor_id: 'fresh-proc-id',
+									name: 'Fresh Proc',
+									adm_status: 1,
+									config: { type: 'null' }
+								}
+							]
+						}
+					}
+				],
+				relations: []
+			}
+		} as any
+
+		store.buildGraphRepresentation()
+
+		expect(store.savedProcessorSnapshots['stale-node-id']).toBeUndefined()
+		expect(store.savedProcessorSnapshots['fresh-node-id']?.['fresh-proc-id']).toBeDefined()
+	})
+
+	it('does not mark canvas dirty for no-op bulkEnable, bulkDisable, and bulkDelete calls', () => {
+		const store = usePipelineBuildStore()
+		const procNode = store.addProcessorNode(100, 100, 'No-op Bulk Group')
+		store.addProcessorToGroup(procNode.id, {
+			processor_id: 'p-enabled',
+			name: 'Enabled Proc',
+			module: 'null',
+			status: true,
+			adm_status: 1
+		})
+		store.addProcessorToGroup(procNode.id, {
+			processor_id: 'p-disabled',
+			name: 'Disabled Proc',
+			module: 'null',
+			status: false,
+			adm_status: 0
+		})
+		store.isDirty = false
+
+		store.bulkEnableProcessors(procNode.id, ['p-enabled', 'non-existent'])
+		expect(store.isDirty).toBe(false)
+
+		store.bulkDisableProcessors(procNode.id, ['p-disabled', 'non-existent'])
+		expect(store.isDirty).toBe(false)
+
+		store.bulkDeleteProcessors(procNode.id, [])
+		expect(store.isDirty).toBe(false)
+
+		store.bulkDeleteProcessors(procNode.id, ['non-existent'])
+		expect(store.isDirty).toBe(false)
+		expect(procNode.data.processors).toHaveLength(2)
+	})
+
+	it('does not mark canvas dirty for no-op toggleProcessorStatus and reorderProcessorGroup calls', () => {
+		const store = usePipelineBuildStore()
+		const procNode = store.addProcessorNode(100, 100, 'No-op Status & Reorder Group')
+		store.addProcessorToGroup(procNode.id, {
+			processor_id: 'p-1',
+			name: 'Proc 1',
+			module: 'null',
+			status: true,
+			adm_status: 1
+		})
+		store.addProcessorToGroup(procNode.id, {
+			processor_id: 'p-2',
+			name: 'Proc 2',
+			module: 'null',
+			status: false,
+			adm_status: 0
+		})
+		store.isDirty = false
+
+		store.toggleProcessorStatus(procNode.id, 'p-1', true)
+		expect(store.isDirty).toBe(false)
+
+		store.toggleProcessorStatus(procNode.id, 'p-2', false)
+		expect(store.isDirty).toBe(false)
+
+		store.reorderProcessorGroup(procNode.id, 0, 0)
+		store.reorderProcessorGroup(procNode.id, -1, 1)
+		store.reorderProcessorGroup(procNode.id, 0, 2)
+		expect(store.isDirty).toBe(false)
+		expect(procNode.data.processors.map((p: any) => p.processor_id)).toEqual(['p-1', 'p-2'])
+	})
+
+	it('updates status and marks canvas dirty when updateProcessorInGroup receives only adm_status', () => {
+		const store = usePipelineBuildStore()
+		const procNode = store.addProcessorNode(100, 100, 'Adm Status Only Group')
+		store.addProcessorToGroup(procNode.id, {
+			processor_id: 'p-1',
+			name: 'Proc 1',
+			module: 'null',
+			status: true,
+			adm_status: 1
+		})
+		store.isDirty = false
+
+		store.updateProcessorInGroup(procNode.id, 'p-1', { adm_status: 0 })
+
+		expect(store.isDirty).toBe(true)
+		expect(procNode.data.processors[0].status).toBe(false)
+		expect(procNode.data.processors[0].adm_status).toBe(0)
+		expect(procNode.data.activeCount).toBe(0)
 	})
 })

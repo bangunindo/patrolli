@@ -8,31 +8,8 @@ import {
 	ListSinksQueryParams,
 	ListSinksResponse
 } from '@@/shared/generated/sinks.type'
-import {
-	Format,
-	type Clickhouse as ISinkClickhouseConfig,
-	type DiskChannel,
-	type File as ISinkFileConfig,
-	type Kafka as ISinkKafkaConfig,
-	type OpenTelemetry as ISinkOpenTelemetryConfig,
-	type MemoryChannel
-} from '@@/shared/generated/patrolliAPI.schemas.type'
 import type z from 'zod'
 import type { IBaseResponse, IFilterParam, TAdmStatus } from '@@/shared/types/api.type'
-
-export type SinkChanelMap = {
-	memory: MemoryChannel & { type: 'memory' }
-	disk: DiskChannel & { type: 'disk' }
-}
-
-export type SinkConfigMap = {
-	file: ISinkFileConfig
-	kafka: ISinkKafkaConfig
-	open_telemetry: ISinkOpenTelemetryConfig
-	clickhouse: ISinkClickhouseConfig
-}
-
-export type SinkConfigFileFormat = Format
 
 export const ZodSink = GetSinkResponse.shape.data.unwrap()
 export const ZodSinks = ListSinksResponse.shape.data.unwrap().shape.sinks.element
@@ -106,20 +83,6 @@ export interface ISinkListResponse extends IBaseResponse {
 		sinks: ISinks[]
 		total: number
 	}
-}
-
-export interface ISinkBatch {
-	batch_size: number
-	batch_timeout: number
-}
-
-export interface ISinkChannel {
-	compression: SinkChanelCompression
-	max_disk_size: number
-	max_memtable_size: number
-	non_blocking: boolean
-	type: SinkChanelType
-	worker_count: number
 }
 
 export interface ISinkResponse extends IBaseResponse {

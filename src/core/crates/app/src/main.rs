@@ -278,11 +278,19 @@ fn install_mem_profile_signals() {
 fn install_mem_profile_signals() {}
 
 #[derive(Parser, Debug)]
-#[command(version, about, long_about = None)]
+#[command(version, about, long_about = None, args_conflicts_with_subcommands=true)]
 struct Args {
     /// Path to the configuration file
-    #[arg(short, long)]
-    config: String,
+    #[arg(short, long, required = true)]
+    config: Option<String>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum Command {
+    /// Inspect a running local daemon
+    Inspect(Box<patrolli_inspect::Cli>),
 }
 
 /// How long past the shutdown deadline the watchdog waits before it exits
@@ -588,6 +596,8 @@ fn build_throttle(active_emission: bool) -> TracingRateLimitLayer {
             STATE_LOG_TARGET.to_string(),
             CHECK_LOG_TARGET.to_string(),
             IP_CHECK_LOG_TARGET.to_string(),
+            // Identical requests are still distinct audit records.
+            patrolli_inspect::AUDIT_TARGET.to_string(),
         ])
         .with_max_signatures(MAX_LOG_SIGNATURES)
         .with_summary_interval(Duration::from_secs(60))
@@ -643,6 +653,7 @@ async fn local_run(path: String, conf_content: String, logging: Logging) -> Resu
     // loads every file-backed lookup table before the pipeline starts, so no
     // table is briefly empty
     cache::lookup_table::loader::init(&local_conf.lookup_tables, &config_cache).await?;
+    let inspect = patrolli_inspect::start(&local_conf.global, None, token.clone())?;
     let lookup_reloader =
         cache::lookup_table::loader::spawn_reloader(config_cache.clone(), token.clone());
     let lookup_reporter = cache::lookup_table::metrics::spawn_metrics_reporter(
@@ -720,6 +731,9 @@ async fn local_run(path: String, conf_content: String, logging: Logging) -> Resu
         timeout_ms = local_conf.global.shutdown_timeout.as_millis() as u64,
         "shutting down"
     );
+    if let Some(task) = inspect {
+        join_step("inspect", task).await;
+    }
     // nothing downstream waits on the resolver: it only fills the DNS cache
     join_step("dns", dns_resolver).await;
     join_step("lookup_reload", lookup_reloader).await;
@@ -840,6 +854,7 @@ async fn backend_run(global_conf: config::global::Global, logging: Logging) -> R
     )
     .await?;
 
+    let inspect = patrolli_inspect::start(&global_conf, Some(cluster.node_state()), token.clone())?;
     let api_handle = if let Some(jwt) = jwt {
         let app_state = api::state::AppState::new(
             db_pool.clone(),
@@ -920,6 +935,9 @@ async fn backend_run(global_conf: config::global::Global, logging: Logging) -> R
         join_step("token_cleanup", token_cleanup_handle).await;
     }
     info!("shutting down cluster");
+    if let Some(task) = inspect {
+        join_step("inspect", task).await;
+    }
     cluster_token.cancel();
     join_step("cluster", cluster_handle).await;
     db_pool_reporter_token.cancel();
@@ -968,14 +986,18 @@ fn raise_open_file_limit(dns_max_inflight: usize) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let args = Args::parse();
+    if let Some(Command::Inspect(cli)) = args.command {
+        std::process::exit(cli.run().await.into());
+    }
+    let config_path = args.config.context("missing --config")?;
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow::anyhow!("failed to install rustls crypto provider"))?;
     // initialize uptime value
     let _ = common::uptime();
     let _ = common::get_start_datetime();
-    let args = Args::parse();
-    let content = fs::read_to_string(&args.config).await?;
+    let content = fs::read_to_string(&config_path).await?;
     // Partial config only contains Global, the rest of the config needs MIB to be initialized
     let mut local_conf: config::PartialConfig = serde_yaml_ng::from_str(&content)?;
     if local_conf.global.logger.print_trace {
@@ -1022,7 +1044,7 @@ async fn main() -> Result<()> {
             _ = config::NODE_ID.set(backend.cluster.node_id);
             backend_run(local_conf.global, logging).await
         } else {
-            local_run(args.config, content, logging).await
+            local_run(config_path, content, logging).await
         }
     }
     .await;
@@ -1107,6 +1129,34 @@ mod logging_tests {
     }
 
     const BURST: usize = 500;
+
+    #[tokio::test]
+    async fn identical_inspection_requests_are_audited_in_output_and_export() {
+        use patrolli_inspect::AUDIT_TARGET;
+        let _guard = SUBSCRIBER.lock().unwrap();
+        let capture = Capture::default();
+        let export = log_export::LogExport::new();
+        let targets = Targets::default().with_target(AUDIT_TARGET, LevelFilter::INFO);
+        let (_registration, events) = export.register(targets, BURST, true);
+        let sub = tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(capture.clone())
+                    .with_filter(Logging::new(&LoggingPolicy::default())),
+            )
+            .with(
+                log_export::layer(export.clone())
+                    .with_throttle(build_throttle(false))
+                    .with_filter(log_export::filter(export)),
+            );
+        subscriber::with_default(sub, || {
+            for _ in 0..BURST {
+                tracing::info!(target: AUDIT_TARGET, command = "lookup get", code = 0, "inspection requested");
+            }
+        });
+        assert_eq!(capture.lines(), BURST);
+        assert_eq!(events.len(), BURST);
+    }
 
     #[tokio::test]
     async fn reloading_output_preserves_export_and_reuses_the_throttle() {

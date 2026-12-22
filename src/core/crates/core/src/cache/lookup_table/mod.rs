@@ -647,6 +647,21 @@ impl TableRead {
         found
     }
 
+    /// Read a stored prefix without falling back to a covering route.
+    pub fn exact(&self, key: &[cell::KeyRef<'_>], net: IpNet) -> Option<Match<'_>> {
+        let row = match &self.data {
+            Snapshot::Immutable(data) => Row::Immutable {
+                data,
+                row: data.exact(key, net)?,
+            },
+            Snapshot::Mutable(t) => Row::Mutable(t.table.get_prefix(key, net)?),
+        };
+        Some(Match {
+            row,
+            prefix: Some(net),
+        })
+    }
+
     /// A record whose probe key could not be built at all — a missing or
     /// uncastable source attribute. Counts toward `lookups` and
     /// `lookups_errored`, never toward hits or misses.
@@ -859,6 +874,11 @@ impl LookupTable {
     pub fn clear(&self) {
         let _guard = self.admin.lock();
         self.registry.store(Arc::new(FxHashMap::default()));
+    }
+
+    /// Pin one registry generation for callers that may stop scanning early.
+    pub fn snapshot(&self) -> Arc<FxHashMap<Uuid, Table>> {
+        self.registry.load_full()
     }
 
     pub fn tables(&self) -> Vec<Table> {
