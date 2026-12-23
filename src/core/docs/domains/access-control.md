@@ -39,10 +39,11 @@ Read this before changing authentication, permissions, user management, or pipel
 
 - The processor-group preview WebSocket requires `pipelines:capture`. Running an unsaved draft also requires `pipelines:edit` and `pipelines:preview_draft`. The server rechecks access and token expiry after capture setup or resume, before sending samples. Once connected, it keeps checking while the session is open. If access is lost, the API closes the session and stops starting new records. A processor chain already running for a record can finish, but the API discards its result.
 
-## Policy not yet enforced by the API
+## Role management
 
-- Role-definition management is separate from account role assignment. The action registry and policy checks exist, but role-definition management endpoints do not. Backend UI capability responses are also deferred. Derive any future capability responses from existing grants and safeguards; do not store menu permissions.
+- `GET /api/v1/roles`, `/roles/{role_id}` and `/roles/catalog` require `roles:view`. The catalog lists valid actions and scopes, not what the caller can grant. Member and Operator lack `roles:view` by default but may receive it. Role counts require `users:view` and include disabled accounts. `GET /api/v1/users?role_id={uuid}` applies the existing user visibility rules.
+- Role summaries and details expose `level` as `"Standard"` or `"Protected"`. Level IDs and ordering stay internal.
 
 ## Verification
 
-Update the relevant permission checks, integration tests, and [OpenAPI contract](../../openapi.json) together. Focused tests live in [`authz/tests.rs`](../../crates/core/src/authz/tests.rs) and the app integration suites for [configuration](../../crates/app/tests/api_config_authorization_test.rs), [user authorization](../../crates/app/tests/api_user_authorization_test.rs), [Superadmin safety](../../crates/app/tests/api_user_safety_test.rs), and [item stats](../../crates/app/tests/api_item_stats_ws_test.rs).
+Update the relevant permission checks, integration tests, and [OpenAPI contract](../../openapi.json) together. Focused tests live in [`authz/tests.rs`](../../crates/core/src/authz/tests.rs) and the app integration suites for [configuration](../../crates/app/tests/api_config_authorization_test.rs), [user authorization](../../crates/app/tests/api_user_authorization_test.rs), [role management](../../crates/app/tests/api_role_management_test.rs), [fresh and upgraded role grants](../../crates/app/tests/role_policy_migration.rs), [Superadmin safety](../../crates/app/tests/api_user_safety_test.rs), and [item stats](../../crates/app/tests/api_item_stats_ws_test.rs).

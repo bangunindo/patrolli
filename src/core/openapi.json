@@ -4133,6 +4133,251 @@
         ]
       }
     },
+    "/api/v1/roles": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "List roles",
+        "operationId": "list_roles",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cluster roles ordered by name and ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_ListRoleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid pagination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/roles/catalog": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "List supported actions and permission scopes",
+        "operationId": "role_catalog",
+        "responses": {
+          "200": {
+            "description": "Supported actions and scopes, not caller capabilities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_RoleCatalogResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unexpected parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/roles/{role_id}": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "Get a role by ID",
+        "operationId": "get_role",
+        "parameters": [
+          {
+            "name": "role_id",
+            "in": "path",
+            "description": "Role UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Role with its explicit grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_GetRoleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid role request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Role not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/sinks": {
       "get": {
         "tags": [
@@ -5405,6 +5650,15 @@
             }
           },
           {
+            "name": "role_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "name": "username",
             "in": "query",
             "required": false,
@@ -6073,6 +6327,62 @@
   },
   "components": {
     "schemas": {
+      "Action": {
+        "type": "string",
+        "enum": [
+          "config:view",
+          "config:create",
+          "config:edit",
+          "config:delete",
+          "config:capture",
+          "pipelines:create",
+          "pipelines:view",
+          "pipelines:edit",
+          "pipelines:operate",
+          "pipelines:delete",
+          "pipelines:manage_hosts_sinks",
+          "pipelines:invite",
+          "pipelines:manage_invitations",
+          "pipelines:transfer_ownership",
+          "pipelines:preview_draft",
+          "pipelines:capture",
+          "users:view",
+          "users:view_email",
+          "users:view_sso",
+          "users:edit_self",
+          "users:change_own_password",
+          "users:create",
+          "users:edit",
+          "users:reset_password",
+          "users:set_status",
+          "users:manage_sso",
+          "users:delete",
+          "users:assign_role",
+          "roles:view",
+          "roles:create",
+          "roles:edit_metadata",
+          "roles:edit",
+          "roles:delete"
+        ]
+      },
+      "ActionEntry": {
+        "type": "object",
+        "required": [
+          "action",
+          "scope_kinds"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "scope_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeKind"
+            }
+          }
+        }
+      },
       "AddAttributes": {
         "type": "object",
         "required": [
@@ -6905,6 +7215,15 @@
           }
         },
         "additionalProperties": false
+      },
+      "BuiltinRole": {
+        "type": "string",
+        "enum": [
+          "member",
+          "operator",
+          "admin",
+          "superadmin"
+        ]
       },
       "Cef": {
         "type": "object",
@@ -8499,6 +8818,27 @@
           }
         ]
       },
+      "GetRoleResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RoleSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "permissions"
+            ],
+            "properties": {
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Grant"
+                }
+              }
+            }
+          }
+        ]
+      },
       "GetSinkResponse": {
         "type": "object",
         "required": [
@@ -8590,6 +8930,22 @@
       },
       "GetUserResponse": {
         "$ref": "#/components/schemas/UserResponse"
+      },
+      "Grant": {
+        "type": "object",
+        "required": [
+          "action",
+          "scope"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/Scope"
+          }
+        },
+        "additionalProperties": false
       },
       "GraphNode": {
         "allOf": [
@@ -10247,6 +10603,52 @@
           }
         ]
       },
+      "LevelScope": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "all"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "below_actor"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "at_or_below_actor"
+                ]
+              }
+            }
+          }
+        ]
+      },
       "LinkTemplateRequest": {
         "type": "object",
         "required": [
@@ -10841,6 +11243,25 @@
           "processor_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "ListRoleResponse": {
+        "type": "object",
+        "required": [
+          "roles",
+          "total"
+        ],
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleSummary"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -13355,6 +13776,46 @@
           }
         }
       },
+      "ResponseData_GetRoleResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RoleSummary"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "permissions"
+                ],
+                "properties": {
+                  "permissions": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Grant"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ResponseData_GetSinkResponse": {
         "type": "object",
         "description": "Successful response",
@@ -14185,6 +14646,44 @@
           }
         }
       },
+      "ResponseData_ListRoleResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "roles",
+              "total"
+            ],
+            "properties": {
+              "roles": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RoleSummary"
+                }
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ResponseData_ListSinkResponse": {
         "type": "object",
         "description": "Successful response",
@@ -14398,6 +14897,46 @@
                 "items": {
                   "type": "string",
                   "format": "uuid"
+                }
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResponseData_RoleCatalogResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "actions",
+              "assignment_bound_kinds"
+            ],
+            "properties": {
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActionEntry"
+                }
+              },
+              "assignment_bound_kinds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ScopeKind"
                 }
               }
             }
@@ -15366,6 +15905,166 @@
           }
         },
         "additionalProperties": false
+      },
+      "RoleCatalogResponse": {
+        "type": "object",
+        "required": [
+          "actions",
+          "assignment_bound_kinds"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionEntry"
+            }
+          },
+          "assignment_bound_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeKind"
+            }
+          }
+        }
+      },
+      "RoleLevel": {
+        "type": "string",
+        "enum": [
+          "Standard",
+          "Protected"
+        ]
+      },
+      "RoleSummary": {
+        "type": "object",
+        "required": [
+          "role_id",
+          "name",
+          "builtin_key",
+          "level",
+          "last_updated"
+        ],
+        "properties": {
+          "builtin_key": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BuiltinRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_updated": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "level": {
+            "$ref": "#/components/schemas/RoleLevel"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "users_count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Scope": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "all"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "self"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "below_actor"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "at_or_below_actor"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "target",
+              "destination",
+              "kind"
+            ],
+            "properties": {
+              "destination": {
+                "$ref": "#/components/schemas/LevelScope"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "role_assignment"
+                ]
+              },
+              "target": {
+                "$ref": "#/components/schemas/LevelScope"
+              }
+            }
+          }
+        ]
+      },
+      "ScopeKind": {
+        "type": "string",
+        "enum": [
+          "all",
+          "self",
+          "below_actor",
+          "at_or_below_actor",
+          "role_assignment"
+        ]
       },
       "SecurityModel": {
         "oneOf": [
@@ -17310,6 +18009,10 @@
     {
       "name": "templates",
       "description": "Template management endpoints"
+    },
+    {
+      "name": "roles",
+      "description": "Cluster role definitions and grants"
     },
     {
       "name": "users",

@@ -31,6 +31,7 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub struct ListUserRequest {
     pub user_ids: Option<Vec<Uuid>>,
+    pub role_id: Option<Uuid>,
     pub username: Option<String>,
     #[serde(default = "default_list_user_limit")]
     pub limit: u64,
@@ -119,6 +120,10 @@ pub async fn list_users(
 
     if let Some(user_ids) = &params.user_ids {
         query.and_where(Expr::col(Users::UserId).is_in(user_ids.clone()));
+    }
+
+    if let Some(role_id) = params.role_id {
+        query.and_where(Expr::col(Users::RoleId).eq(role_id));
     }
 
     let total_query = generate_count_query(&query);

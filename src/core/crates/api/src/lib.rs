@@ -17,14 +17,16 @@ use utoipa::{
 use crate::api_router::{Access::*, ApiRouter};
 use crate::handlers::{
     OrderByDirection, auth, endpoints, health, hosts, items, listeners, nodes, pipelines,
-    processors, sinks, templates, users,
+    processors, roles, sinks, templates, users,
 };
 use crate::state::AppState;
 use axum::extract::MatchedPath;
 use axum::http::{Method, Request, header};
 use axum::{Router, middleware, response::Response, routing::MethodFilter};
 use patrolli::{
-    authz::Action::{ConfigCreate, ConfigDelete, ConfigEdit, ConfigView, PipelinesCreate},
+    authz::Action::{
+        ConfigCreate, ConfigDelete, ConfigEdit, ConfigView, PipelinesCreate, RolesView,
+    },
     config::cluster::CorsConfig,
 };
 use std::sync::Arc;
@@ -67,6 +69,7 @@ impl Modify for SecurityAddon {
         (path = "/api/v1", api=endpoints::EndpointsHandler),
         (path = "/api/v1", api=sinks::SinksHandler),
         (path = "/api/v1", api=listeners::ListenersHandler),
+        (path = "/api/v1", api=roles::RolesHandler),
         (path = "/api/v1", api=users::UsersHandler),
         (path = "/api/v1", api=pipelines::PipelinesHandler),
     ),
@@ -82,6 +85,7 @@ impl Modify for SecurityAddon {
         (name = "nodes", description = "Cluster node management endpoints"),
         (name = "items", description = "Item management endpoints"),
         (name = "templates", description = "Template management endpoints"),
+        (name = "roles", description = "Cluster role definitions and grants"),
         (name = "users", description = "User management endpoints"),
         (name = "pipelines", description = "Pipeline canvas endpoints"),
     ),
@@ -468,6 +472,24 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         )
         .route(
             MethodFilter::GET,
+            "/api/v1/roles",
+            Permission(RolesView),
+            roles::list_roles,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/roles/catalog",
+            Permission(RolesView),
+            roles::role_catalog,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/roles/{role_id}",
+            Permission(RolesView),
+            roles::get_role,
+        )
+        .route(
+            MethodFilter::GET,
             "/api/v1/users",
             ResourceScoped,
             users::list_users,
@@ -646,6 +668,16 @@ mod tests {
             seen.lock().unwrap().as_deref(),
             Some("/api/items/{item_id}"),
             "route must be the low-cardinality template, not the URI with the id in it"
+        );
+    }
+
+    #[test]
+    fn role_action_schema_uses_wire_names() {
+        let schemas = ApiDoc::openapi().components.unwrap().schemas;
+        let action = serde_json::to_value(&schemas["Action"]).unwrap();
+        assert_eq!(
+            action["enum"],
+            serde_json::json!(patrolli::authz::Action::ALL)
         );
     }
 

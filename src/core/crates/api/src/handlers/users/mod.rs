@@ -175,7 +175,7 @@ pub struct UserResponse {
     pub last_updated: DateTime<Utc>,
 }
 
-fn require_users_view(actor: &Actor) -> Result<(), ResponseError> {
+pub(crate) fn require_users_view(actor: &Actor) -> Result<(), ResponseError> {
     require(
         actor,
         Action::UsersView,
