@@ -233,3 +233,60 @@ fn openapi_exposes_lookup_table_crud_without_replacing_sink_file_schema() {
             .is_some()
     );
 }
+
+#[test]
+fn openapi_exposes_strictly_tagged_lookup_table_requests() {
+    let api = serde_json::to_value(patrolli_api::ApiDoc::openapi()).unwrap();
+    for (path, method) in [
+        ("/api/v1/lookup-tables", "post"),
+        ("/api/v1/lookup-tables/{lookup_table_id}", "put"),
+    ] {
+        let body = &api["paths"][path][method]["requestBody"]["content"]["application/json"];
+        assert_eq!(
+            body["schema"]["$ref"], "#/components/schemas/LookupTableRequest",
+            "{method} {path}"
+        );
+    }
+
+    let schemas = &api["components"]["schemas"];
+    let request = &schemas["LookupTableRequest"];
+    assert_eq!(request["required"], json!(["name", "adm_status", "source"]));
+    assert_eq!(
+        request["properties"]["source"]["$ref"],
+        "#/components/schemas/Source"
+    );
+    assert_eq!(
+        request["properties"]["key"]["oneOf"][0]["$ref"],
+        "#/components/schemas/Key"
+    );
+
+    let sources = schemas["Source"]["oneOf"].as_array().unwrap();
+    let keys = schemas["Key"]["oneOf"].as_array().unwrap();
+    assert_eq!(sources.len(), 3);
+    assert_eq!(keys.len(), 2);
+    assert_eq!(
+        sources[0]["properties"]["format"]["$ref"],
+        "#/components/schemas/LookupTableFileFormat"
+    );
+    for (variant, tag, required) in [
+        (&sources[0], "file", json!(["type", "format", "paths"])),
+        (&sources[1], "processor", json!(["type", "columns"])),
+        (&sources[2], "bgp", json!(["type", "listener"])),
+        (&keys[0], "hash", json!(["type", "key_columns"])),
+        (&keys[1], "prefix", json!(["type", "prefix_column"])),
+        (&schemas["LookupTableFileFormat"], "csv", json!(["type"])),
+    ] {
+        assert_eq!(variant["type"], "object", "{tag}");
+        assert_eq!(variant["additionalProperties"], false, "{tag}");
+        assert_eq!(variant["required"], required, "{tag}");
+        assert_eq!(
+            variant["properties"]["type"],
+            json!({"type": "string", "enum": [tag]}),
+            "{tag}"
+        );
+        for field in required.as_array().unwrap() {
+            let field = field.as_str().unwrap();
+            assert!(variant["properties"].get(field).is_some(), "{tag}.{field}");
+        }
+    }
+}

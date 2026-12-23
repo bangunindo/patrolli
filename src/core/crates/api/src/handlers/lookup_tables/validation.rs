@@ -2,14 +2,14 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::handlers::listeners::validation::bgp_listener_references;
 use crate::{error::ApiResultExt, response::ResponseError};
 use axum::http::StatusCode;
 use patrolli::config::{
     listener::ListenerKind,
-    lookup_table::{LookupTable, Source, SourceKind},
+    lookup_table::{LookupTable, Source},
 };
 use patrolli::db::schema::{Listeners, LookupTables};
-use sea_query::extension::postgres::PgExpr;
 use sea_query::{Expr, ExprTrait, LockType, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 
@@ -36,15 +36,7 @@ pub(super) async fn validate_bgp(
             .with_title("Validation error")
             .with_detail("source.listener must name a BGP listener"));
     }
-    let (sql, values) = DbQuery::select()
-        .column(LookupTables::LookupTableId)
-        .from(LookupTables::Table)
-        .and_where(Expr::col(LookupTables::Type).eq(SourceKind::Bgp.to_string()))
-        .and_where(
-            Expr::col(LookupTables::Source)
-                .cast_json_field("listener")
-                .eq(bgp.listener.to_string()),
-        )
+    let (sql, values) = bgp_listener_references(bgp.listener)
         .and_where(Expr::col(LookupTables::LookupTableId).ne(table.id))
         .build_postgres(PostgresQueryBuilder);
     let claimed = tx

@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::validation::ensure_listener_unused;
 use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
@@ -10,9 +11,7 @@ use axum::Extension;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use patrolli::authz::{Action, Actor, Resource};
-use patrolli::config::lookup_table::SourceKind;
-use patrolli::db::schema::{Items, Listeners, LookupTables};
-use sea_query::extension::postgres::PgExpr;
+use patrolli::db::schema::{Items, Listeners};
 use sea_query::{Expr, ExprTrait, LockType, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
@@ -70,29 +69,12 @@ pub async fn delete_listener(
             .with_detail(format!("Listener with id {} not found", listener_id)));
     }
 
-    let (sql, values) = DbQuery::select()
-        .column(LookupTables::LookupTableId)
-        .from(LookupTables::Table)
-        .and_where(Expr::col(LookupTables::Type).eq(SourceKind::Bgp.to_string()))
-        .and_where(
-            Expr::col(LookupTables::Source)
-                .cast_json_field("listener")
-                .eq(listener_id.to_string()),
-        )
-        .limit(1)
-        .build_postgres(PostgresQueryBuilder);
-    if tx
-        .query_opt(&sql, &values.as_params())
-        .await
-        .ctx("check lookup table listener references")?
-        .is_some()
-    {
-        return Err(ResponseError::from_status(StatusCode::CONFLICT)
-            .with_title("Listener is in use")
-            .with_detail(
-                "Remove or reassign lookup tables using this listener before deleting it",
-            ));
-    }
+    ensure_listener_unused(
+        &tx,
+        listener_id,
+        "Remove or reassign lookup tables using this listener before deleting it",
+    )
+    .await?;
 
     // set items with listener_id to null
     let mut query = DbQuery::update();

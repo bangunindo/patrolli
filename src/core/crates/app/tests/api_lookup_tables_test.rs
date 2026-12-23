@@ -119,7 +119,7 @@ async fn lookup_table_file_and_bgp_sources() {
 }
 
 #[tokio::test]
-async fn listener_delete_rejects_lookup_table_references() {
+async fn lookup_table_reference_blocks_listener_delete_and_type_change() {
     let h = Harness::start().await;
     let admin = h.user_with_role("lookup_admin", "superadmin").await;
     let listener = Uuid::now_v7();
@@ -143,6 +143,20 @@ async fn listener_delete_rejects_lookup_table_references() {
         created["data"]["lookup_table_id"].as_str().unwrap()
     );
     let listener_path = format!("/api/v1/listeners/{listener}");
+    let bgp_update = json!({
+        "name": "renamed routes", "adm_status": 1, "labels": {}, "worker_count": 1,
+        "config": {"type": "bgp", "config": {"bmp": {}}}
+    });
+    let mut syslog_update = bgp_update.clone();
+    syslog_update["name"] = json!("syslog");
+    syslog_update["config"] = json!({"type": "syslog", "config": {}});
+    let (status, body) = send(
+        h.request(Method::PUT, &listener_path, &admin)
+            .json(&bgp_update),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
     for adm_status in [1, 0] {
         payload["adm_status"] = json!(adm_status);
         let (status, updated) =
@@ -150,15 +164,22 @@ async fn listener_delete_rejects_lookup_table_references() {
         assert_eq!(status, StatusCode::OK, "{updated}");
         let (status, error) = send(h.request(Method::DELETE, &listener_path, &admin)).await;
         assert_eq!(status, StatusCode::CONFLICT, "{error}");
+        let (status, error) = send(
+            h.request(Method::PUT, &listener_path, &admin)
+                .json(&syslog_update),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{error}");
         let client = h.pool.get().await.unwrap();
         let row = client
             .query_one(
-                "SELECT EXISTS (SELECT 1 FROM listeners WHERE listener_id = $1)",
+                "SELECT type, name FROM listeners WHERE listener_id = $1",
                 &[&listener],
             )
             .await
             .unwrap();
-        assert!(row.get::<_, bool>(0));
+        assert_eq!(row.get::<_, &str>(0), "bgp");
+        assert_eq!(row.get::<_, &str>(1), "renamed routes");
         let (status, unchanged) = send(h.request(Method::GET, &table_path, &admin)).await;
         assert_eq!(status, StatusCode::OK, "{unchanged}");
         assert_eq!(unchanged["data"], updated["data"]);
@@ -172,6 +193,13 @@ async fn listener_delete_rejects_lookup_table_references() {
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     let (status, body) = send(h.request(Method::DELETE, &table_path, &admin)).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(
+        h.request(Method::PUT, &listener_path, &admin)
+            .json(&syslog_update),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["config"]["type"], "syslog");
     let (status, body) = send(h.request(Method::DELETE, &listener_path, &admin)).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     let (status, body) = send(h.request(Method::DELETE, &listener_path, &admin)).await;
