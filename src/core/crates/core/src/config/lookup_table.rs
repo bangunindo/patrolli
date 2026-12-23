@@ -335,6 +335,7 @@ impl Source {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[schema(as = LookupTableFile)]
 #[serde(deny_unknown_fields)]
 pub struct File {
     pub format: Format,
@@ -400,6 +401,7 @@ pub enum Compression {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[schema(as = LookupTableFileFormat)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Format {
     Csv(Csv),

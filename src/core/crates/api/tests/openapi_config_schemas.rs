@@ -210,3 +210,26 @@ fn openapi_exposes_the_dns_lookup_config_and_its_field_comments() {
     let config = serde_json::to_string(&schemas["ProcessorConfig"]).unwrap();
     assert!(config.contains("dns_lookup"));
 }
+
+#[test]
+fn openapi_exposes_lookup_table_crud_without_replacing_sink_file_schema() {
+    let api = serde_json::to_value(patrolli_api::ApiDoc::openapi()).unwrap();
+    let paths = &api["paths"];
+    for method in ["get", "post"] {
+        assert!(paths["/api/v1/lookup-tables"].get(method).is_some());
+    }
+    for method in ["get", "put", "delete"] {
+        assert!(
+            paths["/api/v1/lookup-tables/{lookup_table_id}"]
+                .get(method)
+                .is_some()
+        );
+    }
+    let schemas = &api["components"]["schemas"];
+    assert!(schemas["File"]["properties"].get("path").is_some());
+    assert!(
+        schemas["LookupTableFile"]["properties"]
+            .get("paths")
+            .is_some()
+    );
+}
