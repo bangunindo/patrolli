@@ -4,12 +4,19 @@
 
 mod setup;
 
+use patrolli::db::schema::{AdmStatus, Roles, Users};
 use reqwest::{Method, RequestBuilder, StatusCode};
+use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
+use sea_query_postgres::PostgresBinder;
 use serde_json::{Value, json};
 use setup::api::{Harness, TestUser, send};
 
 const ROLES: &str = "/api/v1/roles";
 const GET: Method = Method::GET;
+const POST: Method = Method::POST;
+const PUT: Method = Method::PUT;
+const PATCH: Method = Method::PATCH;
+const DELETE: Method = Method::DELETE;
 
 async fn expect(request: RequestBuilder, expected: StatusCode) -> Value {
     let (status, body) = send(request).await;
@@ -41,9 +48,15 @@ async fn builtin(h: &Harness, actor: &TestUser, key: &str) -> Value {
     .await
 }
 
+fn assign(h: &Harness, actor: &TestUser, user: &TestUser, role: &Value) -> RequestBuilder {
+    h.request(PUT, &format!("/api/v1/users/{}/role", user.user_id), actor)
+        .json(&json!({"role_id":role["role_id"]}))
+}
+
 #[tokio::test]
 async fn reads_follow_grants_and_keep_user_visibility_separate() {
     let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
     let admin = h.user_with_role("admin", "admin").await;
     let member = h.user("member").await;
     let operator = h.user_with_role("operator", "operator").await;
@@ -124,4 +137,437 @@ async fn reads_follow_grants_and_keep_user_visibility_separate() {
     )
     .await;
     assert_eq!(users["total"], 0);
+    let grant = json!({"permissions":[{"action":"roles:view","scope":{"kind":"all"}}]});
+    expect(
+        h.request(PATCH, &path, &admin).json(&grant),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(h.request(PATCH, &path, &sa).json(&grant), StatusCode::OK).await;
+    let viewed = expect(h.request(GET, &path, &member), StatusCode::OK).await;
+    assert!(viewed.get("users_count").is_none());
+    assert_eq!(viewed["permissions"], grant["permissions"]);
+    let list = expect(h.request(GET, ROLES, &member), StatusCode::OK).await;
+    assert_eq!(list["total"], 4);
+    for role in list["roles"].as_array().unwrap() {
+        assert!(role.get("users_count").is_none());
+    }
+    expect(h.request(GET, &filter, &member), StatusCode::FORBIDDEN).await;
+    expect(
+        h.request(PATCH, &path, &sa)
+            .json(&json!({"permissions":[]})),
+        StatusCode::OK,
+    )
+    .await;
+    expect(h.request(GET, ROLES, &member), StatusCode::FORBIDDEN).await;
+}
+
+#[tokio::test]
+async fn equivalent_custom_role_is_mutable_but_cannot_replace_recovery_account() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    h.set_local_password(&sa, "test-password").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let user = h.user("other").await;
+    h.set_local_password(&user, "test-password").await;
+    let root = builtin(&h, &sa, "superadmin").await;
+    let member = builtin(&h, &sa, "member").await;
+    for role in [&root, &member] {
+        let path = format!("{ROLES}/{}", role["role_id"].as_str().unwrap());
+        expect(
+            h.request(PATCH, &path, &sa)
+                .json(&json!({"name":"renamed"})),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+        expect(h.request(DELETE, &path, &sa), StatusCode::FORBIDDEN).await;
+    }
+    let builtin_path = format!("{ROLES}/{}", root["role_id"].as_str().unwrap());
+    expect(
+        h.request(PATCH, &builtin_path, &sa)
+            .json(&json!({"permissions":[]})),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(root["level"], "Protected");
+    let copy =
+        json!({"name":"  Alternate  ","level":root["level"],"permissions":root["permissions"]});
+    expect(
+        h.request(POST, ROLES, &admin).json(&copy),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let custom = expect(h.request(POST, ROLES, &sa).json(&copy), StatusCode::CREATED).await;
+    expect(
+        h.request(POST, ROLES, &sa).json(&copy),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let path = format!("{ROLES}/{}", custom["role_id"].as_str().unwrap());
+    let detail = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
+    assert_eq!(detail["name"], "Alternate");
+    assert_eq!(detail["level"], "Protected");
+    assert_eq!(detail["users_count"], 0);
+    assert_eq!(detail.get("builtin_key"), Some(&Value::Null));
+    assert_eq!(detail["permissions"], root["permissions"]);
+    expect(assign(&h, &sa, &user, &custom), StatusCode::OK).await;
+    expect(assign(&h, &user, &sa, &member), StatusCode::CONFLICT).await;
+    expect(h.request(DELETE, &path, &user), StatusCode::CONFLICT).await;
+    expect(
+        h.request(PATCH, &path, &user)
+            .json(&json!({"permissions":[],"name":"Reduced"})),
+        StatusCode::OK,
+    )
+    .await;
+    expect(h.request(GET, ROLES, &user), StatusCode::FORBIDDEN).await;
+    let (sql, values) = DbQuery::update()
+        .table(Users::Table)
+        .value(Users::AdmStatus, AdmStatus::Disabled as i16)
+        .and_where(Expr::col(Users::UserId).eq(user.user_id))
+        .build_postgres(PostgresQueryBuilder);
+    h.pool
+        .get()
+        .await
+        .unwrap()
+        .execute(sql.as_str(), &values.as_params())
+        .await
+        .unwrap();
+    assert_eq!(
+        expect(h.request(GET, &path, &sa), StatusCode::OK).await["users_count"],
+        1
+    );
+    expect(h.request(DELETE, &path, &sa), StatusCode::CONFLICT).await;
+    expect(assign(&h, &sa, &user, &member), StatusCode::OK).await;
+    expect(h.request(DELETE, &path, &admin), StatusCode::FORBIDDEN).await;
+    expect(h.request(DELETE, &path, &sa), StatusCode::NO_CONTENT).await;
+    expect(h.request(GET, &path, &sa), StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn delegated_edits_recheck_relative_grants_and_authority_after_waiting() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let editor = h.user("editor").await;
+    let edit = json!({"action":"users:edit","scope":{"kind":"below_actor"}});
+    let editor_role = expect(
+        h.request(POST, ROLES, &sa).json(&json!({
+            "name": "Editor", "level": "Standard",
+            "permissions": [
+                edit,
+                {"action":"roles:edit","scope":{"kind":"all"}},
+                {"action":"roles:edit_metadata","scope":{"kind":"all"}}
+            ]
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    expect(assign(&h, &sa, &editor, &editor_role), StatusCode::OK).await;
+    let target = expect(
+        h.request(POST, ROLES, &sa).json(&json!({
+            "name":"Target", "level":"Standard","permissions":[edit]
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = format!("{ROLES}/{}", target["role_id"].as_str().unwrap());
+    expect(
+        h.request(PATCH, &path, &editor)
+            .json(&json!({"level":"Protected"})),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(
+        h.request(PATCH, &path, &editor)
+            .json(&json!({"name":"Allowed"})),
+        StatusCode::OK,
+    )
+    .await;
+    let mut client = h.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let member = DbQuery::select()
+        .column(Roles::RoleId)
+        .from(Roles::Table)
+        .and_where(Expr::col(Roles::BuiltinKey).eq("member"))
+        .to_owned();
+    let (sql, values) = DbQuery::update()
+        .table(Users::Table)
+        .value(Users::RoleId, member)
+        .and_where(Expr::col(Users::UserId).eq(editor.user_id))
+        .build_postgres(PostgresQueryBuilder);
+    tx.execute(sql.as_str(), &values.as_params()).await.unwrap();
+    let request = tokio::spawn(send(
+        h.request(PATCH, &path, &editor)
+            .json(&json!({"name":"Denied"})),
+    ));
+    setup::eventually(async || {
+        let row = h.pool.get().await?.query_one("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'LOCK TABLE users%')", &[]).await?;
+        anyhow::ensure!(row.get::<_,bool>(0), "role write has not reached the account lock");
+        Ok(())
+    }).await;
+    tx.commit().await.unwrap();
+    assert_eq!(request.await.unwrap().0, StatusCode::FORBIDDEN);
+    let detail = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
+    assert_eq!(detail["name"], "Allowed");
+    assert_eq!(detail["level"], "Standard");
+}
+
+#[tokio::test]
+async fn rename_and_authority_edits_are_independent_and_mixed_edits_are_atomic() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let editor = h.user("editor").await;
+    let edit = json!({"action":"roles:edit","scope":{"kind":"all"}});
+    let delete = json!({"action":"roles:delete","scope":{"kind":"all"}});
+    let metadata = json!({"action":"roles:edit_metadata","scope":{"kind":"below_actor"}});
+    let editor_role = expect(
+        h.request(POST, ROLES, &sa).json(&json!({
+            "name":"Authority editor", "level":"Protected", "permissions":[edit, delete]
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    expect(assign(&h, &sa, &editor, &editor_role), StatusCode::OK).await;
+    let powerful = json!({"action":"config:edit","scope":{"kind":"all"}});
+    let target = expect(
+        h.request(POST, ROLES, &sa).json(&json!({
+            "name":"Original", "level":"Standard", "permissions":[powerful, delete]
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = format!("{ROLES}/{}", target["role_id"].as_str().unwrap());
+    let editor_path = format!("{ROLES}/{}", editor_role["role_id"].as_str().unwrap());
+    let rename = json!({"name":"Renamed"});
+    // Admin lacks roles:delete but may still rename the lower role that holds it.
+    expect(
+        h.request(PATCH, &path, &admin).json(&rename),
+        StatusCode::OK,
+    )
+    .await;
+    expect(
+        h.request(PATCH, &editor_path, &admin).json(&rename),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let mixed = json!({"name":"Mixed", "permissions":[]});
+    let missing = format!("{ROLES}/{}", uuid::Uuid::now_v7());
+    for caller in [&admin, &editor] {
+        for endpoint in [&path, &missing] {
+            expect(
+                h.request(PATCH, endpoint, caller).json(&mixed),
+                StatusCode::FORBIDDEN,
+            )
+            .await;
+        }
+    }
+    expect(
+        h.request(PATCH, &path, &editor).json(&rename),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let clear = json!({"permissions":[]});
+    expect(
+        h.request(PATCH, &path, &editor).json(&clear),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(h.request(DELETE, &path, &editor), StatusCode::FORBIDDEN).await;
+    let detail = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
+    assert_eq!(detail["name"], "Renamed");
+    assert_eq!(detail["permissions"].as_array().unwrap().len(), 2);
+
+    expect(
+        h.request(PATCH, &path, &sa)
+            .json(&json!({"permissions":[delete]})),
+        StatusCode::OK,
+    )
+    .await;
+    expect(
+        h.request(PATCH, &path, &editor).json(&mixed),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(
+        h.request(PATCH, &path, &editor).json(&clear),
+        StatusCode::OK,
+    )
+    .await;
+    expect(
+        h.request(PATCH, &editor_path, &sa)
+            .json(&json!({"permissions":[edit, delete, metadata]})),
+        StatusCode::OK,
+    )
+    .await;
+    let move_and_rename = |level: &str| json!({"name":"Moved", "level":level});
+    expect(
+        h.request(PATCH, &path, &editor)
+            .json(&move_and_rename("Protected")),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(
+        h.request(PATCH, &path, &editor).json(&mixed),
+        StatusCode::OK,
+    )
+    .await;
+    expect(
+        h.request(PATCH, &path, &editor)
+            .json(&json!({"level":"Protected"})),
+        StatusCode::OK,
+    )
+    .await;
+    expect(
+        h.request(PATCH, &path, &editor)
+            .json(&move_and_rename("Standard")),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let detail = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
+    assert_eq!(detail["name"], "Mixed");
+    assert_eq!(detail["level"], "Protected");
+    expect(h.request(DELETE, &path, &editor), StatusCode::NO_CONTENT).await;
+}
+
+#[tokio::test]
+async fn assignment_and_deletion_cannot_both_commit() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let user = h.user("assignee").await;
+    let member = builtin(&h, &sa, "member").await;
+    let role = expect(
+        h.request(POST, ROLES, &sa).json(&json!({
+            "name": "Temporary",
+            "level": "Standard",
+            "permissions": []
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = format!("{ROLES}/{}", role["role_id"].as_str().unwrap());
+    let ((assigned, assignment), (deleted, deletion)) = tokio::join!(
+        send(assign(&h, &sa, &user, &role)),
+        send(h.request(DELETE, &path, &sa))
+    );
+    let expected = match (assigned, deleted) {
+        (StatusCode::OK, StatusCode::CONFLICT) => &role,
+        (StatusCode::NOT_FOUND, StatusCode::NO_CONTENT) => &member,
+        _ => panic!("assignment {assigned}: {assignment}; deletion {deleted}: {deletion}"),
+    };
+    let account = expect(
+        h.request(GET, &format!("/api/v1/users/{}", user.user_id), &sa),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(account["role_id"], expected["role_id"]);
+}
+
+#[tokio::test]
+async fn role_level_accepts_only_the_two_public_strings() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let role = builtin(&h, &sa, "operator").await;
+    let path = format!("{ROLES}/{}", role["role_id"].as_str().unwrap());
+    let mut create = json!({"name":"Invalid", "permissions":[]});
+    expect(
+        h.request(POST, ROLES, &sa).json(&create),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    for level in [
+        json!(null),
+        json!("standard"),
+        json!("Other"),
+        json!(100),
+        json!(uuid::Uuid::now_v7()),
+        json!({"Standard":null}),
+    ] {
+        create["level"] = level.clone();
+        expect(
+            h.request(POST, ROLES, &sa).json(&create),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        expect(
+            h.request(PATCH, &path, &sa).json(&json!({"level":level})),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    create["level"] = json!("Protected");
+    create["administration_level_id"] = json!(uuid::Uuid::now_v7());
+    expect(
+        h.request(POST, ROLES, &sa).json(&create),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(
+        expect(h.request(GET, &path, &sa), StatusCode::OK).await,
+        role
+    );
+}
+
+#[tokio::test]
+async fn invalid_edits_are_atomic_and_admin_creation_is_bounded() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let role = builtin(&h, &admin, "admin").await;
+    let create = json!({"name":"Copy", "level":role["level"],"permissions":role["permissions"]});
+    let copy = expect(
+        h.request(POST, ROLES, &admin).json(&create),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = format!("{ROLES}/{}", copy["role_id"].as_str().unwrap());
+    let before = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
+    let grant = json!({"action":"roles:view","scope":{"kind":"all"}});
+    for bad in [
+        json!({}),
+        json!({"name":" "}),
+        json!({"builtin_key":"admin"}),
+        json!({"permissions":null}),
+        json!({"name":"Bad","permissions":[grant,grant]}),
+        json!({"administration_level_id":uuid::Uuid::now_v7()}),
+        json!({"permissions":[{"action":"roles:view","scope":{"kind":"self"}}]}),
+        json!({"permissions":[{"action":"roles:unknown","scope":{"kind":"all"}}]}),
+        json!({"permissions":[{"action":"roles:delegate","scope":{"kind":"all"}}]}),
+    ] {
+        expect(
+            h.request(PATCH, &path, &sa).json(&bad),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    expect(
+        h.request(PATCH, &path, &sa)
+            .json(&json!({"name":"Admin","permissions":[]})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        expect(h.request(GET, &path, &sa), StatusCode::OK).await,
+        before
+    );
+    let unchanged = expect(
+        h.request(PATCH, &path, &sa)
+            .json(&json!({"permissions":role["permissions"]})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(unchanged["last_updated"], copy["last_updated"]);
+    for (target, destination) in [("all", "at_or_below_actor"), ("below_actor", "all")] {
+        let expanded = json!({
+            "name":"Expanded", "level":role["level"],
+            "permissions":[{
+                "action":"users:assign_role",
+                "scope":{"kind":"role_assignment", "target":{"kind":target}, "destination":{"kind":destination}}
+            }]
+        });
+        expect(
+            h.request(POST, ROLES, &admin).json(&expanded),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
 }

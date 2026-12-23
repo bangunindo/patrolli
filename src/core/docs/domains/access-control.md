@@ -42,7 +42,21 @@ Read this before changing authentication, permissions, user management, or pipel
 ## Role management
 
 - `GET /api/v1/roles`, `/roles/{role_id}` and `/roles/catalog` require `roles:view`. The catalog lists valid actions and scopes, not what the caller can grant. Member and Operator lack `roles:view` by default but may receive it. Role counts require `users:view` and include disabled accounts. `GET /api/v1/users?role_id={uuid}` applies the existing user visibility rules.
-- Role summaries and details expose `level` as `"Standard"` or `"Protected"`. Level IDs and ordering stay internal.
+- Role summaries and details expose `level` as `"Standard"` or `"Protected"`. POST requires it. PATCH preserves it when omitted. The API rejects other values, nulls and `administration_level_id`. Level IDs and ordering stay internal. Resolve the level name in the locked write transaction before checking authority.
+- `POST /api/v1/roles` requires `roles:create` at the proposed level and coverage of all proposed grants. Admin can create at or below its level.
+- `PATCH /api/v1/roles/{role_id}` checks every supplied field at both current and resulting levels. A custom role rename requires `roles:edit_metadata`, without comparing grants. Admin can rename custom roles strictly below its level. Builtin names are fixed.
+- Changing permissions or level requires `roles:edit` and coverage of **both current and resulting grants**, even when revoking access. A level change alone can widen relative scopes. A supplied permission list replaces all grants. Mixed patches require both edit actions and succeed or fail together. Admin lacks authority to change grants or levels by default.
+- `DELETE /api/v1/roles/{role_id}` requires `roles:delete` at the current level and coverage of current grants. Only unassigned custom roles can be deleted. Reassign all accounts first, including disabled ones. Admin cannot delete by default.
+- Builtin Superadmin cannot be edited. An equivalent custom role remains mutable, does not count toward recovery and has no last-holder guard.
+- Use `AccountWriteLock::RoleDefinition` before loading write authority. It locks the users table, caller row, administration levels, roles and grants in account-write order, taking write-compatible locks on definitions from the outset. Commit the parent, timestamp and grant changes together. Per-target capability responses remain deferred.
+
+## Known pitfalls
+
+### Password resets can expose privileged Standard accounts
+
+A Superadmin can give a custom role Superadmin-equivalent permissions and still set its level to `Standard`. By default, Admin can reset the local password of any account below `Protected`. An Admin could then sign in as a holder of that role and gain permissions they cannot grant directly.
+
+The permission ceiling applies to role assignment, not password resets. Use `Protected` for roles whose holders must be outside the default Admin reset scope. The API does not enforce this choice.
 
 ## Verification
 

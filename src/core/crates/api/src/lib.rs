@@ -489,6 +489,24 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
             roles::get_role,
         )
         .route(
+            MethodFilter::POST,
+            "/api/v1/roles",
+            ResourceScoped,
+            roles::create_role,
+        )
+        .route(
+            MethodFilter::PATCH,
+            "/api/v1/roles/{role_id}",
+            ResourceScoped,
+            roles::update_role,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/roles/{role_id}",
+            ResourceScoped,
+            roles::delete_role,
+        )
+        .route(
             MethodFilter::GET,
             "/api/v1/users",
             ResourceScoped,
