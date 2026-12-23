@@ -19,7 +19,7 @@ const props = withDefaults(
 	}
 )
 
-const { productName } = useBranding()
+const { productName, logoLightUrl, logoDarkUrl } = useBranding()
 const displayTitle = computed(() => props.title || productName.value)
 </script>
 
@@ -34,14 +34,14 @@ const displayTitle = computed(() => props.title || productName.value)
 			/>
 			<div class="flex flex-col items-center gap-2 text-center">
 				<img
-					src="/logo-light.svg"
+					:src="logoLightUrl"
 					:alt="displayTitle"
-					class="h-5 w-auto block dark:hidden"
+					class="h-5 w-auto max-w-[160px] object-contain block dark:hidden"
 				/>
 				<img
-					src="/logo-dark.svg"
+					:src="logoDarkUrl"
 					:alt="displayTitle"
-					class="h-5 w-auto hidden dark:block"
+					class="h-5 w-auto max-w-[160px] object-contain hidden dark:block"
 				/>
 				<span class="text-xs text-slate-400 font-medium">
 					{{ subtitle }}

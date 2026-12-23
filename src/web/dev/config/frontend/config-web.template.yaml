@@ -4,6 +4,10 @@
 
 # branding:
 #     product_name: 'Acme Monitor'
+#     logo:
+#         light: './dev/branding/logo-light.svg'
+#         dark: './dev/branding/logo-dark.svg'
+#     favicon: './dev/branding/favicon.ico'
 
 ssl:
     enabled: true
