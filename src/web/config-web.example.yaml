@@ -3,9 +3,24 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Branding shown to users (browser tab, login, SSO pages, error messages).
-# Optional; defaults to 'Patrolli'.
+# Optional; every field falls back to the Patrolli default when omitted or invalid.
+#
+# logo / favicon: paths to files inside the container (mount them with a docker volume,
+# e.g. './branding:/app/branding:ro'). Relative paths resolve from the working directory.
+# Files are read on each request, so replacing one needs no restart.
+#   - logo.light: shown on light backgrounds (navbar, login, splash, SSO pages).
+#   - logo.dark:  shown on dark backgrounds; falls back to logo.light when omitted.
+#   - Logo spec:  horizontal, transparent background, SVG preferred (PNG/WebP at least
+#                 84px tall), aspect ratio up to about 8:1, max 1 MB. Displayed 20px tall
+#                 in the navbar and splash, 24-28px on the login page.
+#   - favicon:    .ico with 16/32/48 sizes, or a square PNG/SVG of at least 32px, max 256 KB.
+#   - Accepted types: .svg, .png, .webp, .jpg, .jpeg, .ico
 # branding:
 #     product_name: 'Patrolli'
+#     logo:
+#         light: '/app/branding/logo-light.svg'
+#         dark: '/app/branding/logo-dark.svg'
+#     favicon: '/app/branding/favicon.ico'
 
 # SSL / TLS Configuration (Direct HTTPS without reverse proxy)
 ssl:
