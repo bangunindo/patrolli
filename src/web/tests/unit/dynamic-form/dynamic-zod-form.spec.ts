@@ -896,7 +896,7 @@ describe('Dynamic Zod Form (TanStack Form + Zod + BTJ UI)', () => {
 			internalLogsRoot
 		)
 		expect(includeNameHint?.label).toBe('Module Name')
-		expect(includeNameHint?.placeholder).toBe('e.g. patrolli::pipeline')
+		expect(includeNameHint?.placeholder).toBe('e.g. my_module::pipeline')
 
 		const unrelatedRootLeak = resolveHintForPath(
 			'config.config.unknown_array.0.name',

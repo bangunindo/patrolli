@@ -65,7 +65,6 @@ export default defineNuxtConfig({
 
 	app: {
 		head: {
-			title: 'Patrolli',
 			htmlAttrs: {
 				lang: 'en'
 			},

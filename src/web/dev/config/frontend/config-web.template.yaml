@@ -2,6 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+# branding:
+#     product_name: 'Acme Monitor'
+
 ssl:
     enabled: true
     cert: './dev/certs/ssl/frontend.crt'

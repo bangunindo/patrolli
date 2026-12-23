@@ -8,6 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 import authApi from '@/app/api/auth.api'
 import appHelper from '@/app/helpers/app.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
+import { useBranding } from '@/composables/useBranding'
 import { useAppStore } from '@/stores/app.store'
 import { useAuthStore } from '@/stores/auth.store'
 import type { ILoginBody } from '@@/shared/types/auth.type'
@@ -24,6 +25,7 @@ definePageMeta({
 const route = useRoute()
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const { productName } = useBranding()
 
 const safeRedirect = computed(() => sanitizeRedirectPath(route.query.redirect))
 
@@ -136,7 +138,11 @@ const loginWithOidc = async () => {
 		class="w-full max-w-[480px] bg-white border border-[#E2E8F0] rounded-2xl sm:rounded-3xl lg:rounded-[24px] p-6 sm:p-8 lg:p-10 shadow-[0px_18px_42px_-12px_rgba(0,0,0,0.35)] backdrop-blur-md transition-all duration-200"
 	>
 		<div class="flex flex-col items-center mb-4">
-			<img src="/logo-light.svg" alt="PATROLLI" class="h-6 sm:h-7 w-auto select-none mb-3" />
+			<img
+				src="/logo-light.svg"
+				:alt="productName"
+				class="h-6 sm:h-7 w-auto select-none mb-3"
+			/>
 			<h1
 				class="text-2xl sm:text-[18px] font-bold leading-tight text-[#0F172A] tracking-tight"
 			>

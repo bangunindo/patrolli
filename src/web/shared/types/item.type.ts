@@ -209,7 +209,9 @@ export type StateMeta = IStateMeta
 
 export interface IFailureKindMeta {
 	label: string
-	category: 'Target' | 'Config' | 'Patrolli'
+	/** 'Platform' means the product itself; it is shown as the configured product name. */
+	category: 'Target' | 'Config' | 'Platform'
+	/** May contain the `{product}` token; render through `brandFailureKindMeta`. */
 	hint: string
 	color: string
 }
