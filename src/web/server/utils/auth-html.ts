@@ -2,9 +2,24 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { DEFAULT_PRODUCT_NAME } from '@@/shared/constants/branding.constant'
+import { rebrandText } from '@@/shared/utils/branding'
 import { sanitizeRedirectPath } from '@@/shared/utils/redirect'
 
-export function renderOidcSuccessHtml(redirectPath = '/'): string {
+function escapeHtml(value: string): string {
+	return value
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#39;')
+}
+
+export function renderOidcSuccessHtml(
+	redirectPath = '/',
+	productName: string = DEFAULT_PRODUCT_NAME
+): string {
+	const safeProductName = escapeHtml(productName)
 	const safeTarget = sanitizeRedirectPath(redirectPath) ?? '/'
 	const serializedTarget = JSON.stringify(safeTarget)
 		.replace(/</g, '\\u003c')
@@ -16,7 +31,7 @@ export function renderOidcSuccessHtml(redirectPath = '/'): string {
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>Authenticating...</title>
+	<title>Signing in… · ${safeProductName}</title>
 	<style>
 		body {
 			font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -49,6 +64,7 @@ export function renderOidcSuccessHtml(redirectPath = '/'): string {
 		@keyframes spin {
 			to { transform: rotate(360deg); }
 		}
+		.product { margin: 0 0 0.75rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; }
 		h2 { margin: 0 0 0.5rem; font-size: 1.25rem; }
 		p { margin: 0; color: #64748b; font-size: 0.875rem; }
 	</style>
@@ -56,6 +72,7 @@ export function renderOidcSuccessHtml(redirectPath = '/'): string {
 <body>
 	<div class="card">
 		<div class="spinner"></div>
+		<div class="product">${safeProductName}</div>
 		<h2>Authenticating...</h2>
 		<p>Please wait while we redirect you to your dashboard.</p>
 	</div>
@@ -66,19 +83,19 @@ export function renderOidcSuccessHtml(redirectPath = '/'): string {
 </html>`
 }
 
-export function renderOidcErrorHtml(errorMessage: string): string {
-	const sanitized = errorMessage
-		.replace(/&/g, '&amp;')
-		.replace(/</g, '&lt;')
-		.replace(/>/g, '&gt;')
-		.replace(/"/g, '&quot;')
+export function renderOidcErrorHtml(
+	errorMessage: string,
+	productName: string = DEFAULT_PRODUCT_NAME
+): string {
+	const sanitized = escapeHtml(rebrandText(errorMessage, productName))
+	const safeProductName = escapeHtml(productName)
 
 	return `<!DOCTYPE html>
 <html lang="en">
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>Authentication Error</title>
+	<title>Sign-in failed · ${safeProductName}</title>
 	<style>
 		body {
 			font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -112,6 +129,7 @@ export function renderOidcErrorHtml(errorMessage: string): string {
 			font-size: 1.5rem;
 			font-weight: bold;
 		}
+		.product { margin: 0 0 0.75rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; }
 		h2 { margin: 0 0 0.5rem; font-size: 1.25rem; color: #dc2626; }
 		p { margin: 0 0 1.5rem; color: #475569; font-size: 0.875rem; word-break: break-word; }
 		a {
@@ -130,6 +148,7 @@ export function renderOidcErrorHtml(errorMessage: string): string {
 <body>
 	<div class="card">
 		<div class="icon">✕</div>
+		<div class="product">${safeProductName}</div>
 		<h2>Login Failed</h2>
 		<p>${sanitized}</p>
 		<a href="/account/login">Back to Login</a>

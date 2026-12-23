@@ -338,7 +338,7 @@ describe('Listener DynamicZodForm Integration', () => {
 		const moduleNameInput = wrapper.find('[data-testid="text-input"][data-label="Module Name"]')
 		expect(moduleNameInput.exists()).toBe(true)
 		expect((moduleNameInput.element as HTMLInputElement).value).toBe('patrolli::pipeline')
-		expect(moduleNameInput.attributes('placeholder')).toBe('e.g. patrolli::pipeline')
+		expect(moduleNameInput.attributes('placeholder')).toBe('e.g. my_module::pipeline')
 
 		await moduleNameInput.setValue('patrolli::collector')
 		await flushPromises()

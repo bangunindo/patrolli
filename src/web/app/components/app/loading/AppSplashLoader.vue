@@ -5,16 +5,22 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-withDefaults(
+import { useBranding } from '@/composables/useBranding'
+import { computed } from 'vue'
+
+const props = withDefaults(
 	defineProps<{
 		title?: string
 		subtitle?: string
 	}>(),
 	{
-		title: 'PATROLLI',
+		title: undefined,
 		subtitle: 'Loading application...'
 	}
 )
+
+const { productName } = useBranding()
+const displayTitle = computed(() => props.title || productName.value)
 </script>
 
 <template>
@@ -27,8 +33,16 @@ withDefaults(
 				class="w-10 h-10 border-4 border-slate-200 dark:border-slate-800 border-t-sky-500 dark:border-t-sky-400 rounded-full animate-spin"
 			/>
 			<div class="flex flex-col items-center gap-2 text-center">
-				<img src="/logo-light.svg" :alt="title" class="h-5 w-auto block dark:hidden" />
-				<img src="/logo-dark.svg" :alt="title" class="h-5 w-auto hidden dark:block" />
+				<img
+					src="/logo-light.svg"
+					:alt="displayTitle"
+					class="h-5 w-auto block dark:hidden"
+				/>
+				<img
+					src="/logo-dark.svg"
+					:alt="displayTitle"
+					class="h-5 w-auto hidden dark:block"
+				/>
 				<span class="text-xs text-slate-400 font-medium">
 					{{ subtitle }}
 				</span>

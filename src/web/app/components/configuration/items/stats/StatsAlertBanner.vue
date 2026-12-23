@@ -6,9 +6,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { formatUtcRelative } from '@/app/helpers/date.helper'
+import { useBranding } from '@/composables/useBranding'
 import { FAILURE_KIND_META_MAP } from '@@/shared/constants/items.constant'
 import type { Failure, FailureKind, ItemState } from '@@/shared/generated/patrolliAPI.schemas.type'
 import type { FailureKindMeta } from '@@/shared/types/item.type'
+import { brandFailureKindMeta } from '@@/shared/utils/branding'
 import { computed } from 'vue'
 
 defineOptions({
@@ -40,16 +42,17 @@ const hasRecoveredFailure = computed(() => {
 	)
 })
 
-const activeFailureMeta = computed<FailureKindMeta>(() => {
+const { productName } = useBranding()
+
+const activeFailureMeta = computed(() => {
 	const kind = (props.lastFailure?.kind || 'unreachable') as FailureKind
-	return (
-		FAILURE_KIND_META_MAP[kind] || {
-			label: kind,
-			category: 'Target',
-			hint: 'Check target host availability and configuration.',
-			color: 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/50'
-		}
-	)
+	const meta: FailureKindMeta = FAILURE_KIND_META_MAP[kind] || {
+		label: kind,
+		category: 'Target',
+		hint: 'Check target host availability and configuration.',
+		color: 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/50'
+	}
+	return brandFailureKindMeta(meta, productName.value)
 })
 </script>
 
@@ -81,7 +84,7 @@ const activeFailureMeta = computed<FailureKindMeta>(() => {
 				{{ activeFailureMeta.label }}
 			</span>
 			<span class="text-[10px] text-slate-500 dark:text-slate-400">
-				Origin: {{ activeFailureMeta.category }}
+				Origin: {{ activeFailureMeta.categoryLabel }}
 			</span>
 		</div>
 
@@ -129,7 +132,7 @@ const activeFailureMeta = computed<FailureKindMeta>(() => {
 		</p>
 	</div>
 
-	<!-- Case C: Stale State (Patrolli node issue, NOT target) -->
+	<!-- Case C: Stale State (collector node issue, NOT target) -->
 	<div
 		v-else-if="isActivelyStale"
 		class="border rounded-2xl p-3 sm:p-4 bg-sky-50/90 border-sky-200 dark:bg-sky-950/30 dark:border-sky-900/60 flex flex-col gap-2 shadow-sm min-w-0"
@@ -139,8 +142,9 @@ const activeFailureMeta = computed<FailureKindMeta>(() => {
 			<span>Collection Stale (Scheduler Overdue)</span>
 		</div>
 		<p class="text-xs text-sky-800 dark:text-sky-300 leading-relaxed break-words">
-			The Patrolli collector node has not executed this check on schedule. The target device
-			is likely unaffected; this indicates node oversubscription or scheduler queue lag.
+			The {{ productName }} collector node has not executed this check on schedule. The target
+			device is likely unaffected; this indicates node oversubscription or scheduler queue
+			lag.
 		</p>
 	</div>
 

@@ -6,8 +6,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { formatUtcDate, formatUtcRelative } from '@/app/helpers/date.helper'
+import { useBranding } from '@/composables/useBranding'
 import { FAILURE_KIND_META_MAP } from '@@/shared/constants/items.constant'
 import type { Failure, FailureKind } from '@@/shared/generated/patrolliAPI.schemas.type'
+import { brandFailureKindMeta } from '@@/shared/utils/branding'
 import { computed, ref } from 'vue'
 
 defineOptions({
@@ -23,6 +25,8 @@ const props = withDefaults(defineProps<Props>(), {
 	failures: () => []
 })
 
+const { productName } = useBranding()
+
 const recentFailures = computed(() => {
 	const list = props.failures
 	if (Array.isArray(list) && list.length > 0) {
@@ -33,12 +37,15 @@ const recentFailures = computed(() => {
 			kind: (f.kind || 'internal') as FailureKind,
 			reason: f.reason || 'Unknown error',
 			detail: f.detail ?? null,
-			meta: FAILURE_KIND_META_MAP[(f.kind || 'internal') as FailureKind] || {
-				label: f.kind,
-				category: 'Target',
-				hint: 'Check target host availability.',
-				color: 'text-rose-600 bg-rose-50 border-rose-200'
-			}
+			meta: brandFailureKindMeta(
+				FAILURE_KIND_META_MAP[(f.kind || 'internal') as FailureKind] || {
+					label: String(f.kind ?? 'unknown'),
+					category: 'Target',
+					hint: 'Check target host availability.',
+					color: 'text-rose-600 bg-rose-50 border-rose-200'
+				},
+				productName.value
+			)
 		}))
 	}
 	return []

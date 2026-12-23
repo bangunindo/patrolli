@@ -47,7 +47,7 @@ export const STATE_META_MAP: Record<ItemState, StateMeta> = {
 	},
 	stale: {
 		label: 'Stale',
-		sublabel: 'Scheduler overdue (Patrolli node issue, target is fine)',
+		sublabel: 'Scheduler overdue ({product} node issue, target is fine)',
 		color: 'info',
 		dotClass: 'bg-[--b-color-info]',
 		icon: 'clock-alert-outline'
@@ -113,25 +113,25 @@ export const FAILURE_KIND_META_MAP: Record<FailureKind, FailureKindMeta> = {
 	config: {
 		label: 'Config Error',
 		category: 'Config',
-		hint: 'Patrolli-side configuration error (missing endpoint, invalid parameters). Non-retryable — fix item or endpoint settings.',
+		hint: '{product}-side configuration error (missing endpoint, invalid parameters). Non-retryable — fix item or endpoint settings.',
 		color: 'text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/40 border-violet-200 dark:border-violet-900/50'
 	},
 	dropped: {
 		label: 'Data Dropped',
-		category: 'Patrolli',
-		hint: 'Data collected successfully but dropped before transmission. Check Patrolli node capacity and queue thresholds.',
+		category: 'Platform',
+		hint: 'Data collected successfully but dropped before transmission. Check {product} node capacity and queue thresholds.',
 		color: 'text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-900/50'
 	},
 	cluster: {
 		label: 'Cluster Node Error',
-		category: 'Patrolli',
-		hint: 'Could not reach the Patrolli cluster node managing this item. Check cluster peer health and interconnect connectivity.',
+		category: 'Platform',
+		hint: 'Could not reach the {product} cluster node managing this item. Check cluster peer health and interconnect connectivity.',
 		color: 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-900/50'
 	},
 	internal: {
-		label: 'Internal Patrolli Bug',
-		category: 'Patrolli',
-		hint: 'Internal Patrolli engine exception. Please inspect node logs and report this issue.',
+		label: 'Internal {product} Bug',
+		category: 'Platform',
+		hint: 'Internal {product} engine exception. Please inspect node logs and report this issue.',
 		color: 'text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900/50'
 	}
 }
