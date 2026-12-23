@@ -12,7 +12,8 @@ import { computed, watch } from 'vue'
 const headerTable = [
 	{ key: 'src_node_name', title: 'Node Name' },
 	{ key: 'src_node_id', title: 'Source Node' },
-	{ key: 'dst_address', title: 'Destination Node' },
+	{ key: 'dst_node_name', title: 'Destination Name' },
+	{ key: 'dst_address', title: 'Destination Address' },
 	{ key: 'status', title: 'Connection Status' },
 	{ key: 'peer_version', title: 'Connection Version' }
 ]
