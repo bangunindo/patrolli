@@ -2,6 +2,11 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+# Branding shown to users (browser tab, login, SSO pages, error messages).
+# Optional; defaults to 'Patrolli'.
+# branding:
+#     product_name: 'Patrolli'
+
 # SSL / TLS Configuration (Direct HTTPS without reverse proxy)
 ssl:
     enabled: true

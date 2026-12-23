@@ -42,6 +42,16 @@ vi.mock('vue-router', async (importOriginal) => {
 	}
 })
 
+vi.mock('@/composables/useBranding', async () => {
+	const { computed } = await import('vue')
+	return {
+		useBranding: () => ({
+			branding: computed(() => ({ product_name: 'Patrolli' })),
+			productName: computed(() => 'Patrolli')
+		})
+	}
+})
+
 const NAVBAR_STUBS = {
 	NuxtLink: {
 		template: '<a :href="typeof to === \'string\' ? to : to?.path"><slot /></a>',
