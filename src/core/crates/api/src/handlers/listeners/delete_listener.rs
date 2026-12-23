@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::validation::ensure_listener_unused;
 use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
@@ -11,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{Items, Listeners};
-use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
+use sea_query::{Expr, ExprTrait, LockType, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -30,6 +31,7 @@ type DeleteListenerResponse = ();
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Listener not found", body = ResponseError),
+        (status = 409, description = "Listener is used by a lookup table", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "listeners",
@@ -51,7 +53,9 @@ pub async fn delete_listener(
     query
         .column(Listeners::ListenerId)
         .from(Listeners::Table)
-        .and_where(Expr::col(Listeners::ListenerId).eq(listener_id));
+        .and_where(Expr::col(Listeners::ListenerId).eq(listener_id))
+        // Serialize deletion with lookup table assignment validation.
+        .lock(LockType::Update);
 
     let (sql, values) = query.build_postgres(PostgresQueryBuilder);
     let row_opt = tx
@@ -64,6 +68,13 @@ pub async fn delete_listener(
             .with_title("Listener not found")
             .with_detail(format!("Listener with id {} not found", listener_id)));
     }
+
+    ensure_listener_unused(
+        &tx,
+        listener_id,
+        "Remove or reassign lookup tables using this listener before deleting it",
+    )
+    .await?;
 
     // set items with listener_id to null
     let mut query = DbQuery::update();

@@ -2656,6 +2656,16 @@
               }
             }
           },
+          "409": {
+            "description": "Listener is used by a lookup table and must remain BGP",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -2724,6 +2734,439 @@
           },
           "404": {
             "description": "Listener not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Listener is used by a lookup table",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lookup-tables": {
+      "get": {
+        "tags": [
+          "lookup_tables"
+        ],
+        "summary": "List lookup table definitions",
+        "operationId": "list_lookup_tables",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lookup tables",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_ListLookupTablesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "lookup_tables"
+        ],
+        "summary": "Create a lookup table definition",
+        "operationId": "create_lookup_table",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupTableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Lookup table created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_LookupTableResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "BGP listener already assigned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lookup-tables/{lookup_table_id}": {
+      "get": {
+        "tags": [
+          "lookup_tables"
+        ],
+        "summary": "Get a lookup table definition",
+        "operationId": "get_lookup_table",
+        "parameters": [
+          {
+            "name": "lookup_table_id",
+            "in": "path",
+            "description": "Lookup table UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lookup table",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_LookupTableResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Lookup table not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "lookup_tables"
+        ],
+        "summary": "Update a lookup table definition",
+        "operationId": "update_lookup_table",
+        "parameters": [
+          {
+            "name": "lookup_table_id",
+            "in": "path",
+            "description": "Lookup table UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupTableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Lookup table updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_LookupTableResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Lookup table not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "BGP listener already assigned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "lookup_tables"
+        ],
+        "summary": "Delete a lookup table definition",
+        "operationId": "delete_lookup_table",
+        "parameters": [
+          {
+            "name": "lookup_table_id",
+            "in": "path",
+            "description": "Lookup table UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Lookup table deleted"
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Lookup table not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -6712,6 +7155,26 @@
         },
         "additionalProperties": false
       },
+      "Bgp": {
+        "type": "object",
+        "description": "A route table written by one BGP/BMP listener.\n\nThe columns and the key are fixed ([`bgp::COLUMNS`], [`Bgp::key`]): the\nlistener is the only writer, and it knows one row shape. Which routes it\nkeeps (VRFs, RIB views) is the listener's config, not the table's.",
+        "required": [
+          "listener"
+        ],
+        "properties": {
+          "listener": {
+            "type": "string",
+            "format": "uuid",
+            "description": "the listener that writes this table"
+          },
+          "max_rows": {
+            "type": "integer",
+            "description": "hard cap on stored routes, across every router and VRF. once reached,\nnew prefixes are rejected; known ones are still updated.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "BgpEvents": {
         "type": "object",
         "properties": {
@@ -7321,6 +7784,30 @@
           }
         },
         "additionalProperties": false
+      },
+      "ColumnSpec": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value_type": {
+            "$ref": "#/components/schemas/ValueType"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Compression": {
+        "type": "string",
+        "enum": [
+          "none",
+          "gzip",
+          "zstd",
+          "lz4"
+        ]
       },
       "CreateEndpointRequest": {
         "type": "object",
@@ -7983,6 +8470,58 @@
       },
       "CreateUserResponse": {
         "$ref": "#/components/schemas/UserResponse"
+      },
+      "Csv": {
+        "type": "object",
+        "properties": {
+          "delimiter": {
+            "type": "string",
+            "default": ","
+          },
+          "escape": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "escape character inside quoted fields, for dumps that write `\\\"` rather\nthan the RFC 4180 `\"\"`. Doubling stays understood either way, so this\nonly adds an alternative; unset means doubling is the only escape.",
+            "default": null
+          },
+          "has_headers": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "whether the source files carry a header row to skip.\n\n`Option`, and required whenever `headers` is set: that overrides the\ncolumn *names* and says nothing about a header line, so defaulting to\n`false` silently fed the header row in as data. The `csv` crate's own\ndefault is the opposite, so neither guess is the obvious one.",
+            "default": null
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "overrides the header row when set, and is required when `has_headers` is\nfalse",
+            "default": []
+          },
+          "null_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "field values read as null rather than as data. Defaults to `[\"\"]`, so an\nempty field is null; set it to `[]` to make an empty field an empty\nstring, or list sentinels such as `[\"\", \"\\\\N\"]` for a MySQL-style dump.",
+            "default": [
+              ""
+            ]
+          },
+          "quote": {
+            "type": "string",
+            "default": "\""
+          },
+          "type_cast": {
+            "$ref": "#/components/schemas/HashMap_String_ValueType",
+            "default": {}
+          }
+        },
+        "additionalProperties": false
       },
       "DiskChannel": {
         "type": "object",
@@ -9141,6 +9680,37 @@
           }
         }
       },
+      "Hash": {
+        "type": "object",
+        "required": [
+          "key_columns"
+        ],
+        "properties": {
+          "key_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "HashMap_String_ValueType": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "enum": [
+            "bool",
+            "double",
+            "integer",
+            "string",
+            "ip"
+          ]
+        },
+        "propertyNames": {
+          "type": "string"
+        }
+      },
       "HealthResponse": {
         "type": "object",
         "required": [
@@ -10102,6 +10672,60 @@
           "sasl_ssl"
         ]
       },
+      "Key": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "key_columns"
+            ],
+            "properties": {
+              "key_columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "hash"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "A longest-prefix-match key: a probe address finds the narrowest stored\nprefix containing it.",
+            "required": [
+              "type",
+              "prefix_column"
+            ],
+            "properties": {
+              "partition_columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "columns that split the table into independent prefix sets (a VRF, a BGP\npeer); a probe must name one"
+              },
+              "prefix_column": {
+                "type": "string",
+                "description": "the column holding the prefix as CIDR text (`10.1.0.0/16`,\n`2001:db8::/32`); a bare address is a host route. A prefix with host\nbits set (`10.0.0.1/8`) is rejected. Consumed by the index, not stored\nas a value column."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "prefix"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
       "KeyValueOp": {
         "type": "string",
         "enum": [
@@ -10678,6 +11302,26 @@
           "worker_count": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ListLookupTablesResponse": {
+        "type": "object",
+        "required": [
+          "lookup_tables",
+          "total"
+        ],
+        "properties": {
+          "lookup_tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookupTableResponse"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
             "minimum": 0
           }
         }
@@ -11279,6 +11923,24 @@
           "both"
         ]
       },
+      "Location": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "file_system"
+                ]
+              }
+            }
+          }
+        ]
+      },
       "LogLevel": {
         "type": "string",
         "enum": [
@@ -11526,6 +12188,167 @@
         "properties": {
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "LookupTableFile": {
+        "type": "object",
+        "required": [
+          "format",
+          "paths"
+        ],
+        "properties": {
+          "compression": {
+            "$ref": "#/components/schemas/Compression"
+          },
+          "format": {
+            "$ref": "#/components/schemas/LookupTableFileFormat"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "files are concatenated, they should have the same schema"
+          },
+          "reload_interval": {
+            "type": "integer",
+            "format": "int64",
+            "description": "how often the source files are checked for changes. the table is only\nrebuilt when a file's modification time or size actually changed.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "LookupTableFileFormat": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "delimiter": {
+            "type": "string",
+            "default": ","
+          },
+          "escape": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "escape character inside quoted fields, for dumps that write `\\\"` rather\nthan the RFC 4180 `\"\"`. Doubling stays understood either way, so this\nonly adds an alternative; unset means doubling is the only escape.",
+            "default": null
+          },
+          "has_headers": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "whether the source files carry a header row to skip.\n\n`Option`, and required whenever `headers` is set: that overrides the\ncolumn *names* and says nothing about a header line, so defaulting to\n`false` silently fed the header row in as data. The `csv` crate's own\ndefault is the opposite, so neither guess is the obvious one.",
+            "default": null
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "overrides the header row when set, and is required when `has_headers` is\nfalse",
+            "default": []
+          },
+          "null_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "field values read as null rather than as data. Defaults to `[\"\"]`, so an\nempty field is null; set it to `[]` to make an empty field an empty\nstring, or list sentinels such as `[\"\", \"\\\\N\"]` for a MySQL-style dump.",
+            "default": [
+              ""
+            ]
+          },
+          "quote": {
+            "type": "string",
+            "default": "\""
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "csv"
+            ]
+          },
+          "type_cast": {
+            "$ref": "#/components/schemas/HashMap_String_ValueType",
+            "default": {}
+          }
+        },
+        "additionalProperties": false
+      },
+      "LookupTableRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "adm_status",
+          "source"
+        ],
+        "properties": {
+          "adm_status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "key": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Key",
+                "description": "Required for file and processor sources. BGP uses its fixed key when omitted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "labels": {},
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LookupTableResponse": {
+        "type": "object",
+        "required": [
+          "lookup_table_id",
+          "name",
+          "adm_status",
+          "source",
+          "key",
+          "last_updated"
+        ],
+        "properties": {
+          "adm_status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "key": {
+            "$ref": "#/components/schemas/Key"
+          },
+          "labels": {},
+          "last_updated": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lookup_table_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
           }
         }
       },
@@ -12385,6 +13208,27 @@
           }
         }
       },
+      "Prefix": {
+        "type": "object",
+        "description": "A longest-prefix-match key: a probe address finds the narrowest stored\nprefix containing it.",
+        "required": [
+          "prefix_column"
+        ],
+        "properties": {
+          "partition_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "columns that split the table into independent prefix sets (a VRF, a BGP\npeer); a probe must name one"
+          },
+          "prefix_column": {
+            "type": "string",
+            "description": "the column holding the prefix as CIDR text (`10.1.0.0/16`,\n`2001:db8::/32`); a bare address is a host route. A prefix with host\nbits set (`10.0.0.1/8`) is rejected. Consumed by the index, not stored\nas a value column."
+          }
+        },
+        "additionalProperties": false
+      },
       "Privacy": {
         "type": "object",
         "required": [
@@ -12412,6 +13256,33 @@
           "aes256",
           "aes256reeder"
         ]
+      },
+      "Processor": {
+        "type": "object",
+        "description": "A table fed by the pipeline. It has no file to infer a schema from, so the\ncolumns are declared up front.",
+        "required": [
+          "columns"
+        ],
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ColumnSpec"
+            }
+          },
+          "max_rows": {
+            "type": "integer",
+            "description": "hard cap on stored rows. once reached, writes that would introduce a new\nrow are rejected; existing rows can still be updated.",
+            "minimum": 0
+          },
+          "ttl": {
+            "type": "integer",
+            "format": "int64",
+            "description": "rows untouched for this long are dropped. zero disables expiry.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "ProcessorConfig": {
         "oneOf": [
@@ -14041,6 +14912,45 @@
           }
         }
       },
+      "ResponseData_ListLookupTablesResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "lookup_tables",
+              "total"
+            ],
+            "properties": {
+              "lookup_tables": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LookupTableResponse"
+                }
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ResponseData_ListNodesResponse": {
         "type": "object",
         "description": "Successful response",
@@ -14318,6 +15228,60 @@
             "properties": {
               "message": {
                 "type": "string"
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResponseData_LookupTableResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "lookup_table_id",
+              "name",
+              "adm_status",
+              "source",
+              "key",
+              "last_updated"
+            ],
+            "properties": {
+              "adm_status": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "key": {
+                "$ref": "#/components/schemas/Key"
+              },
+              "labels": {},
+              "last_updated": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lookup_table_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/components/schemas/Source"
               }
             }
           },
@@ -15742,6 +16706,110 @@
           }
         },
         "additionalProperties": false
+      },
+      "Source": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "format",
+              "paths"
+            ],
+            "properties": {
+              "compression": {
+                "$ref": "#/components/schemas/Compression"
+              },
+              "format": {
+                "$ref": "#/components/schemas/LookupTableFileFormat"
+              },
+              "location": {
+                "$ref": "#/components/schemas/Location"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "files are concatenated, they should have the same schema"
+              },
+              "reload_interval": {
+                "type": "integer",
+                "format": "int64",
+                "description": "how often the source files are checked for changes. the table is only\nrebuilt when a file's modification time or size actually changed.",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "file"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "A table fed by the pipeline. It has no file to infer a schema from, so the\ncolumns are declared up front.",
+            "required": [
+              "type",
+              "columns"
+            ],
+            "properties": {
+              "columns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ColumnSpec"
+                }
+              },
+              "max_rows": {
+                "type": "integer",
+                "description": "hard cap on stored rows. once reached, writes that would introduce a new\nrow are rejected; existing rows can still be updated.",
+                "minimum": 0
+              },
+              "ttl": {
+                "type": "integer",
+                "format": "int64",
+                "description": "rows untouched for this long are dropped. zero disables expiry.",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "processor"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "A route table written by one BGP/BMP listener.\n\nThe columns and the key are fixed ([`bgp::COLUMNS`], [`Bgp::key`]): the\nlistener is the only writer, and it knows one row shape. Which routes it\nkeeps (VRFs, RIB views) is the listener's config, not the table's.",
+            "required": [
+              "type",
+              "listener"
+            ],
+            "properties": {
+              "listener": {
+                "type": "string",
+                "format": "uuid",
+                "description": "the listener that writes this table"
+              },
+              "max_rows": {
+                "type": "integer",
+                "description": "hard cap on stored routes, across every router and VRF. once reached,\nnew prefixes are rejected; known ones are still updated.",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "bgp"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
       },
       "StatsSnapshot": {
         "type": "object",
@@ -17251,6 +18319,16 @@
           }
         ]
       },
+      "ValueType": {
+        "type": "string",
+        "enum": [
+          "bool",
+          "double",
+          "integer",
+          "string",
+          "ip"
+        ]
+      },
       "ZStringOwned": {
         "oneOf": [
           {
@@ -17302,6 +18380,10 @@
     {
       "name": "nodes",
       "description": "Cluster node management endpoints"
+    },
+    {
+      "name": "lookup_tables",
+      "description": "Lookup table management endpoints"
     },
     {
       "name": "items",
