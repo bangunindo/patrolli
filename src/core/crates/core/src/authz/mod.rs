@@ -9,7 +9,7 @@
 mod permissions;
 mod scope;
 
-pub use permissions::Action;
+pub use permissions::{Action, ScopeKind};
 pub use scope::{AdministrationLevels, LevelDefinition, LevelScope, Scope};
 
 use std::collections::BTreeMap;
@@ -34,7 +34,7 @@ pub enum Error {
     DisabledAccount,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum BuiltinRole {
     Member,
@@ -43,7 +43,7 @@ pub enum BuiltinRole {
     Superadmin,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
     pub action: Action,
@@ -191,7 +191,13 @@ impl Actor {
             Resource::User(target) if !self.compatible(target.role) => return false,
             Resource::Role(role) if !self.compatible(role) => return false,
             Resource::Role(role)
-                if action == Action::RolesDelete && role.definition.builtin_key.is_some() =>
+                if matches!(action, Action::RolesEditMetadata | Action::RolesDelete)
+                    && role.definition.builtin_key.is_some() =>
+            {
+                return false;
+            }
+            Resource::Role(role)
+                if action == Action::RolesDelete && !self.covers_permissions(role) =>
             {
                 return false;
             }
@@ -214,9 +220,8 @@ impl Actor {
         }
     }
 
-    pub fn can_delegate(&self, destination: &Role) -> bool {
+    fn covers_permissions(&self, destination: &Role) -> bool {
         self.compatible(destination)
-            && self.has(Action::RolesDelegate, Resource::Global)
             && destination.grants.iter().all(|(action, requested)| {
                 self.role
                     .grants
@@ -228,16 +233,18 @@ impl Actor {
     pub fn can_create_role(&self, proposed: &Role) -> bool {
         proposed.definition.builtin_key.is_none()
             && self.has(Action::RolesCreate, Resource::Role(proposed))
-            && self.can_delegate(proposed)
+            && self.covers_permissions(proposed)
     }
 
+    /// Permission and level edits affect every assignee, even when removing grants.
     pub fn can_edit_role(&self, current: &Role, proposed: &Role) -> bool {
         current.role_id() == proposed.role_id()
             && current.definition.builtin_key == proposed.definition.builtin_key
             && current.definition.builtin_key != Some(BuiltinRole::Superadmin)
             && self.has(Action::RolesEdit, Resource::Role(current))
             && self.has(Action::RolesEdit, Resource::Role(proposed))
-            && self.can_delegate(proposed)
+            && self.covers_permissions(current)
+            && self.covers_permissions(proposed)
     }
 
     /// Checks both the account's current role and its proposed destination.
@@ -251,10 +258,13 @@ impl Actor {
     }
 
     fn assignment_allowed(&self, target: Option<UserTarget<'_>>, destination: &Role) -> bool {
-        if !self.can_delegate(destination)
+        if !self.covers_permissions(destination)
             || target.is_some_and(|target| !self.compatible(target.role))
         {
             return false;
+        }
+        if target.is_none() && destination.definition.builtin_key == Some(BuiltinRole::Member) {
+            return true;
         }
         match self.role.grants.get(&Action::UsersAssignRole) {
             Some(ResolvedScope::All) => true,

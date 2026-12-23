@@ -7972,7 +7972,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Omission selects the builtin Member role."
+            "description": "Defaults to builtin Member. Other roles also require `users:assign_role`.\nThe creator must cover the initial role's grants, including Member's."
           },
           "username": {
             "type": "string",

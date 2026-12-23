@@ -44,7 +44,7 @@ fn admin() -> Actor {
     actor(role(
         ADMIN,
         [
-            (Action::RolesDelegate, Scope::All),
+            (Action::RolesEditMetadata, Scope::BelowActor),
             (Action::RolesCreate, Scope::AtOrBelowActor),
             (Action::UsersCreate, Scope::All),
             (Action::UsersEdit, Scope::BelowActor),
@@ -172,10 +172,10 @@ fn delegation_compares_resolved_authority_not_just_relative_scope_names() {
         proposed.administration_level_id = level;
         assert!(admin.can_create_role(&Role::validate(proposed, &levels()).unwrap()));
     }
-    assert!(!admin.can_delegate(&role(HIGHER, [(Action::UsersEdit, Scope::BelowActor)])));
-    assert!(!admin.can_delegate(&role(ADMIN, [(Action::UsersEdit, Scope::AtOrBelowActor)])));
-    assert!(!admin.can_delegate(&role(ADMIN, [(Action::UsersEdit, Scope::All)])));
-    assert!(!admin.can_delegate(&role(ADMIN, [(Action::RolesDelete, Scope::All)])));
+    assert!(!admin.covers_permissions(&role(HIGHER, [(Action::UsersEdit, Scope::BelowActor)])));
+    assert!(!admin.covers_permissions(&role(ADMIN, [(Action::UsersEdit, Scope::AtOrBelowActor)])));
+    assert!(!admin.covers_permissions(&role(ADMIN, [(Action::UsersEdit, Scope::All)])));
+    assert!(!admin.covers_permissions(&role(ADMIN, [(Action::RolesDelete, Scope::All)])));
     let expanded_assignment = role(
         HIGHER,
         [(
@@ -186,21 +186,20 @@ fn delegation_compares_resolved_authority_not_just_relative_scope_names() {
             },
         )],
     );
-    assert!(!admin.can_delegate(&expanded_assignment));
+    assert!(!admin.covers_permissions(&expanded_assignment));
     let unrestricted = actor(role(
         STANDARD,
-        [
-            (Action::RolesDelegate, Scope::All),
-            (
-                Action::UsersAssignRole,
-                Scope::RoleAssignment {
-                    target: LevelScope::All,
-                    destination: LevelScope::All,
-                },
-            ),
-        ],
+        [(
+            Action::UsersAssignRole,
+            Scope::RoleAssignment {
+                target: LevelScope::All,
+                destination: LevelScope::All,
+            },
+        )],
     ));
-    assert!(unrestricted.can_delegate(&role(HIGHER, [(Action::UsersAssignRole, Scope::All)])));
+    assert!(
+        unrestricted.covers_permissions(&role(HIGHER, [(Action::UsersAssignRole, Scope::All)]))
+    );
 }
 
 #[test]
@@ -228,12 +227,65 @@ fn assignment_checks_current_target_destination_and_delegation_independently() {
 }
 
 #[test]
+fn only_initial_builtin_member_skips_assignment_and_never_the_ceiling() {
+    let creator = actor(role(
+        STANDARD,
+        [
+            (Action::UsersCreate, Scope::All),
+            (Action::UsersViewEmail, Scope::SelfOnly),
+        ],
+    ));
+    let mut member = definition(STANDARD, [(Action::UsersViewEmail, Scope::SelfOnly)]);
+    assert!(!creator.can_create_user(&Role::validate(member.clone(), &levels()).unwrap()));
+    member.builtin_key = Some(BuiltinRole::Member);
+    let destination = Role::validate(member.clone(), &levels()).unwrap();
+    assert!(creator.can_create_user(&destination));
+    assert!(!creator.can_assign_role(
+        UserTarget {
+            user_id: OTHER,
+            role: &destination
+        },
+        &destination
+    ));
+    member.permissions[0].scope = Scope::All;
+    assert!(!creator.can_create_user(&Role::validate(member, &levels()).unwrap()));
+}
+
+#[test]
+fn renaming_does_not_require_the_grants_needed_to_revoke_or_delete() {
+    let manager = actor(role(
+        ADMIN,
+        [
+            (Action::RolesEditMetadata, Scope::BelowActor),
+            (Action::RolesEdit, Scope::All),
+            (Action::RolesDelete, Scope::All),
+            (Action::UsersAssignRole, Scope::All),
+        ],
+    ));
+    let powerful = role(STANDARD, [(Action::ConfigEdit, Scope::All)]);
+    let mut stripped = powerful.definition().clone();
+    stripped.permissions.clear();
+    let stripped = Role::validate(stripped, &levels()).unwrap();
+    assert!(manager.allows(Action::RolesEditMetadata, Resource::Role(&powerful)));
+    assert!(!manager.allows(Action::RolesEditMetadata, Resource::Role(manager.role())));
+    assert!(!manager.can_edit_role(&powerful, &stripped));
+    assert!(!manager.can_edit_role(&stripped, &powerful));
+    assert!(!manager.allows(Action::RolesDelete, Resource::Role(&powerful)));
+    assert!(manager.allows(Action::RolesDelete, Resource::Role(&stripped)));
+    let target = UserTarget {
+        user_id: OTHER,
+        role: &powerful,
+    };
+    assert!(manager.can_assign_role(target, &stripped));
+    assert!(!manager.can_assign_role(target, &powerful));
+}
+
+#[test]
 fn role_edits_check_current_and_proposed_levels_and_permission_expansion() {
     let manager = actor(role(
         ADMIN,
         [
             (Action::RolesEdit, Scope::BelowActor),
-            (Action::RolesDelegate, Scope::All),
             (Action::UsersEdit, Scope::BelowActor),
         ],
     ));
@@ -246,13 +298,12 @@ fn role_edits_check_current_and_proposed_levels_and_permission_expansion() {
     assert!(!manager.can_edit_role(&raised, &low));
     let mut beyond = low.definition().clone();
     beyond.administration_level_id = HIGHER;
-    assert!(!manager.can_delegate(&Role::validate(beyond, &levels()).unwrap()));
+    assert!(!manager.covers_permissions(&Role::validate(beyond, &levels()).unwrap()));
     let unrestricted = actor(role(
         ADMIN,
         [
             (Action::RolesEdit, Scope::All),
             (Action::RolesDelete, Scope::All),
-            (Action::RolesDelegate, Scope::All),
         ],
     ));
     let mut builtin = definition(ADMIN, []);
@@ -276,7 +327,7 @@ fn role_edits_check_current_and_proposed_levels_and_permission_expansion() {
     ])
     .unwrap();
     let changed_view = Role::validate(low.definition().clone(), &different_levels).unwrap();
-    assert!(!manager.can_delegate(&changed_view));
+    assert!(!manager.covers_permissions(&changed_view));
 }
 
 #[test]
