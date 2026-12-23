@@ -35,6 +35,8 @@ import {
 	type IItemByStateListParams,
 	type IItemFilterState,
 	type IItemForm,
+	type IItemIpStats,
+	type IItemIpStatsParams,
 	type IItems
 } from '@@/shared/types/item.type'
 import type { IListenerSelect } from '@@/shared/types/listener.type'
@@ -76,7 +78,8 @@ export const useItemsStore = defineStore(
 			hosts: false,
 			endpoints: false,
 			listeners: false,
-			filterTemplates: false
+			filterTemplates: false,
+			ipStats: false
 		})
 		const error = ref<string | null>(null)
 		const selection = reactive<{
@@ -139,6 +142,7 @@ export const useItemsStore = defineStore(
 			loading.hosts = false
 			loading.endpoints = false
 			loading.listeners = false
+			loading.ipStats = false
 		}
 
 		const fetchFilterTemplates = async (
@@ -745,6 +749,86 @@ export const useItemsStore = defineStore(
 			}
 		}
 
+		const itemIpStats = ref<IItemIpStats | null>(null)
+		const itemIpStatsModalShow = ref<boolean>(false)
+		const selectedItemId = ref<string | null>(null)
+		const ipStatsClusterURLs = ref<string[] | undefined>()
+		const ipStatsError = ref<string | null>(null)
+		const defaultIpStatsFilter = (): IItemIpStatsParams => ({
+			ip: '',
+			sort: 'last_seen',
+			order: 'desc',
+			limit: 10,
+			offset: 0
+		})
+		const filterIpStats = reactive<IItemIpStatsParams>(defaultIpStatsFilter())
+		const ipStatsPagination = reactive({
+			rows: 10,
+			currentPage: 1,
+			totalRecords: 0
+		})
+		let ipStatsRequestId = 0
+
+		const resetIpStats = () => {
+			ipStatsRequestId++
+			itemIpStats.value = null
+			ipStatsError.value = null
+			loading.ipStats = false
+			Object.assign(filterIpStats, defaultIpStatsFilter())
+			ipStatsPagination.rows = 10
+			ipStatsPagination.currentPage = 1
+			ipStatsPagination.totalRecords = 0
+		}
+
+		const fetchItemIpStats = async () => {
+			const itemId = selectedItemId.value
+			if (!itemId) return
+
+			const requestId = ++ipStatsRequestId
+			loading.ipStats = true
+			ipStatsError.value = null
+
+			try {
+				const { ip, ...rest } = filterIpStats
+				const response = await itemsApi.getItemIpStats(
+					itemId,
+					{ ...rest, ...(ip?.trim() ? { ip: ip.trim() } : {}) },
+					ipStatsClusterURLs.value,
+					{ rethrowErrors: true, suppressErrorToast: true }
+				)
+				if (requestId !== ipStatsRequestId) return
+
+				if (!response?.success || !response.data) {
+					throw new Error('The server returned an unexpected response.')
+				}
+
+				itemIpStats.value = { data: response.data }
+				ipStatsPagination.totalRecords = response.data.total
+				return response.data
+			} catch (err: any) {
+				if (requestId !== ipStatsRequestId) return
+				itemIpStats.value = null
+				ipStatsPagination.totalRecords = 0
+				ipStatsError.value =
+					err?.data?.error?.detail || err?.message || 'Failed to fetch IP stats'
+			} finally {
+				if (requestId === ipStatsRequestId) loading.ipStats = false
+			}
+		}
+
+		const toggleItemIpStatsModal = (itemId: string | null = null, clusterURLs?: string[]) => {
+			resetIpStats()
+			if (!itemIpStatsModalShow.value && itemId) {
+				selectedItemId.value = itemId
+				ipStatsClusterURLs.value = clusterURLs
+				itemIpStatsModalShow.value = true
+			} else {
+				itemIpStatsModalShow.value = false
+				selectedItemId.value = null
+				ipStatsClusterURLs.value = undefined
+			}
+		}
+
 		return {
 			pagination,
 			filter,
@@ -753,6 +837,12 @@ export const useItemsStore = defineStore(
 			loading,
 			error,
 			selection,
+			itemIpStats,
+			itemIpStatsModalShow,
+			selectedItemId,
+			ipStatsError,
+			filterIpStats,
+			ipStatsPagination,
 			resetFilter,
 			fetchItems,
 			fetchAllMatchingItems,
@@ -762,6 +852,7 @@ export const useItemsStore = defineStore(
 			fetchFilterTemplates,
 			fetchEndpoints,
 			fetchListeners,
+			fetchItemIpStats,
 			createItemForHost,
 			createItemForTemplate,
 			fetchItemById,
@@ -776,6 +867,7 @@ export const useItemsStore = defineStore(
 			toggleItemsModalForm,
 			itemsTemplateModalShow,
 			toggleItemsTemplateModalForm,
+			toggleItemIpStatsModal,
 			executeModalShow,
 			executeTargetItem,
 			openExecuteModal,

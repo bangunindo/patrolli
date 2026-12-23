@@ -27,7 +27,6 @@ import type {
 	IPipelineItem,
 	IPipelineQueryParams,
 	ISinkSelectorItem,
-	PipelineAccess,
 	PipelineDetail,
 	PipelineStatus,
 	UpdatePipelineRequest
@@ -139,8 +138,7 @@ export const usePipelineStore = defineStore(
 		const form = reactive<IPipelineCreateForm>({
 			name: '',
 			cluster_url: appHelper.getDefaultClusterValue() || '',
-			access: 'public',
-			visibility: 1,
+			visibility: 0,
 			adm_status: 1,
 			accessibleUsers: [],
 			assignedHosts: [],
@@ -150,8 +148,7 @@ export const usePipelineStore = defineStore(
 		function resetForm() {
 			form.name = ''
 			form.cluster_url = appHelper.getDefaultClusterValue() || ''
-			form.access = 'public'
-			form.visibility = 1
+			form.visibility = 0
 			form.adm_status = 1
 			form.accessibleUsers = []
 			form.assignedHosts = []
@@ -176,7 +173,6 @@ export const usePipelineStore = defineStore(
 
 		function mapPipelineItem(item: any): IPipelineItem {
 			const status: PipelineStatus = item.adm_status === 1 ? 'running' : 'stopped'
-			const access: PipelineAccess = item.visibility === 1 ? 'public' : 'private'
 			const hostIds: string[] = item.host_ids || []
 			const sinkIds: string[] = item.sink_ids || []
 			const clusterUrl = item.cluster_url || ''
@@ -186,7 +182,6 @@ export const usePipelineStore = defineStore(
 				code: `pipe-${item.pipeline_id.slice(0, 8)}`,
 				status,
 				adm_status: item.adm_status,
-				access,
 				visibility: item.visibility,
 				assignedHostsCount: item.host_count ?? hostIds.length,
 				assignedSinksCount: item.sink_count ?? sinkIds.length,
@@ -298,8 +293,7 @@ export const usePipelineStore = defineStore(
 				resetSelectorCaches()
 				form.name = pipeline.name
 				form.cluster_url = pipeline.cluster_url || appHelper.getDefaultClusterValue() || ''
-				form.access = pipeline.access
-				form.visibility = pipeline.visibility ?? (pipeline.access === 'public' ? 1 : 0)
+				form.visibility = pipeline.visibility ?? 0
 				form.adm_status = pipeline.adm_status ?? 1
 				form.accessibleUsers = [...(pipeline.accessibleUsers || [])]
 				form.assignedHosts = [...pipeline.assignedHosts]
@@ -316,7 +310,6 @@ export const usePipelineStore = defineStore(
 					form.assignedHosts = [...(detail.host_ids || [])]
 					form.assignedSinks = [...(detail.sink_ids || [])]
 					form.visibility = detail.visibility
-					form.access = detail.visibility === 1 ? 'public' : 'private'
 					form.adm_status = detail.adm_status
 
 					await Promise.all([
@@ -362,13 +355,13 @@ export const usePipelineStore = defineStore(
 
 			try {
 				const cUrls = form.cluster_url ? [form.cluster_url] : undefined
-				const visibility = form.access === 'public' ? 1 : 0
 
 				if (pipelineFormMode.value === FormMode.UPDATE && currentPipeline.value) {
 					const payload: UpdatePipelineRequest = {
 						name: form.name.trim(),
 						adm_status: form.adm_status ?? 1,
-						visibility,
+						// Kept as-is so legacy public pipelines are not changed by an edit.
+						visibility: form.visibility,
 						host_ids: form.assignedHosts,
 						sink_ids: form.assignedSinks,
 						last_updated: form.last_updated || new Date().toISOString(),
@@ -391,7 +384,6 @@ export const usePipelineStore = defineStore(
 				const payload: CreatePipelineRequest = {
 					name: form.name.trim(),
 					adm_status: 1,
-					visibility,
 					host_ids: form.assignedHosts,
 					sink_ids: form.assignedSinks
 				}

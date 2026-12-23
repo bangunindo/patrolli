@@ -1,0 +1,507 @@
+<!--
+SPDX-FileCopyrightText: 2026 PT Bangunindo Teknusa Jaya
+
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { Alert as UiAlert, AlertDescription as UiAlertDescription } from '@/components/ui/alert'
+import { Badge as UiBadge } from '@/components/ui/badge'
+import { Button as UiButton } from '@/components/ui/button'
+import { Checkbox as UiCheckbox } from '@/components/ui/checkbox'
+import {
+	Dialog as UiDialog,
+	DialogContent as UiDialogContent,
+	DialogDescription as UiDialogDescription,
+	DialogFooter as UiDialogFooter,
+	DialogHeader as UiDialogHeader,
+	DialogTitle as UiDialogTitle
+} from '@/components/ui/dialog'
+import {
+	DropdownMenu as UiDropdownMenu,
+	DropdownMenuContent as UiDropdownMenuContent,
+	DropdownMenuItem as UiDropdownMenuItem,
+	DropdownMenuTrigger as UiDropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
+import UiIcon from '@/components/ui/icon/Icon.vue'
+import { ScrollArea as UiScrollArea } from '@/components/ui/scroll-area'
+import {
+	Select as UiSelect,
+	SelectContent as UiSelectContent,
+	SelectItem as UiSelectItem,
+	SelectTrigger as UiSelectTrigger,
+	SelectValue as UiSelectValue
+} from '@/components/ui/select'
+import AccessUserPicker from '@/components/pipeline/access/AccessUserPicker.vue'
+import { useConfirm } from '@/composables/useConfirm'
+import { useAppStore } from '@/stores/app.store'
+import { usePipelineAccessStore } from '@/stores/pipeline-access.store'
+import type {
+	IPipelineAccessUser,
+	IPipelineMember,
+	PipelineMemberRole
+} from '@@/shared/types/pipeline-access.type'
+
+const props = defineProps<{
+	pipelineId: string | null
+	pipelineName?: string
+	clusterUrl?: string
+}>()
+
+const open = defineModel<boolean>('open', { required: true })
+
+const emit = defineEmits<{
+	/** Fired on close with whether any member was invited, updated, or removed. */
+	closed: [hasChanges: boolean]
+}>()
+
+const ROLE_OPTIONS: { value: PipelineMemberRole; label: string; description: string }[] = [
+	{ value: 'editor', label: 'Editor', description: 'Can edit, run, and invite' },
+	{ value: 'viewer', label: 'Viewer', description: 'Can only view' }
+]
+
+const store = usePipelineAccessStore()
+const appStore = useAppStore()
+const { confirm } = useConfirm()
+
+const inviteUsers = ref<IPipelineAccessUser[]>([])
+const inviteRole = ref<PipelineMemberRole>('viewer')
+
+const busy = computed(() => store.loading.fetch || store.loading.mutate)
+const totalCount = computed(() => store.memberCount + (store.owner ? 1 : 0))
+const excludeIds = computed(() => {
+	const ids = new Set(store.memberIds)
+	if (store.owner) ids.add(store.owner.user_id)
+	return ids
+})
+const allSelected = computed<boolean | 'indeterminate'>(() => {
+	if (store.selectedCount === 0) return false
+	return store.selectedCount === store.memberCount ? true : 'indeterminate'
+})
+
+watch(
+	() => [open.value, props.pipelineId] as const,
+	([isOpen, id], previous) => {
+		if (isOpen && id) {
+			inviteUsers.value = []
+			inviteRole.value = 'viewer'
+			void store.open(id, props.clusterUrl)
+		} else if (!isOpen && previous?.[0]) {
+			emit('closed', store.hasChanges)
+			store.reset()
+		}
+	},
+	{ immediate: true }
+)
+
+function roleLabel(role: PipelineMemberRole) {
+	return ROLE_OPTIONS.find((o) => o.value === role)?.label ?? role
+}
+
+function userLabel(user: IPipelineAccessUser) {
+	return user.display_name || user.username
+}
+
+function plural(count: number, word: string) {
+	return `${count} ${word}${count === 1 ? '' : 's'}`
+}
+
+function notifyResult(ok: boolean, successTitle: string, successMessage: string) {
+	if (ok) appStore.showSuccess(successTitle, successMessage)
+	else appStore.showError('Pipeline Access', store.error || 'Request failed')
+	return ok
+}
+
+function formatNames(users: IPipelineAccessUser[], max = 3) {
+	const names = users.slice(0, max).map(userLabel).join(', ')
+	return users.length > max ? `${names} and ${users.length - max} more` : names
+}
+
+function onInvite() {
+	const users = [...inviteUsers.value]
+	if (users.length === 0) return
+	const role = inviteRole.value
+	const roleOption = ROLE_OPTIONS.find((o) => o.value === role)
+	void confirm({
+		title: users.length === 1 ? 'Invite User' : 'Invite Users',
+		badge: 'Invite',
+		badgeTone: 'info',
+		description: `Invite ${formatNames(users)} as ${roleLabel(role)} to "${props.pipelineName || 'this pipeline'}"?\n${roleLabel(role)}s ${roleOption?.description.toLowerCase() ?? ''}.`,
+		confirmText: 'Invite',
+		confirmLoadingText: 'Inviting...',
+		confirmVariant: 'default',
+		cancelText: 'Cancel',
+		onConfirm: async () => {
+			const ok = await store.inviteMembers(
+				users.map((u) => u.user_id),
+				role
+			)
+			notifyResult(
+				ok,
+				'Users Invited',
+				`${plural(users.length, 'user')} invited as ${roleLabel(role)}`
+			)
+			if (ok) inviteUsers.value = []
+			return ok
+		}
+	})
+}
+
+async function onChangeRole(member: IPipelineMember, role: PipelineMemberRole) {
+	if (member.role === role) return
+	const ok = await store.updateMemberRoles([member.user_id], role)
+	notifyResult(ok, 'Role Updated', `${userLabel(member)} is now ${roleLabel(role)}`)
+}
+
+async function onBulkChangeRole(role: PipelineMemberRole) {
+	const ids = [...store.selectedIds]
+	const ok = await store.updateMemberRoles(ids, role)
+	if (
+		notifyResult(
+			ok,
+			'Roles Updated',
+			`${plural(ids.length, 'member')} changed to ${roleLabel(role)}`
+		)
+	) {
+		store.clearSelection()
+	}
+}
+
+function promptRemove(members: IPipelineMember[]) {
+	if (members.length === 0) return
+	const single = members.length === 1 ? members[0] : null
+	void confirm({
+		title: single ? 'Remove Member' : 'Remove Members',
+		badge: 'Remove',
+		badgeTone: 'destructive',
+		description: single
+			? `Remove "${userLabel(single)}" from "${props.pipelineName || 'this pipeline'}"?\nThey will lose access to this pipeline.`
+			: `Remove ${plural(members.length, 'member')} from "${props.pipelineName || 'this pipeline'}"?\nThey will lose access to this pipeline.`,
+		confirmText: 'Remove',
+		confirmLoadingText: 'Removing...',
+		confirmVariant: 'destructive',
+		cancelText: 'Cancel',
+		onConfirm: async () => {
+			const ok = await store.removeMembers(members.map((m) => m.user_id))
+			notifyResult(ok, 'Members Removed', `${plural(members.length, 'member')} removed`)
+			return ok
+		}
+	})
+}
+
+function onBulkRemove() {
+	const ids = new Set(store.selectedIds)
+	promptRemove(store.members.filter((m) => ids.has(m.user_id)))
+}
+
+function onToggleAll(value: boolean | 'indeterminate') {
+	store.setSelected(value === true ? store.members.map((m) => m.user_id) : [])
+}
+</script>
+
+<template>
+	<UiDialog v-model:open="open">
+		<UiDialogContent
+			class="sm:max-w-[560px] p-0 gap-0 grid-cols-[minmax(0,1fr)] [&>button:last-child]:top-[11px] [&>button:last-child]:flex [&>button:last-child]:size-6 [&>button:last-child]:items-center [&>button:last-child]:justify-center"
+			data-testid="pipeline-access-modal"
+		>
+			<UiDialogHeader
+				class="px-4 py-3 border-b border-border flex-row items-center gap-2 space-y-0 pr-10"
+			>
+				<UiDialogTitle class="text-xs font-semibold text-foreground">
+					Manage Access
+				</UiDialogTitle>
+				<UiBadge
+					v-if="store.access"
+					variant="secondary"
+					class="px-2 py-0.5 text-[10px] font-medium bg-accent text-accent-foreground"
+				>
+					{{ plural(totalCount, 'Member') }}
+				</UiBadge>
+				<span
+					v-if="pipelineName"
+					class="text-[11px] text-muted-foreground truncate min-w-0"
+					:title="pipelineName"
+				>
+					· {{ pipelineName }}
+				</span>
+				<UiDialogDescription class="sr-only">
+					Invite users and manage their access to this pipeline
+				</UiDialogDescription>
+			</UiDialogHeader>
+
+			<!-- Invite + bulk actions -->
+			<div
+				v-if="store.canManage"
+				class="p-3 border-b border-border flex flex-col gap-2 bg-muted/40"
+			>
+				<div class="flex items-start gap-2">
+					<AccessUserPicker
+						v-model="inviteUsers"
+						:cluster-url="clusterUrl"
+						:exclude-ids="excludeIds"
+						:disabled="busy"
+					/>
+					<UiSelect v-model="inviteRole" :disabled="busy">
+						<UiSelectTrigger
+							class="h-9 w-[96px] text-xs"
+							aria-label="Role for invited users"
+						>
+							<UiSelectValue />
+						</UiSelectTrigger>
+						<UiSelectContent>
+							<UiSelectItem
+								v-for="option in ROLE_OPTIONS"
+								:key="option.value"
+								:value="option.value"
+								class="text-xs"
+							>
+								{{ option.label }}
+							</UiSelectItem>
+						</UiSelectContent>
+					</UiSelect>
+					<UiButton
+						size="xs"
+						class="h-9 shrink-0"
+						:disabled="busy || inviteUsers.length === 0"
+						data-testid="access-invite-button"
+						@click="onInvite"
+					>
+						{{ inviteUsers.length ? `Invite (${inviteUsers.length})` : 'Invite' }}
+					</UiButton>
+				</div>
+
+				<div
+					v-if="store.selectedCount > 0"
+					class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-accent/50 border border-primary/30"
+					data-testid="access-bulk-bar"
+				>
+					<span class="text-[11px] font-semibold text-accent-foreground">
+						{{ plural(store.selectedCount, 'member') }} selected
+					</span>
+					<div class="flex items-center gap-1.5">
+						<UiButton
+							variant="outline"
+							size="xs"
+							class="h-7"
+							:disabled="busy"
+							@click="store.clearSelection()"
+						>
+							Unselect all
+						</UiButton>
+						<UiDropdownMenu>
+							<UiDropdownMenuTrigger as-child>
+								<UiButton
+									variant="outline"
+									size="xs"
+									class="h-7 gap-1 border-primary text-primary hover:bg-accent hover:text-accent-foreground"
+									:disabled="busy"
+								>
+									Change Role
+									<UiIcon name="chevron-down" size="14px" />
+								</UiButton>
+							</UiDropdownMenuTrigger>
+							<UiDropdownMenuContent align="end" class="w-48">
+								<UiDropdownMenuItem
+									v-for="option in ROLE_OPTIONS"
+									:key="option.value"
+									class="cursor-pointer flex-col items-start gap-0"
+									@click="onBulkChangeRole(option.value)"
+								>
+									<span class="text-xs font-medium">{{ option.label }}</span>
+									<span class="text-[10px] text-muted-foreground">
+										{{ option.description }}
+									</span>
+								</UiDropdownMenuItem>
+							</UiDropdownMenuContent>
+						</UiDropdownMenu>
+						<UiButton
+							variant="destructive"
+							size="xs"
+							class="h-7"
+							:disabled="busy"
+							@click="onBulkRemove"
+						>
+							Remove
+						</UiButton>
+					</div>
+				</div>
+			</div>
+
+			<!-- Member list -->
+			<UiScrollArea class="max-h-[340px] min-h-[160px]">
+				<div
+					v-if="store.loading.fetch && !store.access"
+					class="py-10 text-center text-xs text-muted-foreground"
+				>
+					Loading members...
+				</div>
+
+				<div v-else-if="!store.access && store.error" class="p-3">
+					<UiAlert
+						variant="destructive"
+						class="py-2 px-3 flex items-center justify-between gap-2"
+					>
+						<UiAlertDescription class="text-[11px] font-medium">
+							{{ store.error }}
+						</UiAlertDescription>
+						<UiButton variant="outline" size="xs" @click="store.fetchAccess()">
+							Retry
+						</UiButton>
+					</UiAlert>
+				</div>
+
+				<template v-else-if="store.access">
+					<div
+						class="h-8 flex items-center gap-2.5 px-4 bg-muted/50 border-b border-border text-[10px] font-semibold tracking-wider text-muted-foreground uppercase"
+					>
+						<UiCheckbox
+							v-if="store.canManage"
+							:model-value="allSelected"
+							:disabled="busy || store.memberCount === 0"
+							aria-label="Select all members"
+							@update:model-value="onToggleAll"
+						/>
+						<span class="flex-1">User</span>
+						<span class="w-[96px]">Role</span>
+						<span v-if="store.canManage" class="w-7" />
+					</div>
+
+					<div class="p-1">
+						<div
+							v-if="store.owner"
+							class="h-11 flex items-center gap-2.5 px-3 border-b border-border/50"
+						>
+							<span v-if="store.canManage" class="w-4 shrink-0" />
+							<div class="flex-1 min-w-0 flex flex-col">
+								<span class="text-xs font-semibold text-foreground truncate">
+									{{ userLabel(store.owner) }}
+								</span>
+								<span
+									v-if="store.owner.email"
+									class="text-[10px] text-muted-foreground truncate"
+								>
+									{{ store.owner.email }}
+								</span>
+							</div>
+							<span class="w-[96px]">
+								<UiBadge
+									variant="secondary"
+									class="px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+								>
+									Owner
+								</UiBadge>
+							</span>
+							<span v-if="store.canManage" class="w-7" />
+						</div>
+
+						<div
+							v-for="member in store.members"
+							:key="member.user_id"
+							class="h-11 flex items-center gap-2.5 px-3 rounded-md border-b border-border/50 last:border-b-0 transition-colors"
+							:class="
+								store.selectedIds.includes(member.user_id)
+									? 'bg-accent/50'
+									: 'hover:bg-muted/60'
+							"
+							data-testid="access-member-row"
+						>
+							<UiCheckbox
+								v-if="store.canManage"
+								:model-value="store.selectedIds.includes(member.user_id)"
+								:disabled="busy"
+								:aria-label="`Select ${member.username}`"
+								@update:model-value="
+									(v) => store.toggleSelected(member.user_id, v === true)
+								"
+							/>
+							<div class="flex-1 min-w-0 flex flex-col">
+								<span class="text-xs font-semibold text-foreground truncate">
+									{{ userLabel(member) }}
+								</span>
+								<span
+									v-if="member.email"
+									class="text-[10px] text-muted-foreground truncate"
+								>
+									{{ member.email }}
+								</span>
+							</div>
+
+							<UiSelect
+								v-if="store.canManage"
+								:model-value="member.role"
+								:disabled="busy"
+								@update:model-value="
+									(v) => onChangeRole(member, v as PipelineMemberRole)
+								"
+							>
+								<UiSelectTrigger
+									class="h-7 w-[96px] text-xs"
+									:aria-label="`Role for ${member.username}`"
+								>
+									<UiSelectValue />
+								</UiSelectTrigger>
+								<UiSelectContent>
+									<UiSelectItem
+										v-for="option in ROLE_OPTIONS"
+										:key="option.value"
+										:value="option.value"
+										class="text-xs"
+									>
+										{{ option.label }}
+									</UiSelectItem>
+								</UiSelectContent>
+							</UiSelect>
+							<span v-else class="w-[96px] text-xs text-foreground/80">
+								{{ roleLabel(member.role) }}
+							</span>
+
+							<UiButton
+								v-if="store.canManage"
+								variant="ghost"
+								size="icon"
+								class="h-7 w-7 text-muted-foreground hover:text-destructive"
+								:disabled="busy"
+								:aria-label="`Remove ${member.username}`"
+								@click="promptRemove([member])"
+							>
+								<UiIcon name="delete-outline" size="16px" />
+							</UiButton>
+						</div>
+
+						<div
+							v-if="store.memberCount === 0"
+							class="py-8 px-6 text-center flex flex-col items-center gap-1"
+						>
+							<UiIcon
+								name="account-multiple-outline"
+								size="24px"
+								class="text-muted-foreground"
+							/>
+							<span class="text-xs font-medium text-foreground"
+								>Only the owner has access</span
+							>
+							<span v-if="store.canManage" class="text-[11px] text-muted-foreground">
+								Search for users above to share this pipeline.
+							</span>
+						</div>
+					</div>
+				</template>
+			</UiScrollArea>
+
+			<UiDialogFooter
+				class="sm:justify-between items-center gap-3 px-4 py-3 border-t border-border bg-muted/40"
+			>
+				<span class="text-[10px] text-muted-foreground">
+					{{
+						store.canManage
+							? 'Editors can edit and invite · Viewers can only view'
+							: 'You can view who has access to this pipeline'
+					}}
+				</span>
+				<UiButton variant="outline" size="xs" @click="open = false">Close</UiButton>
+			</UiDialogFooter>
+		</UiDialogContent>
+	</UiDialog>
+</template>

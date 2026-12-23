@@ -24,7 +24,6 @@ test.describe('Pipeline Visual DAG Builder Canvas', () => {
 
 			await pipelinePage.fillCreatePipeline({
 				name: isolatedPipelineName,
-				access: 'public',
 				hostName: seedHostName
 			})
 

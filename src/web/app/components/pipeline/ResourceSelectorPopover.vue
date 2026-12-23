@@ -308,7 +308,7 @@ function handleDialogOpenChange(open: boolean) {
 
 	<UiDialog v-else :open="modelValue && !suspended" @update:open="handleDialogOpenChange">
 		<UiDialogContent
-			class="sm:max-w-[490px] p-0 gap-0 overflow-hidden"
+			class="sm:max-w-[490px] p-0 gap-0 overflow-hidden [&>button:last-child]:top-[11px] [&>button:last-child]:flex [&>button:last-child]:size-6 [&>button:last-child]:items-center [&>button:last-child]:justify-center"
 			@escape-key-down="(e) => isBusy && e.preventDefault()"
 			@pointer-down-outside="(e) => isBusy && e.preventDefault()"
 			@interact-outside="(e) => isBusy && e.preventDefault()"

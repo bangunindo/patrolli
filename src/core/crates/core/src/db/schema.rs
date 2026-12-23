@@ -395,7 +395,6 @@ pub enum Pipelines {
     Table,
     PipelineId,
     Name,
-    Visibility,
     OwnerUserId,
     AdmStatus,
     CreatedAt,
@@ -488,25 +487,6 @@ pub enum PipelineNodeRelations {
     CanvasId,
     FromNodeId,
     ToNodeId,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize_repr, Deserialize_repr, ToSchema)]
-#[repr(i16)]
-pub enum Visibility {
-    Private = 0,
-    Public = 1,
-}
-
-impl TryFrom<i16> for Visibility {
-    type Error = anyhow::Error;
-
-    fn try_from(value: i16) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Visibility::Private),
-            1 => Ok(Visibility::Public),
-            _ => Err(anyhow::anyhow!("invalid Visibility value")),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize_repr, Deserialize_repr, ToSchema)]

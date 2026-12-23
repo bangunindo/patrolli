@@ -17,14 +17,14 @@ use utoipa::{
 use crate::api_router::{Access::*, ApiRouter};
 use crate::handlers::{
     OrderByDirection, auth, endpoints, health, hosts, items, listeners, nodes, pipelines,
-    processor_builder, processors, sinks, templates, users,
+    processors, sinks, templates, users,
 };
 use crate::state::AppState;
 use axum::extract::MatchedPath;
 use axum::http::{Method, Request, header};
 use axum::{Router, middleware, response::Response, routing::MethodFilter};
 use patrolli::{
-    authz::Action::{ConfigCreate, ConfigDelete, ConfigEdit, ConfigView},
+    authz::Action::{ConfigCreate, ConfigDelete, ConfigEdit, ConfigView, PipelinesCreate},
     config::cluster::CorsConfig,
 };
 use std::sync::Arc;
@@ -67,7 +67,6 @@ impl Modify for SecurityAddon {
         (path = "/api/v1", api=endpoints::EndpointsHandler),
         (path = "/api/v1", api=sinks::SinksHandler),
         (path = "/api/v1", api=listeners::ListenersHandler),
-        (path = "/api/v1", api=processor_builder::ProcessorBuilderHandler),
         (path = "/api/v1", api=users::UsersHandler),
         (path = "/api/v1", api=pipelines::PipelinesHandler),
     ),
@@ -277,12 +276,6 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         )
         .route(
             MethodFilter::PUT,
-            "/api/v1/items/{item_id}",
-            Permission(ConfigEdit),
-            items::update_item,
-        )
-        .route(
-            MethodFilter::PUT,
             "/api/v1/items/{item_id}/host",
             Permission(ConfigEdit),
             items::update_host_item,
@@ -396,28 +389,10 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
             processors::list_processors,
         )
         .route(
-            MethodFilter::POST,
-            "/api/v1/processors",
-            Permission(ConfigCreate),
-            processors::create_processor,
-        )
-        .route(
             MethodFilter::PUT,
             "/api/v1/processors/{processor_id}",
             Permission(ConfigEdit),
             processors::update_processor,
-        )
-        .route(
-            MethodFilter::DELETE,
-            "/api/v1/processors/{processor_id}",
-            Permission(ConfigDelete),
-            processors::delete_processor,
-        )
-        .route(
-            MethodFilter::GET,
-            "/api/v1/processor_builder/graph",
-            Permission(ConfigView),
-            processor_builder::get_graph,
         )
         .route(
             MethodFilter::GET,
@@ -428,7 +403,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route(
             MethodFilter::POST,
             "/api/v1/pipelines",
-            Authenticated,
+            Permission(PipelinesCreate),
             pipelines::create_pipeline,
         )
         .route(
@@ -440,13 +415,13 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route(
             MethodFilter::DELETE,
             "/api/v1/pipelines/{pipeline_id}",
-            Authenticated,
+            ResourceScoped,
             pipelines::delete_pipeline,
         )
         .route(
             MethodFilter::PUT,
             "/api/v1/pipelines/{pipeline_id}",
-            Authenticated,
+            ResourceScoped,
             pipelines::update_pipeline,
         )
         .route(
@@ -458,7 +433,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route(
             MethodFilter::PUT,
             "/api/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/graph",
-            Authenticated,
+            ResourceScoped,
             pipelines::update_pipeline_graph,
         )
         .route(
@@ -470,8 +445,26 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route(
             MethodFilter::PUT,
             "/api/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}",
-            Authenticated,
+            ResourceScoped,
             pipelines::update_pipeline_node,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/pipelines/{pipeline_id}/owner",
+            ResourceScoped,
+            pipelines::transfer_pipeline_ownership,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/pipelines/{pipeline_id}/invitations",
+            ResourceScoped,
+            pipelines::list_pipeline_invitations,
+        )
+        .route(
+            MethodFilter::PATCH,
+            "/api/v1/pipelines/{pipeline_id}/invitations",
+            ResourceScoped,
+            pipelines::patch_pipeline_invitations,
         )
         .route(
             MethodFilter::GET,
@@ -525,11 +518,6 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
             "/ws/v1/items/subscribe_stats",
             Permission(ConfigView),
             items::subscribe_stats::ws_subscribe_stats,
-        )
-        .websocket(
-            "/ws/v1/processors/subscribe_capture/{processor_id}",
-            Authenticated,
-            processors::subscribe_capture::ws_subscribe_capture,
         )
         .websocket(
             "/ws/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}/preview",

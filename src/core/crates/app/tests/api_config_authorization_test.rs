@@ -91,6 +91,13 @@ fn payload(resource: &str) -> Value {
 }
 
 async fn create(h: &Harness, user: &TestUser, resource: &str, id_field: &str) -> Uuid {
+    if resource == "processors" {
+        let mut client = h.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let id = setup::create_processor(&tx, "processor").await.unwrap();
+        tx.commit().await.unwrap();
+        return id;
+    }
     let (status, body) = send(
         h.request(Method::POST, &format!("/api/v1/{resource}"), user)
             .json(&payload(resource)),
@@ -126,23 +133,37 @@ async fn config_actions_follow_current_grants_with_the_same_token() {
         };
         let (status, body) = send(h.request(Method::GET, &path, &user)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        let update_target = if resource == "items" {
+            format!("{path}/{}/host", Uuid::now_v7())
+        } else {
+            format!("{path}/{}", Uuid::now_v7())
+        };
         for (method, target) in [
             (Method::POST, create_path.clone()),
-            (Method::PUT, format!("{path}/{}", Uuid::now_v7())),
+            (Method::PUT, update_target),
             (Method::DELETE, format!("{path}/{}", Uuid::now_v7())),
         ] {
+            let expected = if resource == "processors" && method != Method::PUT {
+                StatusCode::METHOD_NOT_ALLOWED
+            } else {
+                StatusCode::FORBIDDEN
+            };
             let (status, body) = send(h.request(method, &target, &user).json(&payload)).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            assert_eq!(status, expected, "{body}");
         }
         let (status, body) = send(h.request(Method::GET, &path, &user)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["data"]["total"], 0);
 
         set_role(&h, &user, "operator").await;
-        let (status, body) =
-            send(h.request(Method::POST, &create_path, &user).json(&payload)).await;
-        assert_eq!(status, StatusCode::CREATED, "{body}");
-        let id = body["data"][id_field].as_str().unwrap();
+        let id = if resource == "processors" {
+            create(&h, &user, resource, id_field).await.to_string()
+        } else {
+            let (status, body) =
+                send(h.request(Method::POST, &create_path, &user).json(&payload)).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            body["data"][id_field].as_str().unwrap().to_owned()
+        };
         let target = format!("{path}/{id}");
         let update_path = if resource == "items" {
             format!("{target}/host")
@@ -161,6 +182,9 @@ async fn config_actions_follow_current_grants_with_the_same_token() {
             ("config:edit", Method::PUT, update_path.clone()),
             ("config:delete", Method::DELETE, target.clone()),
         ] {
+            if resource == "processors" && (method == Method::POST || method == Method::DELETE) {
+                continue;
+            }
             operator_grant(&h, action, false).await;
             let (status, body) = send(h.request(method, &request_path, &user).json(&payload)).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{action}: {body}");
@@ -171,6 +195,12 @@ async fn config_actions_follow_current_grants_with_the_same_token() {
         assert_eq!(body["data"]["total"], 1);
         assert_eq!(body["data"][resource][0]["name"], "updated");
 
+        if resource == "processors" {
+            let (status, body) = send(h.request(Method::DELETE, &target, &user)).await;
+            assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{body}");
+            set_role(&h, &user, "member").await;
+            continue;
+        }
         operator_grant(&h, "config:edit", false).await;
         let (status, body) = send(h.request(Method::DELETE, &target, &user)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
@@ -519,7 +549,6 @@ async fn item_variants_and_read_routes_require_current_grants() {
 
     operator_grant(&h, "config:edit", false).await;
     let updates = [
-        format!("/api/v1/items/{local}"),
         format!("/api/v1/items/{local}/host"),
         format!("/api/v1/items/{source}/template"),
         format!("/api/v1/items/{derived}/applied-template"),
@@ -780,29 +809,17 @@ async fn raw_configuration_requests_cannot_rewire_inputs() {
                         .json(&legacy),
                 )
                 .await;
-                assert_eq!(status, StatusCode::CREATED, "{field}: {body}");
-                let id_field = if resource == "sinks" {
-                    "sink_id"
-                } else {
-                    "processor_id"
-                };
-                let created = body["data"][id_field].as_str().unwrap();
-                let inputs = if resource == "sinks" {
-                    "inputs"
-                } else {
-                    "input_processors"
-                };
-                assert_eq!(body["data"][inputs], json!([]));
                 if resource == "processors" {
-                    assert_eq!(body["data"]["input_items"], json!([]));
+                    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{field}: {body}");
+                } else {
+                    assert_eq!(status, StatusCode::CREATED, "{field}: {body}");
+                    let created = body["data"]["sink_id"].as_str().unwrap();
+                    assert_eq!(body["data"]["inputs"], json!([]));
+                    let (status, body) =
+                        send(h.request(Method::DELETE, &format!("/api/v1/sinks/{created}"), &user))
+                            .await;
+                    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
                 }
-                let (status, body) = send(h.request(
-                    Method::DELETE,
-                    &format!("/api/v1/{resource}/{created}"),
-                    &user,
-                ))
-                .await;
-                assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
                 let (status, body) = send(h.request(Method::PUT, &path, &user).json(&legacy)).await;
                 assert_eq!(status, StatusCode::OK, "{field}: {body}");
                 assert_eq!(body["data"]["name"], "legacy-routing-ignored");
@@ -834,8 +851,8 @@ async fn raw_configuration_requests_cannot_rewire_inputs() {
     }
     let client = h.pool.get().await.unwrap();
     let unchanged: bool = client.query_one(
-        "SELECT (SELECT count(*) FROM processors) = 3
-            AND (SELECT count(*) FROM sinks) = 1
+        "SELECT (SELECT count(*) FROM processor_inputs) = 2
+            AND (SELECT count(*) FROM item_processors) = 2
             AND (SELECT count(*) FROM processor_inputs WHERE processor_id = $1 AND input_id = ANY($2)) = 2
             AND (SELECT count(*) FROM item_processors WHERE processor_id = $1 AND item_id = ANY($3)) = 2
             AND (SELECT count(*) FROM sink_inputs WHERE sink_id = $4 AND input_id = ANY($2)) = 2",
@@ -858,7 +875,6 @@ async fn config_detail_and_topology_reads_require_view_permission() {
     assert!(body["data"]["nodes"].is_array(), "{body}");
     for path in [
         format!("/api/v1/sinks/{sink}"),
-        "/api/v1/processor_builder/graph".to_string(),
         "/api/v1/nodes".to_string(),
         format!("/api/v1/nodes/{}/links", Uuid::nil()),
     ] {

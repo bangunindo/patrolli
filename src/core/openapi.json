@@ -1237,15 +1237,6 @@
                 "$ref": "#/components/schemas/ItemKind"
               }
             }
-          },
-          {
-            "name": "collect_item_stats",
-            "in": "query",
-            "description": "If `true``, try to collect ItemStats from peers in cluster.",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
           }
         ],
         "responses": {
@@ -1760,94 +1751,6 @@
             }
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "tags": [
-          "items"
-        ],
-        "summary": "Update an item by ID",
-        "description": "Deprecated: use PUT /items/{item_id}/host, PUT /items/{item_id}/template or\nPUT /items/{item_id}/applied-template instead.",
-        "operationId": "update_item",
-        "parameters": [
-          {
-            "name": "item_id",
-            "in": "path",
-            "description": "Item UUID",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateItemRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Item updated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseData_UpdateItemRequest"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Account disabled or permission denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Item not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          }
-        },
-        "deprecated": true,
         "security": [
           {
             "bearerAuth": []
@@ -2979,7 +2882,7 @@
           "pipelines"
         ],
         "summary": "List pipelines",
-        "description": "Returns public pipelines and the caller's private ones.",
+        "description": "Returns only pipelines the caller can view. The total excludes inaccessible pipelines.",
         "operationId": "list_pipelines",
         "parameters": [
           {
@@ -3094,6 +2997,26 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Pipeline creation not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -3174,7 +3097,7 @@
           "pipelines"
         ],
         "summary": "Update a pipeline",
-        "description": "Replaces the name, visibility, status and the host and sink subsets.\nDisabling a pipeline stops what its sources receive from going further,\nwithout sending it anywhere else.",
+        "description": "Replaces the name, status, and available hosts and sinks. Changing status or\nthe available hosts and sinks requires their respective permissions.\nDisabling a pipeline stops what its sources receive from going further,\nwithout sending it anywhere else.",
         "operationId": "update_pipeline",
         "parameters": [
           {
@@ -3221,7 +3144,7 @@
             }
           },
           "403": {
-            "description": "Only the owner can change the visibility",
+            "description": "One or more pipeline changes are not permitted",
             "content": {
               "application/json": {
                 "schema": {
@@ -3272,7 +3195,7 @@
           "pipelines"
         ],
         "summary": "Delete a pipeline",
-        "description": "Only the owner can delete a pipeline. A pipeline whose owner was deleted\ncan be deleted by anyone.",
+        "description": "Requires pipeline ownership or the `pipelines:delete` grant for all pipelines.",
         "operationId": "delete_pipeline",
         "parameters": [
           {
@@ -3298,7 +3221,7 @@
             }
           },
           "403": {
-            "description": "Caller is not the owner",
+            "description": "Pipeline deletion not permitted",
             "content": {
               "application/json": {
                 "schema": {
@@ -3456,6 +3379,16 @@
           },
           "400": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Pipeline editing not permitted",
             "content": {
               "application/json": {
                 "schema": {
@@ -3682,6 +3615,16 @@
               }
             }
           },
+          "403": {
+            "description": "Pipeline editing not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Pipeline, canvas or node not found, or pipeline not visible to the caller",
             "content": {
@@ -3720,27 +3663,117 @@
         ]
       }
     },
-    "/api/v1/processor_builder/graph": {
+    "/api/v1/pipelines/{pipeline_id}/invitations": {
       "get": {
         "tags": [
-          "processor_builder"
+          "pipelines"
         ],
-        "summary": "Get the full graph of all resources in the system.",
-        "description": "Returns all hosts, items, listeners, processors, and sinks as nodes,\nwith edges representing their relationships.",
-        "operationId": "get_graph",
+        "summary": "List the Editor and Viewer invitations for a pipeline the caller can view.",
+        "operationId": "list_pipeline_invitations",
+        "parameters": [
+          {
+            "name": "pipeline_id",
+            "in": "path",
+            "description": "Pipeline UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Full graph of all resources",
+            "description": "Pipeline invitations",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResponseData_Graph"
+                  "$ref": "#/components/schemas/ResponseData_ListPipelineInvitationsResponse"
                 }
               }
             }
           },
           "401": {
-            "description": "Unauthenticated",
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pipeline not found or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "Apply explicit invitation changes in one transaction. Omitted users are unchanged.",
+        "operationId": "patch_pipeline_invitations",
+        "parameters": [
+          {
+            "name": "pipeline_id",
+            "in": "path",
+            "description": "Pipeline UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchPipelineInvitationsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "All invitation changes applied"
+          },
+          "400": {
+            "description": "The batch is empty or repeats a recipient",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
             "content": {
               "application/json": {
                 "schema": {
@@ -3750,7 +3783,7 @@
             }
           },
           "403": {
-            "description": "Account disabled or permission denied",
+            "description": "One or more changes are not permitted",
             "content": {
               "application/json": {
                 "schema": {
@@ -3758,6 +3791,113 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Pipeline, recipient, or invitation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An add targets the pipeline owner or an existing invitation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid invitation request"
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/owner": {
+      "put": {
+        "tags": [
+          "pipelines"
+        ],
+        "summary": "Transfer a pipeline to a local account or assign a new owner to an unowned pipeline.",
+        "operationId": "transfer_pipeline_ownership",
+        "parameters": [
+          {
+            "name": "pipeline_id",
+            "in": "path",
+            "description": "Pipeline UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferPipelineOwnershipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Pipeline owner set"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Transferring ownership is not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pipeline or new owner not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid ownership transfer request"
           },
           "500": {
             "description": "Internal server error",
@@ -3900,84 +4040,6 @@
             "bearerAuth": []
           }
         ]
-      },
-      "post": {
-        "tags": [
-          "processors"
-        ],
-        "summary": "Create a processor. Pipeline APIs manage its input connections.",
-        "operationId": "create_processor",
-        "requestBody": {
-          "description": "Processor configuration only. Legacy routing fields are accepted but ignored; pipeline APIs manage input connections.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateProcessorRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Processor created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseData_CreateProcessorResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Account disabled or permission denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid request body"
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
       }
     },
     "/api/v1/processors/{processor_id}": {
@@ -4052,82 +4114,6 @@
           },
           "422": {
             "description": "Invalid request body"
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "processors"
-        ],
-        "summary": "Delete a processor",
-        "operationId": "delete_processor",
-        "parameters": [
-          {
-            "name": "processor_id",
-            "in": "path",
-            "description": "Processor UUID",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Processor deleted",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseData_TupleUnit"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Account disabled or permission denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Processor not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResponseError"
-                }
-              }
-            }
           },
           "500": {
             "description": "Internal server error",
@@ -7710,78 +7696,6 @@
             },
             "description": "Sinks the canvas may use.",
             "uniqueItems": true
-          },
-          "visibility": {
-            "type": "integer",
-            "format": "int32",
-            "default": 0
-          }
-        }
-      },
-      "CreateProcessorRequest": {
-        "type": "object",
-        "required": [
-          "name",
-          "adm_status",
-          "config"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32",
-            "default": 1
-          },
-          "config": {
-            "$ref": "#/components/schemas/ProcessorConfig"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
-      "CreateProcessorResponse": {
-        "type": "object",
-        "required": [
-          "processor_id",
-          "name",
-          "adm_status",
-          "input_processors",
-          "input_items",
-          "config",
-          "last_updated"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "config": {
-            "$ref": "#/components/schemas/ProcessorConfig"
-          },
-          "input_items": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "input_processors": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "last_updated": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "name": {
-            "type": "string"
-          },
-          "processor_id": {
-            "type": "string",
-            "format": "uuid"
           }
         }
       },
@@ -8270,42 +8184,6 @@
         },
         "additionalProperties": false
       },
-      "EdgeData": {
-        "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "type"
-            ],
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "none"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "type"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/ItemsToProcessorEdge"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "items_to_processor"
-                ]
-              }
-            }
-          }
-        ]
-      },
       "EndpointConfig": {
         "oneOf": [
           {
@@ -8410,26 +8288,6 @@
           "http",
           "icmp"
         ]
-      },
-      "EndpointNode": {
-        "type": "object",
-        "required": [
-          "endpoint_id",
-          "name",
-          "enabled"
-        ],
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "endpoint_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
       },
       "EndpointOrderBy": {
         "type": "string",
@@ -8732,89 +8590,6 @@
       },
       "GetUserResponse": {
         "$ref": "#/components/schemas/UserResponse"
-      },
-      "Graph": {
-        "type": "object",
-        "required": [
-          "nodes",
-          "adj_list"
-        ],
-        "properties": {
-          "adj_list": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "additionalProperties": {
-                "$ref": "#/components/schemas/EdgeData"
-              },
-              "propertyNames": {
-                "type": "integer",
-                "format": "int32",
-                "minimum": 0
-              }
-            },
-            "propertyNames": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          },
-          "nodes": {
-            "type": "object",
-            "additionalProperties": {
-              "$ref": "#/components/schemas/Node"
-            },
-            "propertyNames": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          }
-        }
-      },
-      "GraphDto": {
-        "type": "object",
-        "required": [
-          "nodes",
-          "edges"
-        ],
-        "properties": {
-          "edges": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GraphEdgeDto"
-            }
-          },
-          "nodes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Node"
-            }
-          }
-        }
-      },
-      "GraphEdgeDto": {
-        "type": "object",
-        "required": [
-          "source",
-          "target",
-          "data"
-        ],
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/EdgeData"
-          },
-          "source": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "target": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          }
-        }
       },
       "GraphNode": {
         "allOf": [
@@ -9380,26 +9155,6 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
-          }
-        }
-      },
-      "HostNode": {
-        "type": "object",
-        "required": [
-          "host_id",
-          "name",
-          "enabled"
-        ],
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "host_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
           }
         }
       },
@@ -10104,17 +9859,6 @@
               "null"
             ]
           },
-          "stats": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ItemsStatsResponse",
-                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "template_id": {
             "type": [
               "string",
@@ -10160,27 +9904,6 @@
           "stale"
         ]
       },
-      "ItemsNode": {
-        "type": "object",
-        "required": [
-          "item_count",
-          "name",
-          "enabled_count"
-        ],
-        "properties": {
-          "enabled_count": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "item_count": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
       "ItemsStatsResponse": {
         "type": "object",
         "required": [
@@ -10196,39 +9919,6 @@
           "snapshot": {
             "$ref": "#/components/schemas/StatsSnapshot",
             "description": "For a listener item, every node's counters taken together: each node\ncounts the rows it handled itself."
-          }
-        }
-      },
-      "ItemsToProcessorEdge": {
-        "type": "object",
-        "required": [
-          "key",
-          "item_count",
-          "enabled_count"
-        ],
-        "properties": {
-          "enabled_count": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "item_count": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "key": {
-            "$ref": "#/components/schemas/ItemsToProcessorEdgeKey"
-          }
-        }
-      },
-      "ItemsToProcessorEdgeKey": {
-        "type": "object",
-        "required": [
-          "processor_id"
-        ],
-        "properties": {
-          "processor_id": {
-            "type": "string",
-            "format": "uuid"
           }
         }
       },
@@ -10888,17 +10578,6 @@
               "null"
             ]
           },
-          "stats": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ItemsStatsResponse",
-                "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "template_id": {
             "type": [
               "string",
@@ -11017,6 +10696,20 @@
           }
         }
       },
+      "ListPipelineInvitationsResponse": {
+        "type": "object",
+        "required": [
+          "invitations"
+        ],
+        "properties": {
+          "invitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineInvitationEntry"
+            }
+          }
+        }
+      },
       "ListPipelineResponse": {
         "type": "object",
         "required": [
@@ -11042,7 +10735,6 @@
         "required": [
           "pipeline_id",
           "name",
-          "visibility",
           "sink_count",
           "host_count",
           "adm_status",
@@ -11083,10 +10775,6 @@
           "sink_count": {
             "type": "integer",
             "format": "int64"
-          },
-          "visibility": {
-            "type": "integer",
-            "format": "int32"
           }
         }
       },
@@ -11575,26 +11263,6 @@
           "internal_metrics",
           "bgp"
         ]
-      },
-      "ListenerNode": {
-        "type": "object",
-        "required": [
-          "listener_id",
-          "name",
-          "enabled"
-        ],
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "listener_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
       },
       "ListenerOrderBy": {
         "type": "string",
@@ -12113,149 +11781,6 @@
         },
         "additionalProperties": false
       },
-      "Node": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/NodeData"
-          },
-          {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "type": "integer",
-                "format": "int32",
-                "minimum": 0
-              }
-            }
-          }
-        ]
-      },
-      "NodeData": {
-        "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "type"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/HostNode"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "host"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "type"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/ItemsNode"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "items"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "type"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/ListenerNode"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "listener"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "type"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/EndpointNode"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "endpoint"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "type"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/ProcessorNode"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "processor"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "type"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/SinkNode"
-              },
-              "type": {
-                "type": "string",
-                "enum": [
-                  "sink"
-                ]
-              }
-            }
-          }
-        ]
-      },
-      "NodeKind": {
-        "type": "string",
-        "enum": [
-          "host",
-          "items",
-          "listener",
-          "endpoint",
-          "processor",
-          "sink"
-        ]
-      },
       "NodeLink": {
         "type": "object",
         "required": [
@@ -12622,6 +12147,31 @@
           }
         ]
       },
+      "PatchPipelineInvitationsRequest": {
+        "type": "object",
+        "properties": {
+          "add": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineInvitationChange"
+            }
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "update": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineInvitationChange"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "PipelineCanvas": {
         "type": "object",
         "required": [
@@ -12644,7 +12194,6 @@
         "required": [
           "pipeline_id",
           "name",
-          "visibility",
           "adm_status",
           "created_at",
           "last_updated",
@@ -12687,7 +12236,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Null when the owner was deleted. Such a pipeline is always public."
+            "description": "Null when the owner was deleted."
           },
           "pipeline_id": {
             "type": "string",
@@ -12699,10 +12248,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          "visibility": {
-            "type": "integer",
-            "format": "int32"
           }
         }
       },
@@ -12750,12 +12295,63 @@
           }
         }
       },
+      "PipelineInvitationChange": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/PipelineRole"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PipelineInvitationEntry": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "username",
+          "display_name",
+          "role"
+        ],
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/PipelineRole"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "PipelineOrderBy": {
         "type": "string",
         "enum": [
           "name",
           "created_at",
           "last_updated"
+        ]
+      },
+      "PipelineRole": {
+        "type": "string",
+        "enum": [
+          "editor",
+          "viewer"
         ]
       },
       "PipelineSubsetInUse": {
@@ -13012,26 +12608,6 @@
           "dns_lookup",
           "mask_attributes"
         ]
-      },
-      "ProcessorNode": {
-        "type": "object",
-        "required": [
-          "processor_id",
-          "name",
-          "enabled"
-        ],
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "name": {
-            "type": "string"
-          },
-          "processor_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
       },
       "ProcessorOrderBy": {
         "type": "string",
@@ -13419,71 +12995,6 @@
                 "type": "integer",
                 "format": "int32",
                 "minimum": 0
-              }
-            }
-          },
-          "status_code": {
-            "type": "integer",
-            "format": "int32",
-            "example": 200,
-            "minimum": 0
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
-      "ResponseData_CreateProcessorResponse": {
-        "type": "object",
-        "description": "Successful response",
-        "required": [
-          "status_code",
-          "success"
-        ],
-        "properties": {
-          "data": {
-            "type": "object",
-            "required": [
-              "processor_id",
-              "name",
-              "adm_status",
-              "input_processors",
-              "input_items",
-              "config",
-              "last_updated"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32"
-              },
-              "config": {
-                "$ref": "#/components/schemas/ProcessorConfig"
-              },
-              "input_items": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              },
-              "input_processors": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              },
-              "last_updated": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "name": {
-                "type": "string"
-              },
-              "processor_id": {
-                "type": "string",
-                "format": "uuid"
               }
             }
           },
@@ -13993,64 +13504,6 @@
           }
         }
       },
-      "ResponseData_Graph": {
-        "type": "object",
-        "description": "Successful response",
-        "required": [
-          "status_code",
-          "success"
-        ],
-        "properties": {
-          "data": {
-            "type": "object",
-            "required": [
-              "nodes",
-              "adj_list"
-            ],
-            "properties": {
-              "adj_list": {
-                "type": "object",
-                "additionalProperties": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "$ref": "#/components/schemas/EdgeData"
-                  },
-                  "propertyNames": {
-                    "type": "integer",
-                    "format": "int32",
-                    "minimum": 0
-                  }
-                },
-                "propertyNames": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
-              },
-              "nodes": {
-                "type": "object",
-                "additionalProperties": {
-                  "$ref": "#/components/schemas/Node"
-                },
-                "propertyNames": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
-              }
-            }
-          },
-          "status_code": {
-            "type": "integer",
-            "format": "int32",
-            "example": 200,
-            "minimum": 0
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
       "ResponseData_HealthResponse": {
         "type": "object",
         "description": "Successful response",
@@ -14370,17 +13823,6 @@
                   "null"
                 ]
               },
-              "stats": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/ItemsStatsResponse",
-                    "description": "Deprecated. Use `/ws/v1/items/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
               "template_id": {
                 "type": [
                   "string",
@@ -14617,6 +14059,39 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/ResponseClusterNode"
+                }
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResponseData_ListPipelineInvitationsResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "invitations"
+            ],
+            "properties": {
+              "invitations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PipelineInvitationEntry"
                 }
               }
             }
@@ -14870,7 +14345,6 @@
             "required": [
               "pipeline_id",
               "name",
-              "visibility",
               "adm_status",
               "created_at",
               "last_updated",
@@ -14913,7 +14387,7 @@
                   "null"
                 ],
                 "format": "uuid",
-                "description": "Null when the owner was deleted. Such a pipeline is always public."
+                "description": "Null when the owner was deleted."
               },
               "pipeline_id": {
                 "type": "string",
@@ -14925,10 +14399,6 @@
                   "type": "string",
                   "format": "uuid"
                 }
-              },
-              "visibility": {
-                "type": "integer",
-                "format": "int32"
               }
             }
           },
@@ -15282,94 +14752,6 @@
               },
               "sticky_monitored_by": {
                 "type": "boolean"
-              }
-            }
-          },
-          "status_code": {
-            "type": "integer",
-            "format": "int32",
-            "example": 200,
-            "minimum": 0
-          },
-          "success": {
-            "type": "boolean"
-          }
-        }
-      },
-      "ResponseData_UpdateItemRequest": {
-        "type": "object",
-        "description": "Successful response",
-        "required": [
-          "status_code",
-          "success"
-        ],
-        "properties": {
-          "data": {
-            "type": "object",
-            "required": [
-              "flags",
-              "adm_status",
-              "config",
-              "labels"
-            ],
-            "properties": {
-              "adm_status": {
-                "type": "integer",
-                "format": "int32",
-                "default": 1
-              },
-              "config": {
-                "$ref": "#/components/schemas/ItemConfig"
-              },
-              "endpoint_id": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "uuid"
-              },
-              "flags": {
-                "type": "integer",
-                "format": "int32",
-                "default": 0
-              },
-              "labels": {},
-              "listener_id": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "uuid"
-              },
-              "name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "retry": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/ItemRetry",
-                    "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "schedule": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "timeout_ms": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int32"
               }
             }
           },
@@ -16143,26 +15525,6 @@
           "clickhouse"
         ]
       },
-      "SinkNode": {
-        "type": "object",
-        "required": [
-          "sink_id",
-          "name",
-          "enabled"
-        ],
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "name": {
-            "type": "string"
-          },
-          "sink_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      },
       "SinkOrderBy": {
         "type": "string",
         "enum": [
@@ -16767,6 +16129,19 @@
           }
         }
       },
+      "TransferPipelineOwnershipRequest": {
+        "type": "object",
+        "required": [
+          "owner_user_id"
+        ],
+        "properties": {
+          "owner_user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "Transform": {
         "oneOf": [
           {
@@ -17155,75 +16530,6 @@
           }
         }
       },
-      "UpdateItemRequest": {
-        "type": "object",
-        "required": [
-          "flags",
-          "adm_status",
-          "config",
-          "labels"
-        ],
-        "properties": {
-          "adm_status": {
-            "type": "integer",
-            "format": "int32",
-            "default": 1
-          },
-          "config": {
-            "$ref": "#/components/schemas/ItemConfig"
-          },
-          "endpoint_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "flags": {
-            "type": "integer",
-            "format": "int32",
-            "default": 0
-          },
-          "labels": {},
-          "listener_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "retry": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ItemRetry",
-                "description": "How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "schedule": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "timeout_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          }
-        }
-      },
       "UpdateListenerRequest": {
         "type": "object",
         "required": [
@@ -17346,7 +16652,6 @@
         "required": [
           "last_updated",
           "name",
-          "visibility",
           "adm_status",
           "host_ids",
           "sink_ids"
@@ -17383,11 +16688,6 @@
               "format": "uuid"
             },
             "uniqueItems": true
-          },
-          "visibility": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Only the owner can change it."
           }
         }
       },
