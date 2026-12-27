@@ -11,6 +11,7 @@ import { usePipelineStore } from '@/stores/pipelines.store'
 import { useAppStore } from '@/stores/app.store'
 import FormContent from '@/components/pipeline/form/FormContent.vue'
 import pipelinesApi from '@/app/api/pipelines.api'
+import { httpService } from '@/app/services/http.service'
 import hostsApi from '@/app/api/hosts.api'
 import sinksApi from '@/app/api/sinks.api'
 import appHelper from '@/app/helpers/app.helper'
@@ -601,6 +602,19 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		expect(res).toBe(true)
 		expect(deleteSpy).toHaveBeenCalledWith('pipe-to-delete', ['http://c1.test:8080'])
 		expect(store.pipelines.length).toBe(0)
+		deleteSpy.mockRestore()
+	})
+
+	it('keeps the pipeline listed when core rejects the delete', async () => {
+		vi.spyOn(httpService, 'delete').mockImplementation(async (_path, config) => {
+			if (config?.rethrowErrors) throw { status: 403, message: 'Forbidden' }
+			return undefined
+		})
+		const store = usePipelineStore()
+		store.pipelines = [{ id: 'pipe-1' }] as any
+
+		expect(await store.deletePipeline('pipe-1')).toBe(false)
+		expect(store.pipelines).toHaveLength(1)
 	})
 
 	it('syncs and locks global cluster filter on entering pipeline builder, and preserves pipeline cluster on leaving', async () => {
