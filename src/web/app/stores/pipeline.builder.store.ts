@@ -2293,7 +2293,6 @@ export const usePipelineBuildStore = defineStore(
 				const payload: UpdatePipelineRequest = {
 					name: pipelineDetail.value.name,
 					adm_status: pipelineDetail.value.adm_status,
-					visibility: pipelineDetail.value.visibility,
 					host_ids:
 						kind === 'hosts'
 							? normalizedNextIds

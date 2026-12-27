@@ -158,7 +158,7 @@ describe('store error isolation and stale-request hardening', () => {
 			.mockResolvedValueOnce({
 				success: true,
 				data: {
-					pipelines: [{ pipeline_id: 'p2', name: 'New', adm_status: 1, visibility: 1 }],
+					pipelines: [{ pipeline_id: 'p2', name: 'New', adm_status: 1 }],
 					total: 1
 				}
 			})
@@ -169,7 +169,7 @@ describe('store error isolation and stale-request hardening', () => {
 		resolveFirst({
 			success: true,
 			data: {
-				pipelines: [{ pipeline_id: 'p1', name: 'Stale', adm_status: 0, visibility: 0 }],
+				pipelines: [{ pipeline_id: 'p1', name: 'Stale', adm_status: 0 }],
 				total: 50
 			}
 		})

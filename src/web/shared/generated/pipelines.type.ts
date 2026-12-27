@@ -9,18 +9,21 @@ import * as zod from 'zod'
 
 import {
 	CreatePipelineRequest,
+	PatchPipelineInvitationsRequest,
 	ResponseDataGetPipelineGraphResponse,
 	ResponseDataGetPipelineNodeResponse,
+	ResponseDataListPipelineInvitationsResponse,
 	ResponseDataListPipelineResponse,
 	ResponseDataPipelineDetail,
 	ResponseDataTupleUnit,
+	TransferPipelineOwnershipRequest,
 	UpdatePipelineGraphRequest,
 	UpdatePipelineNodeRequest,
 	UpdatePipelineRequest
 } from './patrolliAPI.schemas.type.ts'
 
 /**
- * Returns public pipelines and the caller's private ones.
+ * Returns only pipelines the caller can view. The total excludes inaccessible pipelines.
  * @summary List pipelines
  */
 export const listPipelinesQueryLimitMin = 0
@@ -55,7 +58,8 @@ export const GetPipelineParams = zod.object({
 export const GetPipelineResponse = ResponseDataPipelineDetail
 
 /**
- * Replaces the name, visibility, status and the host and sink subsets.
+ * Replaces the name, status, and available hosts and sinks. Changing status or
+ * the available hosts and sinks requires their respective permissions.
  * Disabling a pipeline stops what its sources receive from going further,
  * without sending it anywhere else.
  * @summary Update a pipeline
@@ -69,8 +73,7 @@ export const UpdatePipelineBody = UpdatePipelineRequest
 export const UpdatePipelineResponse = ResponseDataPipelineDetail
 
 /**
- * Only the owner can delete a pipeline. A pipeline whose owner was deleted
- * can be deleted by anyone.
+ * Requires pipeline ownership or the `pipelines:delete` grant for all pipelines.
  * @summary Delete a pipeline
  */
 export const DeletePipelineParams = zod.object({
@@ -147,3 +150,34 @@ export const UpdatePipelineNodeParams = zod.object({
 export const UpdatePipelineNodeBody = UpdatePipelineNodeRequest
 
 export const UpdatePipelineNodeResponse = ResponseDataGetPipelineNodeResponse
+
+/**
+ * @summary List the Editor and Viewer invitations for a pipeline the caller can view.
+ */
+export const ListPipelineInvitationsParams = zod.object({
+	pipeline_id: zod.uuid().describe('Pipeline UUID')
+})
+
+export const ListPipelineInvitationsResponse = ResponseDataListPipelineInvitationsResponse
+
+/**
+ * @summary Apply explicit invitation changes in one transaction. Omitted users are unchanged.
+ */
+export const PatchPipelineInvitationsParams = zod.object({
+	pipeline_id: zod.uuid().describe('Pipeline UUID')
+})
+
+export const PatchPipelineInvitationsBody = PatchPipelineInvitationsRequest
+
+export const PatchPipelineInvitationsResponse = zod.void()
+
+/**
+ * @summary Transfer a pipeline to a local account or assign a new owner to an unowned pipeline.
+ */
+export const TransferPipelineOwnershipParams = zod.object({
+	pipeline_id: zod.uuid().describe('Pipeline UUID')
+})
+
+export const TransferPipelineOwnershipBody = TransferPipelineOwnershipRequest
+
+export const TransferPipelineOwnershipResponse = zod.void()

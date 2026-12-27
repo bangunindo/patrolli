@@ -52,7 +52,6 @@ export async function handleBulkUpdatePipelines(event: H3Event) {
 				body: {
 					name: fetched.name,
 					adm_status: item.adm_status,
-					visibility: fetched.visibility,
 					host_ids: Array.isArray(fetched.host_ids) ? fetched.host_ids : [],
 					sink_ids: Array.isArray(fetched.sink_ids) ? fetched.sink_ids : [],
 					last_updated: fetched.last_updated,

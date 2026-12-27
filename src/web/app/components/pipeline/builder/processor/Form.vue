@@ -10,7 +10,7 @@ import { storeToRefs } from 'pinia'
 import { useProcessorStore } from '@/stores/processors.store'
 import { FormMode } from '@@/shared/types/app.type'
 import { type IProcessorForm } from '@@/shared/types/processor.type'
-import { CreateProcessorRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
+import { UpdateProcessorRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { processorHints } from '@/app/services/forms/ui-hints/processor.hints'
 
 import appHelper from '@/app/helpers/app.helper'
@@ -254,7 +254,7 @@ watch(
 				ref="dynamicFormRef"
 				v-model="form"
 				:initial-data="processorFormMode === FormMode.UPDATE ? currentProcessor : null"
-				:schema="CreateProcessorRequest"
+				:schema="UpdateProcessorRequest"
 				:hints="processorHints"
 				:transform="transformFormData"
 				:disabled="loading.form"
