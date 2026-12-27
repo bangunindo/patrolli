@@ -248,8 +248,11 @@ function openAccessModal(pipeline: IPipelineItem) {
 	accessModalOpen.value = true
 }
 
-async function onAccessModalClosed(hasChanges: boolean) {
-	if (hasChanges) await pipelineStore.fetchPipelines(getClusterUrls())
+async function onAccessModalClosed(hasChanges: boolean, accessLost: boolean) {
+	if (accessLost && accessPipeline.value) {
+		removeSelectedPipelineKey(getPipelineKey(accessPipeline.value))
+	}
+	if (hasChanges || accessLost) await refetchPipelinesAndClampPage()
 }
 
 async function navigateToBuilder(pipeline?: IPipelineItem) {

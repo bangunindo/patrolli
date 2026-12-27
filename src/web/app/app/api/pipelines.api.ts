@@ -12,6 +12,7 @@ import type {
 	ResponseDataListPipelineResponse,
 	ResponseDataPipelineDetail,
 	ResponseDataTupleUnit,
+	TransferPipelineOwnershipRequest,
 	UpdatePipelineGraphRequest,
 	UpdatePipelineNodeRequest,
 	UpdatePipelineRequest
@@ -167,6 +168,16 @@ const pipelinesApi = {
 		config?: AxiosRequestConfig
 	): Promise<void> {
 		await httpService.patch(`${this.path}/${id}/invitations`, payload, config, clusterURLs)
+	},
+
+	/** Core answers 204 without a body. */
+	async transferPipelineOwnership(
+		id: string,
+		payload: TransferPipelineOwnershipRequest,
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
+	): Promise<void> {
+		await httpService.put(`${this.path}/${id}/owner`, payload, config, clusterURLs)
 	}
 }
 
