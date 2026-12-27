@@ -85,7 +85,8 @@ export async function handleBulkDeletePipelines(event: H3Event) {
 				path: `/api/v1/pipelines/${encodeURIComponent(id)}`
 			})
 
-			if (!isUpstreamSuccess(result)) {
+			// 404 means it is already gone or hidden, same as in a single delete.
+			if (!isUpstreamSuccess(result) && result.status !== 404) {
 				return {
 					ok: false,
 					unauthorized: result.status === 401,

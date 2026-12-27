@@ -72,15 +72,11 @@ const pipelinesApi = {
 		id: string,
 		clusterURLs?: string[]
 	): Promise<ResponseDataTupleUnit | undefined> {
-		try {
-			return await httpService.delete(
-				`${this.path}/${id}`,
-				{ rethrowErrors: true },
-				clusterURLs
-			)
-		} catch (error: any) {
-			throw new Error(error.message || 'Failed to delete pipeline')
-		}
+		return httpService.delete(
+			`${this.path}/${id}`,
+			{ rethrowErrors: true, suppressErrorStatuses: [404] },
+			clusterURLs
+		)
 	},
 
 	async getPipelineGraph(
