@@ -11,12 +11,19 @@ import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
 import AppInputText from '@/components/app/input/AppInputText.vue'
 import HostSelectorPopover from '@/components/pipeline/HostSelectorPopover.vue'
 import SinkSelectorPopover from '@/components/pipeline/SinkSelectorPopover.vue'
+import { usePipelinePermissionStore } from '@/stores/pipeline-permission.store'
 import { usePipelineStore } from '@/stores/pipelines.store'
 import { FormMode } from '@@/shared/types/app.type'
 
 const MAX_VISIBLE_TAGS = 50
 
 const pipelineStore = usePipelineStore()
+const permissionStore = usePipelinePermissionStore()
+const canManageHostsSinks = computed(() => {
+	const pipeline = pipelineStore.currentPipeline
+	if (pipelineStore.pipelineFormMode !== FormMode.UPDATE || !pipeline) return true
+	return permissionStore.permissionsFor(pipeline.id, pipeline.cluster_url).canManageHostsSinks
+})
 const validationError = ref('')
 const showHostPopover = ref(false)
 const showSinkPopover = ref(false)
@@ -252,6 +259,7 @@ async function handleCreate() {
 					</div>
 
 					<button
+						v-if="canManageHostsSinks"
 						type="button"
 						class="flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 transition-colors shadow-xs"
 						@click="setHostPopover(!showHostPopover)"
@@ -298,6 +306,7 @@ async function handleCreate() {
 						>
 							<span>{{ getHostName(hostId) }}</span>
 							<button
+								v-if="canManageHostsSinks"
 								type="button"
 								class="text-sky-600 dark:text-sky-400 hover:text-red-500 font-bold text-xs leading-none"
 								@click="removeHost(hostId)"
@@ -343,6 +352,7 @@ async function handleCreate() {
 					</div>
 
 					<button
+						v-if="canManageHostsSinks"
 						type="button"
 						class="flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 transition-colors shadow-xs"
 						@click="setSinkPopover(!showSinkPopover)"
@@ -389,6 +399,7 @@ async function handleCreate() {
 						>
 							<span>{{ getSinkName(sinkId) }}</span>
 							<button
+								v-if="canManageHostsSinks"
 								type="button"
 								class="text-sky-600 dark:text-sky-400 hover:text-red-500 font-bold text-xs leading-none"
 								@click="removeSink(sinkId)"
@@ -413,7 +424,10 @@ async function handleCreate() {
 					</div>
 				</div>
 
-				<span class="text-xs text-slate-500 dark:text-slate-400 font-normal">
+				<span
+					v-if="canManageHostsSinks"
+					class="text-xs text-slate-500 dark:text-slate-400 font-normal"
+				>
 					Optional - you can add sinks later
 				</span>
 			</div>

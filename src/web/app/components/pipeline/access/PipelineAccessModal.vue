@@ -115,6 +115,13 @@ watch(
 	}
 )
 
+watch(
+	() => store.access !== null && !store.canTransfer,
+	(denied) => {
+		if (denied) closeTransfer()
+	}
+)
+
 function roleLabel(role: PipelineMemberRole) {
 	return ROLE_OPTIONS.find((o) => o.value === role)?.label ?? role
 }
@@ -314,14 +321,14 @@ function onToggleAll(value: boolean | 'indeterminate') {
 					· {{ pipelineName }}
 				</span>
 				<UiDialogDescription class="sr-only">
-					Invite users and manage their access to this pipeline
+					View and manage who can access this pipeline
 				</UiDialogDescription>
 			</UiDialogHeader>
 
 			<!-- Invite + bulk actions -->
 			<!-- Hidden instead of removed, because the picker holds the names of the picked users. -->
 			<div
-				v-show="store.canManage"
+				v-show="store.canInvite"
 				class="p-3 border-b border-border flex flex-col gap-2 bg-muted/40"
 			>
 				<div
@@ -476,7 +483,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 						class="h-8 flex items-center gap-2.5 px-4 bg-muted/50 border-b border-border text-[10px] font-semibold tracking-wider text-muted-foreground uppercase"
 					>
 						<UiCheckbox
-							v-if="store.canManage"
+							v-if="store.canManageInvitations"
 							:model-value="allSelected"
 							:disabled="busy || store.memberCount === 0"
 							aria-label="Select all members"
@@ -484,7 +491,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 						/>
 						<span class="flex-1">User</span>
 						<span class="w-[96px]">Role</span>
-						<span v-if="store.canManage" class="w-7" />
+						<span v-if="store.canManageInvitations" class="w-7" />
 					</div>
 
 					<div class="p-1">
@@ -492,7 +499,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 							data-testid="access-owner-row"
 							class="h-11 flex items-center gap-2.5 px-3 border-b border-border/50"
 						>
-							<span v-if="store.canManage" class="w-4 shrink-0" />
+							<span v-if="store.canManageInvitations" class="w-4 shrink-0" />
 							<div class="flex-1 min-w-0 flex flex-col">
 								<span
 									class="text-xs font-semibold truncate"
@@ -518,7 +525,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 								</UiBadge>
 							</span>
 							<UiButton
-								v-if="store.canManage"
+								v-if="store.canTransfer"
 								variant="ghost"
 								size="icon"
 								class="h-7 w-7 text-muted-foreground hover:text-primary"
@@ -548,7 +555,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 							data-testid="access-member-row"
 						>
 							<UiCheckbox
-								v-if="store.canManage"
+								v-if="store.canManageInvitations"
 								:model-value="store.selectedIds.includes(member.user_id)"
 								:disabled="busy"
 								:aria-label="`Select ${member.username}`"
@@ -563,7 +570,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 							</div>
 
 							<UiSelect
-								v-if="store.canManage"
+								v-if="store.canManageInvitations"
 								:model-value="member.role"
 								:disabled="busy"
 								@update:model-value="
@@ -592,7 +599,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 							</span>
 
 							<UiButton
-								v-if="store.canManage"
+								v-if="store.canManageInvitations"
 								variant="ghost"
 								size="icon"
 								class="h-7 w-7 text-muted-foreground hover:text-destructive"
@@ -620,7 +627,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 										: 'No owner or members'
 								}}
 							</span>
-							<span v-if="store.canManage" class="text-[11px] text-muted-foreground">
+							<span v-if="store.canInvite" class="text-[11px] text-muted-foreground">
 								Search for users above to share this pipeline.
 							</span>
 						</div>
@@ -633,7 +640,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 			>
 				<span class="text-[10px] text-muted-foreground">
 					{{
-						store.canManage
+						store.canInvite
 							? 'Editors can edit and invite · Viewers can only view'
 							: 'You can view who has access to this pipeline'
 					}}

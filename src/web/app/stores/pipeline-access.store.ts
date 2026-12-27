@@ -7,6 +7,8 @@ import { defineStore } from 'pinia'
 import type { AxiosRequestConfig } from 'axios'
 import pipelinesApi from '@/app/api/pipelines.api'
 import usersApi from '@/app/api/users.api'
+import { permissionsForRole } from '@/app/helpers/pipeline-permission.helper'
+import { usePipelinePermissionStore } from '@/stores/pipeline-permission.store'
 import type { PatchPipelineInvitationsRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
 import type {
 	IPipelineAccess,
@@ -27,9 +29,11 @@ function extractErrorMessage(err: any, fallback: string): string {
 }
 
 export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
+	const permissionStore = usePipelinePermissionStore()
 	const pipelineId = ref<string | null>(null)
 	const clusterUrl = ref<string | undefined>(undefined)
 	const access = ref<IPipelineAccess | null>(null)
+	const callerRole = ref<PipelineMemberRole | null>(null)
 	const selectedIds = ref<string[]>([])
 	const error = ref<string | null>(null)
 	/** The user that made core reject the last batch, when it names one. */
@@ -47,8 +51,12 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 
 	const owner = computed(() => access.value?.owner ?? null)
 	const members = computed(() => access.value?.members ?? [])
-	// Core does not report the caller's permissions yet, so show the actions and let it reject them.
-	const canManage = computed(() => access.value !== null)
+	const permissions = computed(() => permissionsForRole(callerRole.value))
+	const canInvite = computed(() => access.value !== null && permissions.value.canInvite)
+	const canManageInvitations = computed(
+		() => access.value !== null && permissions.value.canManageInvitations
+	)
+	const canTransfer = computed(() => access.value !== null && permissions.value.canTransfer)
 	const memberCount = computed(() => members.value.length)
 	const selectedCount = computed(() => selectedIds.value.length)
 	const memberIds = computed(() => new Set(members.value.map((m) => m.user_id)))
@@ -63,6 +71,7 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		pipelineId.value = null
 		clusterUrl.value = undefined
 		access.value = null
+		callerRole.value = null
 		selectedIds.value = []
 		error.value = null
 		errorUserId.value = null
@@ -72,9 +81,12 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		loading.mutate = false
 	}
 
-	function applyAccess(data: IPipelineAccess) {
+	function applyAccess(data: IPipelineAccess, role: PipelineMemberRole | null) {
+		callerRole.value = role
 		access.value = data
-		const ids = new Set(data.members.map((m) => m.user_id))
+		const ids = new Set(
+			permissionsForRole(role).canManageInvitations ? data.members.map((m) => m.user_id) : []
+		)
 		selectedIds.value = selectedIds.value.filter((id) => ids.has(id))
 	}
 
@@ -94,16 +106,18 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		return { user_id: ownerId, username: ownerId }
 	}
 
-	async function loadAccess(id: string): Promise<IPipelineAccess> {
+	async function loadAccess(id: string) {
 		const [detail, invitations] = await Promise.all([
 			pipelinesApi.getPipelineById(id, clusterURLs(), REQUEST_CONFIG),
 			pipelinesApi.getPipelineInvitations(id, clusterURLs(), REQUEST_CONFIG)
 		])
 		if (!detail?.data || !invitations?.data) throw { data: detail?.data ? invitations : detail }
-		return {
-			owner: await loadOwner(detail.data.owner_user_id),
-			members: invitations.data.invitations
-		}
+		const members = invitations.data.invitations
+		const [owner, role] = await Promise.all([
+			loadOwner(detail.data.owner_user_id),
+			permissionStore.load(id, clusterUrl.value, members)
+		])
+		return { data: { owner, members }, role }
 	}
 
 	async function fetchAccess(): Promise<boolean> {
@@ -112,9 +126,9 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		loading.fetch = true
 		error.value = null
 		try {
-			const data = await loadAccess(pipelineId.value)
+			const { data, role } = await loadAccess(pipelineId.value)
 			if (token !== requestToken) return false
-			applyAccess(data)
+			applyAccess(data, role)
 			accessLost.value = false
 			return true
 		} catch (err: any) {
@@ -230,7 +244,9 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		loading,
 		owner,
 		members,
-		canManage,
+		canInvite,
+		canManageInvitations,
+		canTransfer,
 		memberCount,
 		selectedCount,
 		memberIds,
