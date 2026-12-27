@@ -249,6 +249,7 @@ function onDragEnd() {
 			</div>
 
 			<UiButton
+				v-if="store.permissions.canEdit"
 				size="xs"
 				class="h-8 text-xs font-medium gap-1 shrink-0"
 				@click="handleOpenAddProcessor"
@@ -260,6 +261,7 @@ function onDragEnd() {
 
 		<!-- Contextual Bulk Action Toolbar -->
 		<div
+			v-if="store.permissions.canEdit"
 			class="px-5 py-2 min-h-[40px] flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 text-xs"
 		>
 			<div
@@ -367,11 +369,13 @@ function onDragEnd() {
 					{{
 						searchQuery
 							? 'Try adjusting your search query'
-							: 'Add your first processor to this sequence'
+							: store.permissions.canEdit
+								? 'Add your first processor to this sequence'
+								: 'This group has no processors yet'
 					}}
 				</p>
 				<button
-					v-if="!searchQuery"
+					v-if="!searchQuery && store.permissions.canEdit"
 					type="button"
 					class="mt-3 px-3 py-1.5 text-xs rounded bg-primary hover:bg-primary/90 text-primary-foreground font-medium transition-colors"
 					@click="handleOpenAddProcessor"
@@ -384,7 +388,7 @@ function onDragEnd() {
 			<div
 				v-for="(item, index) in filteredProcessors"
 				:key="item.processor_id"
-				draggable="true"
+				:draggable="store.permissions.canEdit"
 				:class="[
 					'group flex items-center justify-between p-2 rounded-lg border transition-all',
 					dragOverIndex === index
@@ -402,6 +406,7 @@ function onDragEnd() {
 				<div class="flex items-center gap-2 min-w-0 flex-1">
 					<!-- Drag Handle Icon matching Figma #1852:16539 -->
 					<div
+						v-if="store.permissions.canEdit"
 						class="cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
 						title="Drag to reorder"
 					>
@@ -415,7 +420,11 @@ function onDragEnd() {
 						</svg>
 					</div>
 
-					<div class="cursor-pointer" @click.stop="toggleSelect(item.processor_id)">
+					<div
+						v-if="store.permissions.canEdit"
+						class="cursor-pointer"
+						@click.stop="toggleSelect(item.processor_id)"
+					>
 						<UiCheckbox
 							:checked="selectedProcessorIds.includes(item.processor_id)"
 							@click.stop
@@ -488,15 +497,17 @@ function onDragEnd() {
 								class="px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100"
 								@select="handleEditProcessor(item)"
 							>
-								View / Edit
+								{{ store.permissions.canEdit ? 'View / Edit' : 'View' }}
 							</UiDropdownMenuItem>
 							<UiDropdownMenuItem
+								v-if="store.permissions.canEdit"
 								class="px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100"
 								@select="handleToggleStatus(item)"
 							>
 								{{ item.status === false ? 'Enable' : 'Disable' }}
 							</UiDropdownMenuItem>
 							<UiDropdownMenuItem
+								v-if="store.permissions.canEdit"
 								class="px-3.5 py-2 text-xs text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400 focus:bg-red-50 dark:focus:bg-red-950/40"
 								@select="handleDeleteProcessor(item)"
 							>

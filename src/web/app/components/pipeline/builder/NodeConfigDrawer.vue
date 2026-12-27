@@ -155,6 +155,13 @@ const pipelineSinkIds = computed(() => {
 	return store.pipelineDetail?.sink_ids || []
 })
 
+const selectedSinkName = computed(
+	() =>
+		activeSinkDetail.value?.name ||
+		store.sinkById.get(selectedSinkId.value)?.name ||
+		selectedSinkId.value
+)
+
 function onSinkSelectChange(val?: string | string[]) {
 	const sinkId = Array.isArray(val) ? val[0] : val
 	if (sinkId) {
@@ -382,7 +389,9 @@ function handleDeleteNode() {
 							Registered Sink
 						</label>
 						<UiButton
-							v-if="pipelineSinkIds.length > 0"
+							v-if="
+								pipelineSinkIds.length > 0 && store.permissions.canManageHostsSinks
+							"
 							variant="link"
 							size="xs"
 							class="h-auto p-0 text-[11px] font-medium"
@@ -392,7 +401,14 @@ function handleDeleteNode() {
 						</UiButton>
 					</div>
 
-					<div v-if="pipelineSinkIds.length > 0">
+					<AppInputText
+						v-if="!store.permissions.canEdit"
+						:model-value="selectedSinkName"
+						placeholder="No sink selected"
+						readonly
+					/>
+
+					<div v-else-if="pipelineSinkIds.length > 0">
 						<AppInputSink
 							v-model="selectedSinkId"
 							:multiple="false"
@@ -416,10 +432,14 @@ function handleDeleteNode() {
 						<UiAlertDescription
 							class="text-[11px] text-amber-700/80 dark:text-amber-300/80"
 						>
-							Add a sink to your cluster and attach it to this pipeline configuration
-							to route events.
+							{{
+								store.permissions.canManageHostsSinks
+									? 'Add a sink to your cluster and attach it to this pipeline configuration to route events.'
+									: 'Ask the pipeline owner to add a sink to this pipeline.'
+							}}
 						</UiAlertDescription>
 						<UiButton
+							v-if="store.permissions.canManageHostsSinks"
 							size="xs"
 							class="mt-1 bg-indigo-600 hover:bg-indigo-700 text-white self-start"
 							@click="store.openSinkSelectorModal()"
@@ -586,7 +606,7 @@ function handleDeleteNode() {
 		</div>
 
 		<div
-			v-if="currentNode?.type !== 'source'"
+			v-if="currentNode?.type !== 'source' && store.permissions.canEdit"
 			class="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-950/40"
 		>
 			<UiButton variant="destructive" size="sm" @click="handleDeleteNode">

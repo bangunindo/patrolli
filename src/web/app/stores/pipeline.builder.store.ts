@@ -16,6 +16,7 @@ import {
 } from '@/app/helpers/pipeline-resource.helper'
 import { generateUuidV7 } from '@/app/helpers/uuid.helper'
 import { useAppStore } from '@/stores/app.store'
+import { usePipelinePermissionStore } from '@/stores/pipeline-permission.store'
 import { useProcessorStore } from '@/stores/processors.store'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IProcessor } from '@@/shared/types/processor.type'
@@ -175,6 +176,11 @@ export const usePipelineBuildStore = defineStore(
 		const selectedNode = ref<any>()
 		const isCanvasEmpty = computed(() => nodes.value.length === 0)
 		const hasSourceNode = computed(() => nodes.value.some((n: any) => n.type === 'source'))
+
+		const permissionStore = usePipelinePermissionStore()
+		const permissions = computed(() =>
+			permissionStore.permissionsFor(pipelineId.value ?? '', clusterUrl.value)
+		)
 
 		const isDirty = ref(false)
 		const loading = reactive({
@@ -402,6 +408,7 @@ export const usePipelineBuildStore = defineStore(
 		let editSeq = 0
 
 		function markDirty() {
+			if (!permissions.value.canEdit) return
 			editSeq++
 			isDirty.value = true
 		}
@@ -447,7 +454,8 @@ export const usePipelineBuildStore = defineStore(
 					sinksResource.fetchFirst(cUrls, ''),
 					shouldFetchGraph
 						? pipelinesApi.getPipelineGraph({ pipeline_id: pId, canvas_id: cId }, cUrls)
-						: Promise.resolve(undefined)
+						: Promise.resolve(undefined),
+					refreshPermissions()
 				])
 
 				const nodeTasks: Promise<unknown>[] = []
@@ -465,6 +473,8 @@ export const usePipelineBuildStore = defineStore(
 							(graphRes?.data as any)?.cluster_name
 						if (detailCluster) {
 							clusterUrl.value = String(detailCluster)
+							// Roles are stored per cluster.
+							nodeTasks.push(refreshPermissions())
 						}
 					}
 					nodeTasks.push(fetchPipelineItems())
@@ -1789,6 +1799,12 @@ export const usePipelineBuildStore = defineStore(
 				return { ok: false, stage1Ok: false, failedNodeIds: new Set() }
 			}
 
+			if (!permissions.value.canEdit) {
+				error.value = 'You can only view this pipeline.'
+				notifyNonAxiosError('Failed to save pipeline', error.value)
+				return { ok: false, stage1Ok: false, failedNodeIds: new Set() }
+			}
+
 			if (!pipelineId.value || !canvasId.value || canvasId.value === 'default') {
 				error.value = 'Canvas ID is invalid.'
 				notifyNonAxiosError('Failed to save pipeline', error.value)
@@ -2184,6 +2200,10 @@ export const usePipelineBuildStore = defineStore(
 			}
 		}
 
+		async function refreshPermissions(): Promise<void> {
+			if (pipelineId.value) await permissionStore.load(pipelineId.value, clusterUrl.value)
+		}
+
 		type SyncChecks = { isCurrent: () => boolean; canReplaceItems: () => boolean }
 
 		/** Item changes made since this call must not be replaced by the backend's items. */
@@ -2213,6 +2233,7 @@ export const usePipelineBuildStore = defineStore(
 		 * Returns false when core no longer shows the pipeline to the caller.
 		 */
 		function refreshPipelineDetail(): Promise<boolean> {
+			void refreshPermissions()
 			const loadSeq = builderLoadSeq
 			const start = () =>
 				loadSeq === builderLoadSeq ? loadPipelineDetail() : Promise.resolve(true)
@@ -2490,6 +2511,7 @@ export const usePipelineBuildStore = defineStore(
 			selectedNode,
 			isCanvasEmpty,
 			hasSourceNode,
+			permissions,
 			isDirty,
 			loading,
 			error,
@@ -2546,6 +2568,7 @@ export const usePipelineBuildStore = defineStore(
 			openEditProcessorFormModal,
 			loadBuilder,
 			refreshPipelineDetail,
+			refreshPermissions,
 			markDirty,
 			fetchPipelineItems,
 			addSourceNode,

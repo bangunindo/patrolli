@@ -146,6 +146,16 @@ function goBack() {
 				>
 					{{ isRunning ? 'Running' : 'Draft' }}
 				</UiBadge>
+
+				<UiBadge
+					v-if="!store.permissions.canEdit"
+					variant="outline"
+					class="px-2 py-0.5 rounded-[8px] text-[10px] font-medium leading-[14px] text-muted-foreground"
+					title="Your role on this pipeline is Viewer"
+					data-testid="builder-view-only"
+				>
+					View only
+				</UiBadge>
 			</div>
 		</div>
 
@@ -160,7 +170,7 @@ function goBack() {
 					variant="outline"
 					size="xs"
 					class="gap-1 text-[10px] border-primary text-primary hover:bg-accent hover:text-accent-foreground"
-					title="Manage who can access this pipeline"
+					title="View and manage who can access this pipeline"
 					:disabled="!store.pipelineDetail"
 					data-testid="builder-access-button"
 					@click="accessModalOpen = true"
@@ -170,6 +180,7 @@ function goBack() {
 				</UiButton>
 
 				<UiButton
+					v-if="store.permissions.canManageHostsSinks"
 					size="xs"
 					class="gap-1 text-[10px]"
 					title="Select hosts for this pipeline"
@@ -181,6 +192,7 @@ function goBack() {
 				</UiButton>
 
 				<UiButton
+					v-if="store.permissions.canManageHostsSinks"
 					size="xs"
 					class="gap-1 text-[10px]"
 					title="Select sinks for this pipeline"
@@ -192,6 +204,7 @@ function goBack() {
 				</UiButton>
 
 				<UiButton
+					v-if="store.permissions.canEdit"
 					size="xs"
 					class="text-[10px]"
 					:variant="store.isDirty ? 'default' : 'secondary'"

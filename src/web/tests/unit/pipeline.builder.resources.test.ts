@@ -25,6 +25,13 @@ vi.mock('vue-router', () => ({
 	})
 }))
 
+beforeEach(() => {
+	vi.spyOn(pipelinesApi, 'getPipelineInvitations').mockResolvedValue({
+		success: true,
+		data: { invitations: [] }
+	} as any)
+})
+
 describe('Pipeline Builder Existing Host & Sink Selection', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())
