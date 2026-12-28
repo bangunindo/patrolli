@@ -8,7 +8,7 @@ import type { AxiosRequestConfig } from 'axios'
 import pipelinesApi from '@/app/api/pipelines.api'
 import usersApi from '@/app/api/users.api'
 import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
-import { findSsoCandidates, permissionsForRole } from '@/app/helpers/pipeline-permission.helper'
+import { permissionsForRole } from '@/app/helpers/pipeline-permission.helper'
 import { useAuthStore } from '@/stores/auth.store'
 import type { IPipelineMember, PipelineMemberRole } from '@@/shared/types/pipeline-access.type'
 
@@ -38,37 +38,40 @@ export const usePipelinePermissionStore = defineStore('pipelinePermission', () =
 	const loads = new Map<string, ILoadState>()
 
 	/**
-	 * An SSO token does not carry the local user id. Core shows `sso_linked` only for the
-	 * caller's own account, except to administrators, who see it for everyone.
+	 * An SSO token does not carry the local user id, and its names may differ from the local
+	 * username. Core shows `sso_linked` only for the caller's own account, except to
+	 * administrators, who see it for everyone.
 	 */
 	async function findSsoInvitation(
-		candidates: IPipelineMember[],
+		invitations: IPipelineMember[],
 		clusterURLs?: string[]
 	): Promise<IPipelineMember | undefined> {
-		const accounts = await Promise.allSettled(
-			candidates.map((c) => usersApi.getUserById(c.user_id, clusterURLs, REQUEST_CONFIG))
+		const ids = invitations.map((i) => i.user_id)
+		const res = await usersApi.getUsers(
+			{ user_ids: ids, limit: ids.length },
+			clusterURLs,
+			REQUEST_CONFIG
 		)
-		const own = candidates.find((_, i) => {
-			const account = accounts[i]
-			return account?.status === 'fulfilled' && account.value?.data?.sso_linked === true
-		})
+		const accounts = (res?.data?.users ?? []).filter((u) => ids.includes(u.user_id))
+		const visible = accounts.filter((u) => typeof u.sso_linked === 'boolean')
+		// An administrator has full access, whether or not an invitation is theirs.
+		if (visible.length > 1) return undefined
+		const own = visible.find((u) => u.sso_linked)
 		if (!own) {
-			// The failed one may be the caller's own account.
-			const failed = accounts.find((a) => a.status === 'rejected')
-			if (failed) throw failed.reason
+			// The missing one may be the caller's own account.
+			if (accounts.length < ids.length) throw new Error('Invited accounts are incomplete')
 			return undefined
 		}
-		let seesEveryone = false
-		try {
-			const res = await usersApi.getUsers({ limit: 2 }, clusterURLs, REQUEST_CONFIG)
-			seesEveryone = (res?.data?.users ?? []).some(
-				(u) => u.user_id !== own.user_id && u.sso_linked !== undefined
+		if (accounts.length === 1) {
+			// A single account does not tell its owner from an administrator.
+			const everyone = await usersApi.getUsers({ limit: 2 }, clusterURLs, REQUEST_CONFIG)
+			if (!everyone?.data?.users) throw new Error('Users are not available')
+			const seesEveryone = everyone.data.users.some(
+				(u) => u.user_id !== own.user_id && typeof u.sso_linked === 'boolean'
 			)
-		} catch {
-			// The invitation alone still tells the pipeline role.
+			if (seesEveryone) return undefined
 		}
-		// An administrator has full access, whether or not the invitation is theirs.
-		return seesEveryone ? undefined : own
+		return invitations.find((i) => i.user_id === own.user_id)
 	}
 
 	async function resolveRole(
@@ -87,9 +90,7 @@ export const usePipelinePermissionStore = defineStore('pipelinePermission', () =
 		if (!user) throw new Error('Current user is not available')
 		const invitation = list.find((i) => i.user_id === user.sub)
 		if (!invitation) {
-			const candidates = findSsoCandidates(list, user)
-			if (candidates.length === 0) return null
-			return (await findSsoInvitation(candidates, clusterURLs))?.role ?? null
+			return (await findSsoInvitation(list, clusterURLs))?.role ?? null
 		}
 		try {
 			const res = await usersApi.getUserById(invitation.user_id, clusterURLs, REQUEST_CONFIG)

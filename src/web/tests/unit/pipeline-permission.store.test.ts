@@ -129,62 +129,77 @@ describe('pipeline permissions', () => {
 	})
 
 	describe('SSO caller', () => {
-		const mockUsers = (invited: object, others: object[] = []) => {
-			vi.mocked(usersApi.getUserById).mockResolvedValue(ok({ user_id: 'me', ...invited }))
-			vi.spyOn(usersApi, 'getUsers').mockResolvedValue(
-				ok({ users: [{ user_id: 'me', ...invited }, ...others] })
+		const mockUsers = (...users: { user_id: string; sso_linked?: boolean }[]) =>
+			vi
+				.spyOn(usersApi, 'getUsers')
+				.mockImplementation(async (query) =>
+					ok({ users: users.filter((u) => query?.user_ids?.includes(u.user_id) ?? true) })
+				)
+
+		const invite = (...ids: string[]) =>
+			vi.mocked(pipelinesApi.getPipelineInvitations).mockResolvedValue(
+				ok({
+					invitations: ids.map((id) => ({
+						user_id: id,
+						username: id,
+						role: id === 'me' ? 'viewer' : 'editor'
+					}))
+				})
 			)
-		}
 
 		beforeEach(() => {
+			// The local account was renamed, so no name in the token matches it.
 			useAuthStore().user = {
 				sub: 'idp-1',
-				preferred_username: 'me',
-				email: 'owner@example.test'
+				preferred_username: 'old-name',
+				email: 'old-name@example.test'
 			}
 		})
 
-		it('uses the invitation of its own account', async () => {
-			mockUsers({ sso_linked: true }, [{ user_id: 'other' }])
-			expect(await usePipelinePermissionStore().load('p')).toBe('viewer')
+		it('uses the invitation of its own renamed account', async () => {
+			mockUsers({ user_id: 'me', sso_linked: true }, { user_id: 'other' })
+			const store = usePipelinePermissionStore()
+
+			expect(await store.load('p')).toBe('viewer')
+			expect(store.permissionsFor('p').canEdit).toBe(false)
 		})
 
-		it('ignores the invitation of another user with a matching name', async () => {
-			mockUsers({}, [{ user_id: 'owner', sso_linked: true }])
+		it('finds its own account among several invitations', async () => {
+			invite('other', 'me')
+			const getUsers = mockUsers({ user_id: 'other' }, { user_id: 'me', sso_linked: true })
+
+			expect(await usePipelinePermissionStore().load('p')).toBe('viewer')
+			expect(getUsers).toHaveBeenCalledTimes(1)
+			expect(getUsers.mock.calls[0]?.[0]).toEqual({ user_ids: ['other', 'me'], limit: 2 })
+		})
+
+		it('gives full access to an owner, even when an invited name matches', async () => {
+			useAuthStore().user = { sub: 'idp-1', preferred_username: 'me' }
+			mockUsers({ user_id: 'me' }, { user_id: 'owner', sso_linked: true })
 			expect(await usePipelinePermissionStore().load('p')).toBeNull()
 		})
 
-		it('uses its own invitation when the user list cannot be loaded', async () => {
-			mockUsers({ sso_linked: true })
-			vi.mocked(usersApi.getUsers).mockRejectedValue({ status: 502 })
-			expect(await usePipelinePermissionStore().load('p')).toBe('viewer')
-		})
+		it.each([[['me']], [['me', 'other']]])(
+			'gives full access to an administrator when %j are invited',
+			async (ids) => {
+				invite(...ids)
+				mockUsers(
+					{ user_id: 'me', sso_linked: true },
+					{ user_id: 'other', sso_linked: false }
+				)
+				expect(await usePipelinePermissionStore().load('p')).toBeNull()
+			}
+		)
 
-		it('uses its own invitation when another matching account cannot be loaded', async () => {
-			mockUsers({ sso_linked: true }, [{ user_id: 'other' }])
-			vi.mocked(pipelinesApi.getPipelineInvitations).mockResolvedValue(
-				ok({
-					invitations: [
-						{ user_id: 'other', username: 'owner@example.test', role: 'editor' },
-						...invitedAs('viewer').data.invitations
-					]
-				})
-			)
-			vi.mocked(usersApi.getUserById).mockRejectedValueOnce({ status: 404 })
-			expect(await usePipelinePermissionStore().load('p')).toBe('viewer')
-		})
-
-		it('keeps a known role when its own account cannot be loaded', async () => {
-			mockUsers({ sso_linked: true }, [{ user_id: 'other' }])
+		it('keeps a known role when the accounts cannot be loaded', async () => {
+			const getUsers = mockUsers({ user_id: 'me', sso_linked: true }, { user_id: 'other' })
 			const store = usePipelinePermissionStore()
 			await store.load('p')
-			vi.mocked(usersApi.getUserById).mockRejectedValueOnce({ status: 502 })
-			expect(await store.load('p')).toBe('viewer')
-		})
 
-		it('gives full access to an administrator, who sees every SSO status', async () => {
-			mockUsers({ sso_linked: true }, [{ user_id: 'other', sso_linked: false }])
-			expect(await usePipelinePermissionStore().load('p')).toBeNull()
+			getUsers.mockRejectedValueOnce({ status: 502 })
+			expect(await store.load('p')).toBe('viewer')
+			getUsers.mockResolvedValueOnce(ok({ users: [] }))
+			expect(await store.load('p')).toBe('viewer')
 		})
 	})
 
