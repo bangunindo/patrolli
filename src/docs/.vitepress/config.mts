@@ -51,6 +51,7 @@ export default defineConfig({
                             { text: "Host", link: "/introduction/concepts/host" },
                             { text: "Sticky host", link: "/introduction/concepts/sticky-host" },
                             { text: "Processor", link: "/introduction/concepts/processor" },
+                            { text: "Lookup table", link: "/introduction/concepts/lookup-table" },
                             { text: "Sink", link: "/introduction/concepts/sink" },
                         ],
                     },
