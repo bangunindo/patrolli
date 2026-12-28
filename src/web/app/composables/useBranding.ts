@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { DEFAULT_BRANDING } from '@@/shared/constants/branding.constant'
+import { BRANDING_ASSET_URLS, DEFAULT_BRANDING } from '@@/shared/constants/branding.constant'
 import type { IBrandingConfig } from '@@/shared/types/branding.type'
 import { computed } from 'vue'
 
@@ -28,6 +28,9 @@ export function useBranding() {
 
 	return {
 		branding,
-		productName: computed(() => branding.value.product_name || DEFAULT_BRANDING.product_name)
+		productName: computed(() => branding.value.product_name || DEFAULT_BRANDING.product_name),
+		/** Logo URLs; the server serves the operator's file or falls back to the Patrolli logo. */
+		logoLightUrl: BRANDING_ASSET_URLS['logo-light'],
+		logoDarkUrl: BRANDING_ASSET_URLS['logo-dark']
 	}
 }
