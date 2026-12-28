@@ -139,6 +139,85 @@ describe('pipeline access store', () => {
 		expect(list).toHaveBeenCalledTimes(1)
 	})
 
+	it('transfers ownership and loads the new owner', async () => {
+		mockInvitations(['budi', 'editor'])
+		const transfer = vi.spyOn(pipelinesApi, 'transferPipelineOwnership').mockResolvedValue()
+		const store = usePipelineAccessStore()
+		await store.open('pipe-1', 'http://alpha')
+
+		vi.mocked(pipelinesApi.getPipelineById).mockResolvedValue(ok({ owner_user_id: 'budi' }))
+		vi.mocked(usersApi.getUserById).mockResolvedValue(ok({ user_id: 'budi', username: 'budi' }))
+		expect(await store.transferOwnership('budi')).toBe(true)
+		expect(transfer).toHaveBeenCalledWith(
+			'pipe-1',
+			{ owner_user_id: 'budi' },
+			['http://alpha'],
+			expect.anything()
+		)
+		expect(store.owner?.username).toBe('budi')
+		expect(store.hasChanges).toBe(true)
+		expect(store.accessLost).toBe(false)
+	})
+
+	it('reports lost access when the previous owner can no longer see the pipeline', async () => {
+		mockInvitations()
+		vi.spyOn(pipelinesApi, 'transferPipelineOwnership').mockResolvedValue()
+		const store = usePipelineAccessStore()
+		await store.open('pipe-1')
+
+		vi.mocked(pipelinesApi.getPipelineById).mockRejectedValue({ status: 404 })
+		expect(await store.transferOwnership('budi')).toBe(true)
+		expect(store.accessLost).toBe(true)
+		expect(store.access).toBeNull()
+	})
+
+	it('remembers lost access when a retry fails for another reason', async () => {
+		mockInvitations()
+		const detail = vi.mocked(pipelinesApi.getPipelineById)
+		detail.mockRejectedValueOnce({ status: 404 })
+		const store = usePipelineAccessStore()
+		await store.open('pipe-1')
+
+		detail.mockRejectedValueOnce({ status: 502 })
+		const retry = store.fetchAccess()
+		expect(store.accessLost).toBe(true)
+		await retry
+		expect(store.accessLost).toBe(true)
+
+		await store.fetchAccess()
+		expect(store.accessLost).toBe(false)
+	})
+
+	it('looks the owner up again after a failed lookup, but not after a successful one', async () => {
+		mockInvitations()
+		const getUser = vi.mocked(usersApi.getUserById)
+		getUser.mockRejectedValueOnce({ status: 504 })
+		const store = usePipelineAccessStore()
+		await store.open('pipe-1')
+		expect(store.owner?.username).toBe('owner')
+
+		await store.fetchAccess()
+		await store.fetchAccess()
+		expect(store.owner?.username).toBe('owner-name')
+		expect(getUser).toHaveBeenCalledTimes(2)
+	})
+
+	it('keeps access when the new owner does not exist or the transfer is forbidden', async () => {
+		mockInvitations()
+		const transfer = vi.spyOn(pipelinesApi, 'transferPipelineOwnership')
+		const store = usePipelineAccessStore()
+		await store.open('pipe-1')
+
+		for (const status of [404, 403]) {
+			transfer.mockRejectedValue({ status, data: { error: { title: 'Rejected' } } })
+			expect(await store.transferOwnership('ghost')).toBe(false)
+			expect(store.error).toBe('Rejected')
+			expect(store.accessLost).toBe(false)
+			expect(store.owner?.user_id).toBe('owner')
+		}
+		expect(store.hasChanges).toBe(false)
+	})
+
 	it('reports a saved change as successful when closed during the request or reload', async () => {
 		const list = mockInvitations(['a', 'viewer'])
 		const patch = vi.spyOn(pipelinesApi, 'patchPipelineInvitations').mockResolvedValue()

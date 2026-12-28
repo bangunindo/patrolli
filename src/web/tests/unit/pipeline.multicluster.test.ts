@@ -617,6 +617,15 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		expect(store.pipelines).toHaveLength(1)
 	})
 
+	it('drops the pipeline when core no longer finds it', async () => {
+		vi.spyOn(httpService, 'delete').mockRejectedValue({ status: 404, message: 'Not Found' })
+		const store = usePipelineStore()
+		store.pipelines = [{ id: 'pipe-1' }] as any
+
+		expect(await store.deletePipeline('pipe-1')).toBe(true)
+		expect(store.pipelines).toHaveLength(0)
+	})
+
 	it('syncs and locks global cluster filter on entering pipeline builder, and preserves pipeline cluster on leaving', async () => {
 		const AppNavbar = (await import('@/components/app/AppNavbar.vue')).default
 		const appStore = useAppStore()

@@ -12,6 +12,7 @@ import type {
 	ResponseDataListPipelineResponse,
 	ResponseDataPipelineDetail,
 	ResponseDataTupleUnit,
+	TransferPipelineOwnershipRequest,
 	UpdatePipelineGraphRequest,
 	UpdatePipelineNodeRequest,
 	UpdatePipelineRequest
@@ -72,15 +73,11 @@ const pipelinesApi = {
 		id: string,
 		clusterURLs?: string[]
 	): Promise<ResponseDataTupleUnit | undefined> {
-		try {
-			return await httpService.delete(
-				`${this.path}/${id}`,
-				{ rethrowErrors: true },
-				clusterURLs
-			)
-		} catch (error: any) {
-			throw new Error(error.message || 'Failed to delete pipeline')
-		}
+		return httpService.delete(
+			`${this.path}/${id}`,
+			{ rethrowErrors: true, suppressErrorStatuses: [404] },
+			clusterURLs
+		)
 	},
 
 	async getPipelineGraph(
@@ -171,6 +168,16 @@ const pipelinesApi = {
 		config?: AxiosRequestConfig
 	): Promise<void> {
 		await httpService.patch(`${this.path}/${id}/invitations`, payload, config, clusterURLs)
+	},
+
+	/** Core answers 204 without a body. */
+	async transferPipelineOwnership(
+		id: string,
+		payload: TransferPipelineOwnershipRequest,
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
+	): Promise<void> {
+		await httpService.put(`${this.path}/${id}/owner`, payload, config, clusterURLs)
 	}
 }
 

@@ -397,12 +397,15 @@ export const usePipelineStore = defineStore(
 			try {
 				const cUrls = clusterURL ? [clusterURL] : undefined
 				await pipelinesApi.deletePipeline(id, cUrls)
-				pipelines.value = pipelines.value.filter((p) => p.id !== id)
-				return true
 			} catch (err: any) {
-				error.value = err.message || 'Failed to delete pipeline'
-				return false
+				// 404 means it is already gone or hidden, so it must leave the table too.
+				if (err?.status !== 404) {
+					error.value = err?.message || 'Failed to delete pipeline'
+					return false
+				}
 			}
+			pipelines.value = pipelines.value.filter((p) => p.id !== id)
+			return true
 		}
 
 		async function togglePipelineStatus(id: string, clusterURL?: string) {

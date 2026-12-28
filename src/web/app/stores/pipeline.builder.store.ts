@@ -366,16 +366,20 @@ export const usePipelineBuildStore = defineStore(
 			})
 		}
 
+		let itemsFetchSeq = 0
+
 		async function fetchPipelineItems() {
+			const fetchSeq = ++itemsFetchSeq
 			const hostIds = pipelineDetail.value?.host_ids
 			if (!hostIds || hostIds.length === 0) {
 				pipelineItems.value = []
+				loadingItems.value = false
 				return
 			}
 			loadingItems.value = true
 			const cUrls = clusterUrl.value ? [clusterUrl.value] : undefined
 			try {
-				pipelineItems.value = await fetchAllPages(async (limit, offset) => {
+				const items = await fetchAllPages(async (limit, offset) => {
 					const res = await itemsApi.getItems(
 						offset > 0
 							? { host_ids: hostIds, limit, offset }
@@ -387,20 +391,25 @@ export const usePipelineBuildStore = defineStore(
 						total: res?.data?.total
 					}
 				})
+				if (fetchSeq === itemsFetchSeq) pipelineItems.value = items
 			} catch (err) {
 				console.error('Failed to fetch pipeline items:', err)
 			} finally {
-				loadingItems.value = false
+				if (fetchSeq === itemsFetchSeq) loadingItems.value = false
 			}
 		}
 
+		let editSeq = 0
+
 		function markDirty() {
+			editSeq++
 			isDirty.value = true
 		}
 
 		const BUILDER_HOST_HYDRATION_LIMIT = 200
 		const BUILDER_SINK_HYDRATION_LIMIT = 100
 		let builderLoadSeq = 0
+		let activeRefresh: Promise<boolean> | null = null
 
 		function getClusterUrls(): string[] | undefined {
 			return clusterUrl.value ? [clusterUrl.value] : undefined
@@ -408,6 +417,8 @@ export const usePipelineBuildStore = defineStore(
 
 		async function loadBuilder(pId: string, cId: string, cluster?: string) {
 			const loadSeq = ++builderLoadSeq
+			activeRefresh = null
+			loadingResources.updatingSubset = false
 			pipelineId.value = pId
 			canvasId.value = cId
 			clusterUrl.value = cluster || null
@@ -1791,6 +1802,7 @@ export const usePipelineBuildStore = defineStore(
 				return { ok: false, stage1Ok: false, failedNodeIds: new Set() }
 			}
 
+			const startEditSeq = editSeq
 			loading.saving = true
 			error.value = null
 			successMessage.value = null
@@ -1918,7 +1930,8 @@ export const usePipelineBuildStore = defineStore(
 					return { ok: false, stage1Ok: true, failedNodeIds }
 				}
 
-				isDirty.value = false
+				// Edits made while saving are not part of this save.
+				if (editSeq === startEditSeq) isDirty.value = false
 				successMessage.value = 'Pipeline graph and all node contents saved successfully!'
 				return { ok: true, stage1Ok: true, failedNodeIds }
 			} catch (err: any) {
@@ -2064,7 +2077,10 @@ export const usePipelineBuildStore = defineStore(
 			return removedItemIds
 		}
 
-		async function refreshSourceNodeFromBackend(node: any): Promise<number | null> {
+		async function refreshSourceNodeFromBackend(
+			node: any,
+			canReplace: () => boolean
+		): Promise<number | null> {
 			const nodeId = (node as any).node_id || node.id
 			const existsInBackend = Boolean(
 				canvasGraph.value?.graph?.nodes?.some((gn: any) => gn.node_id === nodeId)
@@ -2086,7 +2102,7 @@ export const usePipelineBuildStore = defineStore(
 					nodeId,
 					cUrls
 				)
-				if (!sourceDetails) return null
+				if (!sourceDetails || !canReplace()) return null
 
 				const totalCount = sourceDetails.total ?? sourceDetails.items.length
 				node.data.items = sourceDetails.items
@@ -2168,20 +2184,76 @@ export const usePipelineBuildStore = defineStore(
 			}
 		}
 
-		function syncCanvasTimestampFromDetail(detail: PipelineDetail) {
-			if (canvasGraph.value && canvasId.value && Array.isArray(detail.canvases)) {
-				const matchedCanvas = detail.canvases.find((c) => c.canvas_id === canvasId.value)
-				if (matchedCanvas?.last_updated) {
-					canvasGraph.value.last_updated = matchedCanvas.last_updated
+		type SyncChecks = { isCurrent: () => boolean; canReplaceItems: () => boolean }
+
+		/** Item changes made since this call must not be replaced by the backend's items. */
+		function trackUnsavedItems(): () => boolean {
+			const startEditSeq = editSeq
+			return () => !isDirty.value && editSeq === startEditSeq
+		}
+
+		/** Another user may have changed the hosts or sinks since the detail was loaded. */
+		async function syncRefreshedDetail(detail: PipelineDetail, checks: SyncChecks) {
+			const hostIds = new Set(detail.host_ids)
+			const sinkIds = new Set(detail.sink_ids)
+			await syncCanvasAfterResourceUpdate(
+				detail,
+				(pipelineDetail.value?.host_ids || []).filter((id) => !hostIds.has(id)),
+				(pipelineDetail.value?.sink_ids || []).filter((id) => !sinkIds.has(id)),
+				true,
+				checks
+			)
+		}
+
+		/**
+		 * An ownership transfer changes the pipeline's `last_updated`, so the next host or sink
+		 * update would conflict. The canvas timestamp only changes on graph saves, so it stays
+		 * as loaded to still catch other users' saves.
+		 *
+		 * Returns false when core no longer shows the pipeline to the caller.
+		 */
+		function refreshPipelineDetail(): Promise<boolean> {
+			// A running host or sink update already returns a fresh detail.
+			if (loadingResources.updatingSubset) return Promise.resolve(true)
+			const loadSeq = builderLoadSeq
+			const start = () =>
+				loadSeq === builderLoadSeq ? loadPipelineDetail() : Promise.resolve(true)
+			// One at a time, so an older response cannot replace a newer one.
+			const refresh = activeRefresh ? activeRefresh.then(start) : start()
+			activeRefresh = refresh
+			void refresh.finally(() => {
+				if (activeRefresh === refresh) activeRefresh = null
+			})
+			return refresh
+		}
+
+		async function loadPipelineDetail(): Promise<boolean> {
+			const id = pipelineId.value
+			if (!id) return true
+			const loadSeq = builderLoadSeq
+			const canReplaceItems = trackUnsavedItems()
+			const isCurrent = () => loadSeq === builderLoadSeq
+			try {
+				const res = await pipelinesApi.getPipelineById(id, getClusterUrls(), {
+					rethrowErrors: true,
+					suppressErrorStatuses: [404]
+				})
+				if (res?.success && res.data && isCurrent()) {
+					await syncRefreshedDetail(res.data, { isCurrent, canReplaceItems })
 				}
+			} catch (err: any) {
+				// On other errors keep the current detail; a conflicting update refreshes it too.
+				if (err?.status === 404 && loadSeq === builderLoadSeq) return false
 			}
+			return true
 		}
 
 		async function syncCanvasAfterResourceUpdate(
 			updatedDetail: PipelineDetail,
 			droppedHostIds: string[],
 			droppedSinkIds: string[],
-			forced: boolean
+			forced: boolean,
+			{ isCurrent, canReplaceItems }: SyncChecks
 		) {
 			const previousHostIds = new Set(pipelineDetail.value?.host_ids || [])
 			const removedItemIds = forced
@@ -2189,7 +2261,6 @@ export const usePipelineBuildStore = defineStore(
 				: new Set<string>()
 
 			pipelineDetail.value = updatedDetail
-			syncCanvasTimestampFromDetail(updatedDetail)
 
 			const nextHostIds = updatedDetail.host_ids || []
 			const hostsChanged =
@@ -2197,6 +2268,7 @@ export const usePipelineBuildStore = defineStore(
 				nextHostIds.some((id) => !previousHostIds.has(id))
 			if (hostsChanged) {
 				await fetchPipelineItems()
+				if (!isCurrent()) return
 			}
 
 			const hostNames = resolveHostNames(nextHostIds)
@@ -2214,7 +2286,14 @@ export const usePipelineBuildStore = defineStore(
 
 				if (!forced || droppedHostIds.length === 0) continue
 
-				const backendTotal = await refreshSourceNodeFromBackend(node)
+				// Unsaved items stay, except those of removed hosts, which core would reject.
+				const backendTotal = canReplaceItems()
+					? await refreshSourceNodeFromBackend(
+							node,
+							() => isCurrent() && canReplaceItems()
+						)
+					: null
+				if (!isCurrent()) return
 				const refreshedFromBackend = backendTotal !== null
 				const totalCount = refreshedFromBackend
 					? backendTotal
@@ -2238,6 +2317,33 @@ export const usePipelineBuildStore = defineStore(
 			if (loadingResources.updatingSubset) {
 				return false
 			}
+			const loadSeq = builderLoadSeq
+			const isCurrent = () => loadSeq === builderLoadSeq
+
+			// An update during a refresh would make one of them work with outdated hosts or sinks.
+			if (activeRefresh) {
+				const getIds = () =>
+					(kind === 'hosts'
+						? pipelineDetail.value?.host_ids
+						: pipelineDetail.value?.sink_ids) || []
+				const idsBefore = new Set(getIds())
+				loadingResources.updatingSubset = true
+				await activeRefresh
+				if (!isCurrent()) return false
+				loadingResources.updatingSubset = false
+
+				// The selection is based on the old list, so sending it would undo the other change.
+				const idsAfter = new Set(getIds())
+				if (
+					idsAfter.size !== idsBefore.size ||
+					[...idsAfter].some((id) => !idsBefore.has(id))
+				) {
+					subsetConfirmation.value.isOpen = false
+					selectorError.value = `The pipeline ${kind} were changed by another user. Review your selection and try again.`
+					return false
+				}
+			}
+
 			if (!pipelineId.value || !pipelineDetail.value) {
 				selectorError.value = 'Pipeline details are not loaded yet.'
 				return false
@@ -2285,6 +2391,7 @@ export const usePipelineBuildStore = defineStore(
 				}
 			}
 
+			const checks = { isCurrent, canReplaceItems: trackUnsavedItems() }
 			loadingResources.updatingSubset = true
 			selectorError.value = null
 			const cUrls = clusterUrl.value ? [clusterUrl.value] : undefined
@@ -2311,6 +2418,7 @@ export const usePipelineBuildStore = defineStore(
 					cUrls,
 					force ? undefined : { suppressErrorStatuses: [409] }
 				)
+				if (!isCurrent()) return false
 				if (!res?.success || !res.data) {
 					selectorError.value = 'Failed to update pipeline resources.'
 					return false
@@ -2320,8 +2428,10 @@ export const usePipelineBuildStore = defineStore(
 					res.data,
 					kind === 'hosts' ? droppedIds : [],
 					kind === 'sinks' ? droppedIds : [],
-					force
+					force,
+					checks
 				)
+				if (!isCurrent()) return false
 
 				subsetConfirmation.value.isOpen = false
 				if (kind === 'hosts') {
@@ -2331,6 +2441,7 @@ export const usePipelineBuildStore = defineStore(
 				}
 				return true
 			} catch (err: any) {
+				if (!isCurrent()) return false
 				const errPayload = err?.data?.error
 				if (err?.status === 409 && errPayload?.data && !force) {
 					const itemCount = Number(errPayload.data.item_count || 0)
@@ -2355,20 +2466,20 @@ export const usePipelineBuildStore = defineStore(
 							pipelineId.value,
 							cUrls
 						)
-						if (refreshed?.success && refreshed.data) {
-							pipelineDetail.value = refreshed.data
-							syncCanvasTimestampFromDetail(refreshed.data)
+						if (refreshed?.success && refreshed.data && isCurrent()) {
+							await syncRefreshedDetail(refreshed.data, checks)
 						}
 					} catch {
 						// Keep existing pipelineDetail if refresh fails
 					}
+					if (!isCurrent()) return false
 				}
 
 				selectorError.value =
 					errPayload?.detail || err?.message || 'Failed to update pipeline resources.'
 				return false
 			} finally {
-				loadingResources.updatingSubset = false
+				if (isCurrent()) loadingResources.updatingSubset = false
 			}
 		}
 
@@ -2460,6 +2571,7 @@ export const usePipelineBuildStore = defineStore(
 			openCreateProcessorFormModal,
 			openEditProcessorFormModal,
 			loadBuilder,
+			refreshPipelineDetail,
 			markDirty,
 			fetchPipelineItems,
 			addSourceNode,

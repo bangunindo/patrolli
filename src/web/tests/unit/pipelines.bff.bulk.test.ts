@@ -179,24 +179,31 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 		vi.mocked(h3.readBody).mockResolvedValueOnce({
 			items: [
 				{ pipeline_id: 'pipe-1', cluster_url: '/alpha' },
-				{ pipeline_id: 'pipe-2', cluster_url: '/alpha' }
+				{ pipeline_id: 'pipe-2', cluster_url: '/alpha' },
+				{ pipeline_id: 'already-gone', cluster_url: '/alpha' }
 			]
 		})
 		vi.mocked(clusterService.forwardToCluster).mockImplementation(async (_cluster, path) => {
 			if (path === '/api/v1/pipelines/pipe-1') {
 				return { status: 200, data: { success: true } } as any
 			}
+			if (path === '/api/v1/pipelines/already-gone') {
+				return { status: 404, data: { error: { detail: 'Pipeline not found' } } } as any
+			}
 			return {
-				status: 404,
-				data: { error: { detail: 'Pipeline not found' } }
+				status: 403,
+				data: { error: { detail: 'Forbidden' } }
 			} as any
 		})
 
 		const res = await pipelinesBulkDeleteHandler(event)
 		expect(res.success).toBe(true)
-		expect(res.data?.succeeded).toEqual([{ pipeline_id: 'pipe-1', cluster_url: '/alpha' }])
+		expect(res.data?.succeeded).toEqual([
+			{ pipeline_id: 'pipe-1', cluster_url: '/alpha' },
+			{ pipeline_id: 'already-gone', cluster_url: '/alpha' }
+		])
 		expect(res.data?.failed).toEqual([
-			{ pipeline_id: 'pipe-2', cluster_url: '/alpha', error: 'Pipeline not found' }
+			{ pipeline_id: 'pipe-2', cluster_url: '/alpha', error: 'Forbidden' }
 		])
 	})
 })

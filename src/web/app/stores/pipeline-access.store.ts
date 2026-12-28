@@ -36,10 +36,14 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 	const errorUserId = ref<string | null>(null)
 	/** True once a write succeeded since the pipeline was opened. */
 	const hasChanges = ref(false)
+	/** True when core no longer shows the pipeline to the caller. */
+	const accessLost = ref(false)
 	const loading = reactive({ fetch: false, mutate: false })
 
 	// Ignores responses for a pipeline that is no longer open.
 	let requestToken = 0
+	// Only a successful lookup, so a failed one is tried again on the next reload.
+	let knownOwner: IPipelineAccessUser | null = null
 
 	const owner = computed(() => access.value?.owner ?? null)
 	const members = computed(() => access.value?.members ?? [])
@@ -55,6 +59,7 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 
 	function reset() {
 		requestToken++
+		knownOwner = null
 		pipelineId.value = null
 		clusterUrl.value = undefined
 		access.value = null
@@ -62,6 +67,7 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		error.value = null
 		errorUserId.value = null
 		hasChanges.value = false
+		accessLost.value = false
 		loading.fetch = false
 		loading.mutate = false
 	}
@@ -74,10 +80,14 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 
 	async function loadOwner(ownerId?: string | null): Promise<IPipelineAccessUser | null> {
 		if (!ownerId) return null
-		if (owner.value?.user_id === ownerId) return owner.value
+		if (knownOwner?.user_id === ownerId) return knownOwner
+		const token = requestToken
 		try {
 			const res = await usersApi.getUserById(ownerId, clusterURLs(), REQUEST_CONFIG)
-			if (res?.data) return res.data
+			if (res?.data) {
+				if (token === requestToken) knownOwner = res.data
+				return res.data
+			}
 		} catch {
 			// The member list is still useful without the owner's name.
 		}
@@ -105,9 +115,12 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 			const data = await loadAccess(pipelineId.value)
 			if (token !== requestToken) return false
 			applyAccess(data)
+			accessLost.value = false
 			return true
-		} catch (err) {
+		} catch (err: any) {
 			if (token === requestToken) {
+				// Other errors do not tell whether the caller still has access.
+				if (err?.status === 404) accessLost.value = true
 				// Do not keep showing a member list that may be outdated.
 				access.value = null
 				error.value = extractErrorMessage(err, 'Failed to load pipeline access')
@@ -127,7 +140,7 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 
 	async function mutate(
 		fallback: string,
-		payload: PatchPipelineInvitationsRequest
+		request: (id: string) => Promise<void>
 	): Promise<boolean> {
 		if (!pipelineId.value) return false
 		const token = requestToken
@@ -135,12 +148,7 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		error.value = null
 		errorUserId.value = null
 		try {
-			await pipelinesApi.patchPipelineInvitations(
-				pipelineId.value,
-				payload,
-				clusterURLs(),
-				REQUEST_CONFIG
-			)
+			await request(pipelineId.value)
 			if (token === requestToken) {
 				hasChanges.value = true
 				await fetchAccess()
@@ -159,20 +167,37 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		}
 	}
 
+	function patchInvitations(fallback: string, payload: PatchPipelineInvitationsRequest) {
+		return mutate(fallback, (id) =>
+			pipelinesApi.patchPipelineInvitations(id, payload, clusterURLs(), REQUEST_CONFIG)
+		)
+	}
+
 	function inviteMembers(userIds: string[], role: PipelineMemberRole) {
-		return mutate('Failed to invite users', {
+		return patchInvitations('Failed to invite users', {
 			add: userIds.map((user_id) => ({ user_id, role }))
 		})
 	}
 
 	function updateMemberRoles(userIds: string[], role: PipelineMemberRole) {
-		return mutate('Failed to update roles', {
+		return patchInvitations('Failed to update roles', {
 			update: userIds.map((user_id) => ({ user_id, role }))
 		})
 	}
 
 	function removeMembers(userIds: string[]) {
-		return mutate('Failed to remove users', { remove: userIds })
+		return patchInvitations('Failed to remove users', { remove: userIds })
+	}
+
+	function transferOwnership(userId: string) {
+		return mutate('Failed to transfer ownership', (id) =>
+			pipelinesApi.transferPipelineOwnership(
+				id,
+				{ owner_user_id: userId },
+				clusterURLs(),
+				REQUEST_CONFIG
+			)
+		)
 	}
 
 	function setSelected(ids: string[]) {
@@ -201,6 +226,7 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		error,
 		errorUserId,
 		hasChanges,
+		accessLost,
 		loading,
 		owner,
 		members,
@@ -214,6 +240,7 @@ export const usePipelineAccessStore = defineStore('pipelineAccess', () => {
 		inviteMembers,
 		updateMemberRoles,
 		removeMembers,
+		transferOwnership,
 		setSelected,
 		toggleSelected,
 		clearSelection

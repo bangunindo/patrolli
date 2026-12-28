@@ -23,6 +23,7 @@ const store = usePipelineBuildStore()
 const { confirm, closeConfirm } = useConfirm()
 
 let subsetConfirmActive = false
+let unmounted = false
 
 watch(
 	() => store.subsetConfirmation.isOpen,
@@ -51,6 +52,7 @@ watch(
 )
 
 onUnmounted(() => {
+	unmounted = true
 	if (subsetConfirmActive) {
 		subsetConfirmActive = false
 		closeConfirm()
@@ -93,6 +95,15 @@ const selectedHostIds = computed(() => store.pipelineDetail?.host_ids || [])
 const selectedSinkIds = computed(() => store.pipelineDetail?.sink_ids || [])
 
 const accessModalOpen = ref(false)
+
+async function onAccessModalClosed(hasChanges: boolean, accessLost: boolean) {
+	if (accessLost && (hasChanges || !store.isDirty)) {
+		goBack()
+	} else if (hasChanges) {
+		const visible = await store.refreshPipelineDetail()
+		if (!visible && !unmounted) goBack()
+	}
+}
 
 function goBack() {
 	router.push('/pipeline')
@@ -210,6 +221,8 @@ function goBack() {
 		:pipeline-id="store.pipelineId"
 		:pipeline-name="store.pipelineDetail?.name"
 		:cluster-url="store.clusterUrl ?? undefined"
+		:has-unsaved-changes="store.isDirty"
+		@closed="onAccessModalClosed"
 	/>
 
 	<HostSelectorPopover
