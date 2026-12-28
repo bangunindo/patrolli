@@ -1210,6 +1210,21 @@ export const Clickhouse = zod.object({
 export type Clickhouse = zod.input<typeof Clickhouse>
 export type ClickhouseOutput = zod.output<typeof Clickhouse>
 
+export const ValueType = zod.enum(['bool', 'double', 'integer', 'string', 'ip'])
+
+export type ValueType = zod.input<typeof ValueType>
+
+export const ColumnSpec = zod.object({
+	name: zod.string(),
+	value_type: ValueType.optional()
+})
+
+export type ColumnSpec = zod.input<typeof ColumnSpec>
+
+export const Compression = zod.enum(['none', 'gzip', 'zstd', 'lz4'])
+
+export type Compression = zod.input<typeof Compression>
+
 export const SnmpV1 = zod.object({
 	address: zod.string(),
 	community: zod.string()
@@ -3105,6 +3120,13 @@ export const CreateUserResponse = UserResponse
 export type CreateUserResponse = zod.input<typeof CreateUserResponse>
 export type CreateUserResponseOutput = zod.output<typeof CreateUserResponse>
 
+export const HashMapStringValueType = zod.record(
+	zod.string(),
+	zod.enum(['bool', 'double', 'integer', 'string', 'ip'])
+)
+
+export type HashMapStringValueType = zod.input<typeof HashMapStringValueType>
+
 export const ItemsToProcessorEdgeKey = zod.object({
 	processor_id: zod.uuid()
 })
@@ -3856,6 +3878,33 @@ export const ItemsStatsResponse = zod.object({
 export type ItemsStatsResponse = zod.input<typeof ItemsStatsResponse>
 export type ItemsStatsResponseOutput = zod.output<typeof ItemsStatsResponse>
 
+export const Key = zod.union([
+	zod.object({
+		key_columns: zod.array(zod.string()),
+		type: zod.enum(['hash'])
+	}),
+	zod
+		.object({
+			partition_columns: zod
+				.array(zod.string())
+				.optional()
+				.describe(
+					'columns that split the table into independent prefix sets (a VRF, a BGP\npeer); a probe must name one'
+				),
+			prefix_column: zod
+				.string()
+				.describe(
+					'the column holding the prefix as CIDR text (`10.1.0.0\/16`,\n`2001:db8::\/32`); a bare address is a host route. A prefix with host\nbits set (`10.0.0.1\/8`) is rejected. Consumed by the index, not stored\nas a value column.'
+				),
+			type: zod.enum(['prefix'])
+		})
+		.describe(
+			'A longest-prefix-match key: a probe address finds the narrowest stored\nprefix containing it.'
+		)
+])
+
+export type Key = zod.input<typeof Key>
+
 export const itemSchemaAdmStatusDefault = 1
 
 export const ItemSchema = zod.object({
@@ -4363,6 +4412,137 @@ export const ListListenerResponse = zod.object({
 export type ListListenerResponse = zod.input<typeof ListListenerResponse>
 export type ListListenerResponseOutput = zod.output<typeof ListListenerResponse>
 
+export const lookupTableFileFormatDelimiterDefault = `,`
+
+export const lookupTableFileFormatEscapeDefault = null
+
+export const lookupTableFileFormatHasHeadersDefault = null
+
+export const lookupTableFileFormatHeadersDefault = []
+
+export const lookupTableFileFormatNullValuesDefault = [``]
+
+export const lookupTableFileFormatQuoteDefault = `"`
+
+export const lookupTableFileFormatTypeCastDefault = {}
+
+export const LookupTableFileFormat = zod.object({
+	delimiter: zod.string().default(lookupTableFileFormatDelimiterDefault),
+	escape: zod
+		.string()
+		.nullish()
+		.default(lookupTableFileFormatEscapeDefault)
+		.describe(
+			'escape character inside quoted fields, for dumps that write `\\\"` rather\nthan the RFC 4180 `\"\"`. Doubling stays understood either way, so this\nonly adds an alternative; unset means doubling is the only escape.'
+		),
+	has_headers: zod
+		.boolean()
+		.nullish()
+		.default(lookupTableFileFormatHasHeadersDefault)
+		.describe(
+			"whether the source files carry a header row to skip.\n\n`Option`, and required whenever `headers` is set: that overrides the\ncolumn \*names\* and says nothing about a header line, so defaulting to\n`false` silently fed the header row in as data. The `csv` crate's own\ndefault is the opposite, so neither guess is the obvious one."
+		),
+	headers: zod
+		.array(zod.string())
+		.default(lookupTableFileFormatHeadersDefault)
+		.describe(
+			'overrides the header row when set, and is required when `has_headers` is\nfalse'
+		),
+	null_values: zod
+		.array(zod.string())
+		.default(lookupTableFileFormatNullValuesDefault)
+		.describe(
+			'field values read as null rather than as data. Defaults to `[\"\"]`, so an\nempty field is null; set it to `[]` to make an empty field an empty\nstring, or list sentinels such as `[\"\", \"\\\\N\"]` for a MySQL-style dump.'
+		),
+	quote: zod.string().default(lookupTableFileFormatQuoteDefault),
+	type: zod.enum(['csv']),
+	type_cast: HashMapStringValueType.default(lookupTableFileFormatTypeCastDefault)
+})
+
+export type LookupTableFileFormat = zod.input<typeof LookupTableFileFormat>
+
+export const Location = zod.object({
+	type: zod.enum(['file_system'])
+})
+
+export type Location = zod.input<typeof Location>
+
+export const sourceOneReloadIntervalMin = 0
+
+export const sourceTwoMaxRowsMin = 0
+
+export const sourceTwoTtlMin = 0
+
+export const sourceThreeMaxRowsMin = 0
+
+export const Source = zod.union([
+	zod.object({
+		compression: Compression.optional(),
+		format: LookupTableFileFormat,
+		location: Location.optional(),
+		paths: zod
+			.array(zod.string())
+			.describe('files are concatenated, they should have the same schema'),
+		reload_interval: zod
+			.int()
+			.min(sourceOneReloadIntervalMin)
+			.optional()
+			.describe(
+				"how often the source files are checked for changes. the table is only\nrebuilt when a file's modification time or size actually changed."
+			),
+		type: zod.enum(['file'])
+	}),
+	zod
+		.object({
+			columns: zod.array(ColumnSpec),
+			max_rows: zod
+				.int()
+				.min(sourceTwoMaxRowsMin)
+				.optional()
+				.describe(
+					'hard cap on stored rows. once reached, writes that would introduce a new\nrow are rejected; existing rows can still be updated.'
+				),
+			ttl: zod
+				.int()
+				.min(sourceTwoTtlMin)
+				.optional()
+				.describe('rows untouched for this long are dropped. zero disables expiry.'),
+			type: zod.enum(['processor'])
+		})
+		.describe(
+			'A table fed by the pipeline. It has no file to infer a schema from, so the\ncolumns are declared up front.'
+		),
+	zod
+		.object({
+			listener: zod.uuid().describe('the listener that writes this table'),
+			max_rows: zod
+				.int()
+				.min(sourceThreeMaxRowsMin)
+				.optional()
+				.describe(
+					'hard cap on stored routes, across every router and VRF. once reached,\nnew prefixes are rejected; known ones are still updated.'
+				),
+			type: zod.enum(['bgp'])
+		})
+		.describe(
+			"A route table written by one BGP\/BMP listener.\n\nThe columns and the key are fixed ([`bgp::COLUMNS`], [`Bgp::key`]): the\nlistener is the only writer, and it knows one row shape. Which routes it\nkeeps (VRFs, RIB views) is the listener's config, not the table's."
+		)
+])
+
+export type Source = zod.input<typeof Source>
+
+export const LookupTableResponse = zod.object({
+	adm_status: zod.int(),
+	key: Key,
+	labels: zod.unknown().optional(),
+	last_updated: zod.iso.datetime({ offset: true }),
+	lookup_table_id: zod.uuid(),
+	name: zod.string(),
+	source: Source
+})
+
+export type LookupTableResponse = zod.input<typeof LookupTableResponse>
+
 export const NodeMetadata = zod.object({
 	advertise_address: zod.string()
 })
@@ -4555,6 +4735,23 @@ export const LogoutResponse = zod.object({
 
 export type LogoutResponse = zod.input<typeof LogoutResponse>
 export type LogoutResponseOutput = zod.output<typeof LogoutResponse>
+
+export const LookupTableRequest = zod.object({
+	adm_status: zod.int(),
+	key: zod
+		.union([
+			Key.describe(
+				'Required for file and processor sources. BGP uses its fixed key when omitted.'
+			),
+			zod.null()
+		])
+		.optional(),
+	labels: zod.unknown().optional(),
+	name: zod.string(),
+	source: Source
+})
+
+export type LookupTableRequest = zod.input<typeof LookupTableRequest>
 
 export const NodeKind = zod.enum(['host', 'items', 'listener', 'endpoint', 'processor', 'sink'])
 
@@ -5323,6 +5520,27 @@ export type ResponseDataListListenerResponseOutput = zod.output<
 	typeof ResponseDataListListenerResponse
 >
 
+export const responseDataListLookupTablesResponseDataTotalMin = 0
+
+export const responseDataListLookupTablesResponseStatusCodeMin = 0
+
+export const ResponseDataListLookupTablesResponse = zod
+	.object({
+		data: zod
+			.object({
+				lookup_tables: zod.array(LookupTableResponse),
+				total: zod.int().min(responseDataListLookupTablesResponseDataTotalMin)
+			})
+			.optional(),
+		status_code: zod.int().min(responseDataListLookupTablesResponseStatusCodeMin),
+		success: zod.boolean()
+	})
+	.describe('Successful response')
+
+export type ResponseDataListLookupTablesResponse = zod.input<
+	typeof ResponseDataListLookupTablesResponse
+>
+
 export const responseDataListNodesResponseStatusCodeMin = 0
 
 export const ResponseDataListNodesResponse = zod
@@ -5462,6 +5680,28 @@ export const ResponseDataLogoutResponse = zod
 
 export type ResponseDataLogoutResponse = zod.input<typeof ResponseDataLogoutResponse>
 export type ResponseDataLogoutResponseOutput = zod.output<typeof ResponseDataLogoutResponse>
+
+export const responseDataLookupTableResponseStatusCodeMin = 0
+
+export const ResponseDataLookupTableResponse = zod
+	.object({
+		data: zod
+			.object({
+				adm_status: zod.int(),
+				key: Key,
+				labels: zod.unknown().optional(),
+				last_updated: zod.iso.datetime({ offset: true }),
+				lookup_table_id: zod.uuid(),
+				name: zod.string(),
+				source: Source
+			})
+			.optional(),
+		status_code: zod.int().min(responseDataLookupTableResponseStatusCodeMin),
+		success: zod.boolean()
+	})
+	.describe('Successful response')
+
+export type ResponseDataLookupTableResponse = zod.input<typeof ResponseDataLookupTableResponse>
 
 export const responseDataPipelineDetailStatusCodeMin = 0
 
