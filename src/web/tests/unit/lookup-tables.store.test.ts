@@ -6,7 +6,7 @@ import { httpService } from '@/app/services/http.service'
 import { useLookupTableStore } from '@/stores/lookup-tables.store'
 import { FormMode } from '@@/shared/types/app.type'
 import {
-	LookupTableFormSchema,
+	getLookupTableFormSchema,
 	type ILookupTable,
 	type ILookupTableForm
 } from '@@/shared/types/lookup-table.type'
@@ -260,25 +260,74 @@ describe('Lookup Tables Store', () => {
 	})
 })
 
-describe('LookupTableFormSchema', () => {
-	it('requires a key for processor sources', () => {
-		const result = LookupTableFormSchema.safeParse({ ...form, key: undefined })
-
-		expect(result.success).toBe(false)
-		expect(result.error?.issues.map((issue) => issue.path)).toEqual([['key']])
+describe('getLookupTableFormSchema', () => {
+	const issuesOf = (value: any) => {
+		const result = getLookupTableFormSchema(value.source.type).safeParse(value)
+		return result.error?.issues.map((issue) => issue.path.join('.')) ?? []
+	}
+	const csv = (format: Record<string, unknown>) => ({
+		type: 'file',
+		paths: ['/data/a.csv'],
+		format: { type: 'csv', has_headers: true, ...format }
+	})
+	const processor = (...columns: [string, string][]) => ({
+		type: 'processor',
+		columns: columns.map(([name, value_type]) => ({ name, value_type }))
+	})
+	const hash = (...key_columns: string[]) => ({ type: 'hash', key_columns })
+	const prefix = (prefix_column: string, ...partition_columns: string[]) => ({
+		type: 'prefix',
+		prefix_column,
+		partition_columns
 	})
 
-	it('allows a BGP source without a key', () => {
-		const result = LookupTableFormSchema.safeParse({
-			name: 'Routes',
-			adm_status: 1,
-			source: { type: 'bgp', listener: '0199a0e1-dead-7eef-8afe-000000000000' }
-		})
-
-		expect(result.success).toBe(true)
+	it('accepts valid processor, file and BGP tables', () => {
+		expect(issuesOf(form)).toEqual([])
+		expect(issuesOf({ ...form, source: csv({}), key: hash('any') })).toEqual([])
+		expect(
+			issuesOf({
+				name: 'Routes',
+				adm_status: 1,
+				source: { type: 'bgp', listener: '0199a0e1-dead-7eef-8afe-000000000000' }
+			})
+		).toEqual([])
 	})
 
-	it('rejects an empty name', () => {
-		expect(LookupTableFormSchema.safeParse({ ...form, name: '' }).success).toBe(false)
+	it.each([
+		['blank name', { name: '  ' }, 'name'],
+		['missing key', { key: undefined }, 'key'],
+		['no columns', { source: processor(), key: hash('ip') }, 'source.columns'],
+		[
+			'duplicate columns',
+			{ source: processor(['ip', 'ip'], ['ip', 'string']) },
+			'source.columns'
+		],
+		['no key columns', { key: hash() }, 'key.key_columns'],
+		['unknown key column', { key: hash('nope') }, 'key.key_columns'],
+		[
+			'double key column',
+			{ source: processor(['load', 'double']), key: hash('load') },
+			'key.key_columns'
+		],
+		['non-string prefix column', { key: prefix('ip') }, 'key.prefix_column'],
+		[
+			'prefix column as partition',
+			{ source: processor(['net', 'string'], ['x', 'ip']), key: prefix('net', 'net') },
+			'key.partition_columns'
+		],
+		[
+			'prefix as the only column',
+			{ source: processor(['net', 'string']), key: prefix('net') },
+			'key.prefix_column'
+		],
+		['no paths', { source: { ...csv({}), paths: [] } }, 'source.paths'],
+		[
+			'no header row or names',
+			{ source: csv({ has_headers: false }) },
+			'source.format.headers'
+		],
+		['key outside CSV headers', { source: csv({ headers: ['site'] }) }, 'key.key_columns']
+	])('rejects %s', (_name, overrides, path) => {
+		expect(issuesOf({ ...form, ...overrides })).toContain(path)
 	})
 })

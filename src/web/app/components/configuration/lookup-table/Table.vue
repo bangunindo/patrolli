@@ -16,10 +16,12 @@ import AppModalBulkStatus from '@/components/app/AppModalBulkStatus.vue'
 import AppTable from '@/components/app/AppTable.vue'
 import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalDetail from '@/components/configuration/lookup-table/ModalDetail.vue'
+import ModalLookupTableForm from '@/components/configuration/lookup-table/ModalForm.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useLookupTableStore } from '@/stores/lookup-tables.store'
+import { FormMode } from '@@/shared/types/app.type'
 import type { ILookupTable } from '@@/shared/types/lookup-table.type'
 import { watchDebounced } from '@vueuse/core'
 
@@ -338,6 +340,32 @@ lookupTableStore.$onAction((context) => {
 								<UiIcon name="eye-outline" size="16px" />
 								<span>View Detail</span>
 							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="cursor-pointer gap-2"
+								@click="
+									lookupTableStore.toggleLookupTableModalForm(
+										true,
+										FormMode.UPDATE,
+										prop.data
+									)
+								"
+							>
+								<UiIcon name="pencil-outline" size="16px" />
+								<span>Edit Lookup Table</span>
+							</UiDropdownMenuItem>
+							<UiDropdownMenuItem
+								class="cursor-pointer gap-2"
+								@click="
+									lookupTableStore.toggleLookupTableModalForm(
+										true,
+										FormMode.CLONE,
+										prop.data
+									)
+								"
+							>
+								<UiIcon name="content-copy" size="16px" />
+								<span>Clone Lookup Table</span>
+							</UiDropdownMenuItem>
 							<UiDropdownMenuSeparator />
 							<UiDropdownMenuItem
 								class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
@@ -352,6 +380,8 @@ lookupTableStore.$onAction((context) => {
 			</template>
 		</AppTable>
 	</div>
+
+	<ModalLookupTableForm v-if="lookupTableStore.lookupTableModalShow" />
 
 	<ModalDetail
 		v-if="showModalDetail"

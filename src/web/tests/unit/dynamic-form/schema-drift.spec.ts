@@ -20,6 +20,8 @@ import { sinkHints } from '@/app/services/forms/ui-hints/sink.hints'
 import { hostHints } from '@/app/services/forms/ui-hints/host.hints'
 import { processorHints } from '@/app/services/forms/ui-hints/processor.hints'
 import { itemHints } from '@/app/services/forms/ui-hints/item.hints'
+import { lookupTableHints } from '@/app/services/forms/ui-hints/lookup-table.hints'
+import { getLookupTableFormSchema } from '@@/shared/types/lookup-table.type'
 
 import { z } from 'zod'
 
@@ -32,6 +34,7 @@ describe('Automated CI Schema Drift Verification', () => {
 		{ name: 'Endpoint', schema: CreateEndpointRequest, hints: endpointHints },
 		{ name: 'Host', schema: CreateHostRequest, hints: hostHints },
 		{ name: 'Listener', schema: CreateListenerRequest, hints: listenerHints },
+		{ name: 'Lookup Table', schema: getLookupTableFormSchema(), hints: lookupTableHints },
 		{ name: 'Processor', schema: CreateProcessorRequest, hints: processorHints },
 		{ name: 'Sink', schema: CreateSinkRequest, hints: sinkHints },
 		{ name: 'Host Item', schema: CreateHostItemRequest, hints: itemHints },

@@ -40,6 +40,7 @@ import { formatClusterOptions } from '@/app/api/clusters.api'
 import { useAppStore } from '@/stores/app.store'
 import { useLookupTableStore } from '@/stores/lookup-tables.store'
 import appConstant from '@@/shared/constants/app.constant'
+import { FormMode } from '@@/shared/types/app.type'
 import type { ILookupTable } from '@@/shared/types/lookup-table.type'
 
 const cluster1 = '/patrolli-cluster-01'
@@ -84,6 +85,7 @@ const stubs = {
 	AppTableLabels: true,
 	AppBulkActionBar: true,
 	AppModalBulkStatus: true,
+	ModalLookupTableForm: { template: '<div class="modal-form-stub" />' },
 	ModalDetail: {
 		name: 'ModalDetail',
 		props: ['showModal', 'lookupTable'],
@@ -234,6 +236,21 @@ describe('Lookup Tables list', () => {
 		wrapper.findComponent({ name: 'ModalDetail' }).vm.$emit('dismiss')
 		await flushPromises()
 		expect(wrapper.find('.modal-detail-stub').exists()).toBe(false)
+	})
+
+	it.each([
+		['Edit Lookup Table', FormMode.UPDATE],
+		['Clone Lookup Table', FormMode.CLONE]
+	])('opens the form from the %s menu', async (label, mode) => {
+		const wrapper = await mountTable()
+		expect(wrapper.find('.modal-form-stub').exists()).toBe(false)
+
+		await clickMenu(wrapper, label)
+
+		const store = useLookupTableStore()
+		expect(wrapper.find('.modal-form-stub').exists()).toBe(true)
+		expect(store.lookupTableFormMode).toBe(mode)
+		expect(store.currentLookupTable?.lookup_table_id).toBe('lt-1')
 	})
 
 	it('asks to be dismissed when the detail dialog is closed', async () => {

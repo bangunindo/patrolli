@@ -24,7 +24,14 @@ onUnmounted(() => {
 
 <template>
 	<AppLayoutPageContainer>
-		<AppLayoutPageHeader title="Lookup Tables" />
+		<AppLayoutPageHeader title="Lookup Tables">
+			<template #actions>
+				<UiButton @click="lookupTableStore.toggleLookupTableModalForm(true)">
+					<UiIcon name="plus" size="16px" />
+					<span>Create Lookup Table</span>
+				</UiButton>
+			</template>
+		</AppLayoutPageHeader>
 
 		<LookupTableTable />
 	</AppLayoutPageContainer>
