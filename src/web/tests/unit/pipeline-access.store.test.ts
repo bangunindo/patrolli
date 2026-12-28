@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import pipelinesApi from '@/app/api/pipelines.api'
 import usersApi from '@/app/api/users.api'
+import { useAuthStore } from '@/stores/auth.store'
 import { usePipelineAccessStore } from '@/stores/pipeline-access.store'
 
 type Member = [string, 'editor' | 'viewer']
@@ -32,6 +33,7 @@ describe('pipeline access store', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())
 		vi.restoreAllMocks()
+		useAuthStore().user = { sub: 'owner', username: 'owner' }
 		vi.spyOn(pipelinesApi, 'getPipelineById').mockResolvedValue(ok({ owner_user_id: 'owner' }))
 		vi.spyOn(usersApi, 'getUserById').mockResolvedValue(
 			ok({ user_id: 'owner', username: 'owner-name' })

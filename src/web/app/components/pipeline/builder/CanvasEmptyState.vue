@@ -97,12 +97,15 @@ function handleCreate() {
 
 		<!-- Description Guide -->
 		<p class="text-sm text-slate-500 dark:text-slate-400 max-w-[280px] leading-relaxed mb-6">
-			Build your pipeline by adding a source<br />
-			and connect the nodes.
+			<template v-if="store.permissions.canEdit">
+				Build your pipeline by adding a source<br />
+				and connect the nodes.
+			</template>
+			<template v-else>This pipeline has no nodes yet.</template>
 		</p>
 
 		<!-- Action Button matching Figma #509:59779 -->
-		<UiButton class="px-6 gap-2" @click="handleCreate">
+		<UiButton v-if="store.permissions.canEdit" class="px-6 gap-2" @click="handleCreate">
 			<UiIcon name="plus" size="16px" />
 			<span>Create</span>
 		</UiButton>

@@ -10,6 +10,13 @@ import pipelinesApi from '@/app/api/pipelines.api'
 import hostsApi from '@/app/api/hosts.api'
 import sinksApi from '@/app/api/sinks.api'
 
+beforeEach(() => {
+	vi.spyOn(pipelinesApi, 'getPipelineInvitations').mockResolvedValue({
+		success: true,
+		data: { invitations: [] }
+	} as any)
+})
+
 describe('Pipeline Builder Store & Canvas Integration', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())

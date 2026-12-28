@@ -23,3 +23,14 @@ export interface IPipelineAccess {
 	owner: IPipelineAccessUser | null
 	members: IPipelineMember[]
 }
+
+export interface IPipelinePermissions {
+	canEdit: boolean
+	canOperate: boolean
+	canPreviewDraft: boolean
+	canInvite: boolean
+	canManageInvitations: boolean
+	canManageHostsSinks: boolean
+	canTransfer: boolean
+	canDelete: boolean
+}

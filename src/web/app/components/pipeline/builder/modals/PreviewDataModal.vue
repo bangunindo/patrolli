@@ -196,6 +196,24 @@ function handleWebSocketError(data: any) {
 	stopCapture()
 }
 
+// Core drops the socket without a message when access is revoked or the token expires.
+function handleUnexpectedClose(wasConnected: boolean) {
+	const wasPreviewing = isPooling.value
+	stopCapture()
+	if (wasPreviewing && wasConnected) {
+		appStore.showError(
+			'Preview disconnected',
+			'Your access may have changed or your session expired. Start the preview again to reconnect.'
+		)
+	} else if (wasPreviewing) {
+		appStore.showError(
+			'Preview could not start',
+			'If this processor group is new, save the pipeline first. Otherwise, try again.'
+		)
+	}
+	void store.refreshPermissions()
+}
+
 function resolveClusterBffPrefix(): string {
 	const detailData = store.pipelineDetail as any
 	const graphData = store.canvasGraph as any
@@ -231,6 +249,8 @@ function resolvePreviewWebSocketPath(): string | null {
 }
 
 function sendDraft() {
+	// Core ends the session when a caller without edit access sends a draft.
+	if (!store.permissions.canPreviewDraft) return
 	if (!ws || ws.readyState !== WebSocket.OPEN) return
 	const processors = mapProcessorsForPreviewDraft(effectiveProcessorsForDraft.value)
 	const signature = JSON.stringify(processors)
@@ -384,12 +404,14 @@ function initWebSocket() {
 	isPooling.value = true
 	loading.value = true
 	startTimer()
+	let wasConnected = false
 
 	try {
 		ws = new AppWebSocket(path, { maxRetries: 0 })
 
 		ws.addEventListener('open', () => {
 			if (currentToken !== activeConnectionToken) return
+			wasConnected = true
 			loading.value = true
 			if (hasUnsavedProcessors || isRunSelectedActive.value) {
 				sendDraft()
@@ -411,12 +433,12 @@ function initWebSocket() {
 
 		ws.addEventListener('close', () => {
 			if (currentToken !== activeConnectionToken) return
-			stopCapture()
+			handleUnexpectedClose(wasConnected)
 		})
 
 		ws.addEventListener('error', () => {
 			if (currentToken !== activeConnectionToken) return
-			stopCapture()
+			handleUnexpectedClose(wasConnected)
 		})
 	} catch (err) {
 		if (currentToken === activeConnectionToken) {
@@ -753,6 +775,15 @@ watch(
 		if (nextSignature !== getActiveOrPendingProcessorsSignature()) {
 			sendDraft()
 		}
+	}
+)
+
+watch(
+	() => store.permissions.canPreviewDraft,
+	(allowed) => {
+		if (allowed) return
+		activeSelectedProcessorIds.value = null
+		selectedProcessorIds.value = []
 	}
 )
 
@@ -1307,6 +1338,7 @@ function getStatusBadgeClass(statusType: string) {
 						</div>
 
 						<button
+							v-if="store.permissions.canEdit"
 							type="button"
 							:disabled="isPooling"
 							:title="isPooling ? 'Stop pooling to add a processor' : 'Add Processor'"
@@ -1328,6 +1360,7 @@ function getStatusBadgeClass(statusType: string) {
 						</button>
 
 						<div
+							v-if="store.permissions.canEdit"
 							class="flex items-center justify-between text-xs py-1 min-h-[32px] border-b border-slate-200 dark:border-slate-800"
 						>
 							<div
@@ -1440,7 +1473,7 @@ function getStatusBadgeClass(statusType: string) {
 								:key="proc.processor_id"
 							>
 								<div
-									:draggable="!isPooling"
+									:draggable="!isPooling && store.permissions.canEdit"
 									:class="[
 										'relative w-full p-2.5 rounded-lg border bg-white dark:bg-slate-900 shadow-xs flex items-center justify-between gap-2 transition-all',
 										dragOverIndex === pIdx
@@ -1456,6 +1489,7 @@ function getStatusBadgeClass(statusType: string) {
 								>
 									<div class="flex items-center gap-2 min-w-0">
 										<div
+											v-if="store.permissions.canEdit"
 											:class="
 												isPooling
 													? 'text-slate-300 dark:text-slate-600 cursor-not-allowed'
@@ -1476,6 +1510,7 @@ function getStatusBadgeClass(statusType: string) {
 										</div>
 
 										<div
+											v-if="store.permissions.canEdit"
 											data-testid="preview-processor-checkbox-trigger"
 											:class="
 												isPooling
@@ -1568,6 +1603,7 @@ function getStatusBadgeClass(statusType: string) {
 												class="w-36 z-[60] py-1 text-xs"
 											>
 												<UiDropdownMenuItem
+													v-if="store.permissions.canPreviewDraft"
 													data-testid="preview-processor-run-only"
 													:disabled="proc.status === false"
 													class="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200"
@@ -1575,14 +1611,21 @@ function getStatusBadgeClass(statusType: string) {
 												>
 													Preview Processor
 												</UiDropdownMenuItem>
-												<UiDropdownMenuSeparator />
+												<UiDropdownMenuSeparator
+													v-if="store.permissions.canPreviewDraft"
+												/>
 												<UiDropdownMenuItem
 													class="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200"
 													@select="handleEditProcessor(proc)"
 												>
-													View / Edit
+													{{
+														store.permissions.canEdit
+															? 'View / Edit'
+															: 'View'
+													}}
 												</UiDropdownMenuItem>
 												<UiDropdownMenuItem
+													v-if="store.permissions.canEdit"
 													class="px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200"
 													@select="handleToggleStatus(proc)"
 												>
@@ -1590,8 +1633,11 @@ function getStatusBadgeClass(statusType: string) {
 														proc.status === false ? 'Enable' : 'Disable'
 													}}
 												</UiDropdownMenuItem>
-												<UiDropdownMenuSeparator />
+												<UiDropdownMenuSeparator
+													v-if="store.permissions.canEdit"
+												/>
 												<UiDropdownMenuItem
+													v-if="store.permissions.canEdit"
 													class="px-3 py-1.5 text-xs text-rose-600 focus:text-rose-600 focus:bg-rose-50 dark:focus:bg-rose-950/50"
 													@select="handleDeleteProcessor(proc)"
 												>
