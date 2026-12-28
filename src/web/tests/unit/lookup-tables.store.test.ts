@@ -162,11 +162,10 @@ describe('Lookup Tables Store', () => {
 			expect(httpService.get).not.toHaveBeenCalled()
 		})
 
-		it('treats the empty 204 as deleted and refreshes the list', async () => {
+		it('treats the empty 204 as deleted and drops the row from its own cluster', async () => {
 			const store = useLookupTableStore()
 			vi.mocked(httpService.delete).mockResolvedValueOnce('')
-			vi.mocked(httpService.get).mockResolvedValueOnce(listResponse([]))
-			store.lookupTables = [table('lt-1')]
+			store.lookupTables = [table('lt-1', cluster1), table('lt-1', cluster2)]
 
 			await store.deleteLookupTable('lt-1', [cluster1])
 
@@ -176,7 +175,9 @@ describe('Lookup Tables Store', () => {
 				{ rethrowErrors: true },
 				[cluster1]
 			)
-			expect(store.lookupTables).toEqual([])
+			expect(store.lookupTables.map((t) => t.cluster_url)).toEqual([cluster2])
+			// The table component refetches, because it also clamps the page
+			expect(httpService.get).not.toHaveBeenCalled()
 		})
 
 		it('keeps the row and rethrows when deleting fails', async () => {

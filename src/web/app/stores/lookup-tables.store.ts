@@ -157,7 +157,14 @@ export const useLookupTableStore = defineStore(
 			error.value = null
 			try {
 				await lookupTablesApi.deleteLookupTable(lookupTableId, clusterURLs)
-				await fetchLookupTables(activeClusterURLs)
+				// The same ID may exist on another cluster, so only drop the targeted rows
+				lookupTables.value = lookupTables.value.filter(
+					(t) =>
+						t.lookup_table_id !== lookupTableId ||
+						(!!clusterURLs?.length &&
+							!!t.cluster_url &&
+							!clusterURLs.includes(t.cluster_url))
+				)
 			} catch (err) {
 				error.value = extractApiErrorMessage(err, 'Failed to delete lookup table')
 				throw err
