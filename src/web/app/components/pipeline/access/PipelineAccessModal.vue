@@ -75,6 +75,13 @@ const excludeIds = computed(() => {
 	if (store.owner) ids.add(store.owner.user_id)
 	return ids
 })
+const ownerSubLabel = computed(() => {
+	const owner = store.owner
+	if (!owner) return ''
+	// The store uses the ID as the username when the owner lookup fails.
+	const username = owner.username !== owner.user_id ? `@${owner.username}` : ''
+	return [username, owner.email].filter(Boolean).join(' · ')
+})
 const allSelected = computed<boolean | 'indeterminate'>(() => {
 	if (store.selectedCount === 0) return false
 	return store.selectedCount === store.memberCount ? true : 'indeterminate'
@@ -107,9 +114,19 @@ function plural(count: number, word: string) {
 	return `${count} ${word}${count === 1 ? '' : 's'}`
 }
 
-function notifyResult(ok: boolean, successTitle: string, successMessage: string) {
-	if (ok) appStore.showSuccess(successTitle, successMessage)
-	else appStore.showError('Pipeline Access', store.error || 'Request failed')
+function notifyResult(
+	ok: boolean,
+	users: IPipelineAccessUser[],
+	successTitle: string,
+	successMessage: string
+) {
+	if (ok) {
+		appStore.showSuccess(successTitle, successMessage)
+		return ok
+	}
+	const message = store.error || 'Request failed'
+	const rejected = users.find((u) => u.user_id === store.errorUserId)
+	appStore.showError('Pipeline Access', rejected ? `${userLabel(rejected)}: ${message}` : message)
 	return ok
 }
 
@@ -139,6 +156,7 @@ function onInvite() {
 			)
 			notifyResult(
 				ok,
+				users,
 				'Users Invited',
 				`${plural(users.length, 'user')} invited as ${roleLabel(role)}`
 			)
@@ -151,15 +169,17 @@ function onInvite() {
 async function onChangeRole(member: IPipelineMember, role: PipelineMemberRole) {
 	if (member.role === role) return
 	const ok = await store.updateMemberRoles([member.user_id], role)
-	notifyResult(ok, 'Role Updated', `${userLabel(member)} is now ${roleLabel(role)}`)
+	notifyResult(ok, [member], 'Role Updated', `${userLabel(member)} is now ${roleLabel(role)}`)
 }
 
 async function onBulkChangeRole(role: PipelineMemberRole) {
 	const ids = [...store.selectedIds]
+	const members = store.members.filter((m) => ids.includes(m.user_id))
 	const ok = await store.updateMemberRoles(ids, role)
 	if (
 		notifyResult(
 			ok,
+			members,
 			'Roles Updated',
 			`${plural(ids.length, 'member')} changed to ${roleLabel(role)}`
 		)
@@ -184,7 +204,12 @@ function promptRemove(members: IPipelineMember[]) {
 		cancelText: 'Cancel',
 		onConfirm: async () => {
 			const ok = await store.removeMembers(members.map((m) => m.user_id))
-			notifyResult(ok, 'Members Removed', `${plural(members.length, 'member')} removed`)
+			notifyResult(
+				ok,
+				members,
+				'Members Removed',
+				`${plural(members.length, 'member')} removed`
+			)
 			return ok
 		}
 	})
@@ -379,10 +404,10 @@ function onToggleAll(value: boolean | 'indeterminate') {
 									{{ userLabel(store.owner) }}
 								</span>
 								<span
-									v-if="store.owner.email"
+									v-if="ownerSubLabel"
 									class="text-[10px] text-muted-foreground truncate"
 								>
-									{{ store.owner.email }}
+									{{ ownerSubLabel }}
 								</span>
 							</div>
 							<span class="w-[96px]">
@@ -420,11 +445,8 @@ function onToggleAll(value: boolean | 'indeterminate') {
 								<span class="text-xs font-semibold text-foreground truncate">
 									{{ userLabel(member) }}
 								</span>
-								<span
-									v-if="member.email"
-									class="text-[10px] text-muted-foreground truncate"
-								>
-									{{ member.email }}
+								<span class="text-[10px] text-muted-foreground truncate">
+									@{{ member.username }}
 								</span>
 							</div>
 
@@ -479,9 +501,13 @@ function onToggleAll(value: boolean | 'indeterminate') {
 								size="24px"
 								class="text-muted-foreground"
 							/>
-							<span class="text-xs font-medium text-foreground"
-								>Only the owner has access</span
-							>
+							<span class="text-xs font-medium text-foreground">
+								{{
+									store.owner
+										? 'Only the owner has access'
+										: 'No owner or members'
+								}}
+							</span>
 							<span v-if="store.canManage" class="text-[11px] text-muted-foreground">
 								Search for users above to share this pipeline.
 							</span>

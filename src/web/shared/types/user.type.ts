@@ -8,6 +8,7 @@ import {
 	CreateUserRequest,
 	type ListUserResponseInner,
 	type ResponseDataCreateUserResponse,
+	type ResponseDataGetUserResponse,
 	type ResponseDataListUserResponse,
 	type ResponseDataTupleUnit,
 	type ResponseDataUpdateUserResponse,
@@ -33,6 +34,7 @@ export type {
 	UpdateUserRequest,
 	ListUserResponseInner,
 	ResponseDataCreateUserResponse,
+	ResponseDataGetUserResponse,
 	ResponseDataListUserResponse,
 	ResponseDataTupleUnit,
 	ResponseDataUpdateUserResponse

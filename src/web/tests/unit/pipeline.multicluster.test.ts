@@ -11,6 +11,7 @@ import { usePipelineStore } from '@/stores/pipelines.store'
 import { useAppStore } from '@/stores/app.store'
 import FormContent from '@/components/pipeline/form/FormContent.vue'
 import pipelinesApi from '@/app/api/pipelines.api'
+import { httpService } from '@/app/services/http.service'
 import hostsApi from '@/app/api/hosts.api'
 import sinksApi from '@/app/api/sinks.api'
 import appHelper from '@/app/helpers/app.helper'
@@ -125,7 +126,6 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		const store = usePipelineStore()
 		expect(store.form.cluster_url).toBe('http://c1.test:8080')
 		expect(store.form.name).toBe('')
-		expect(store.form.visibility).toBe(0)
 		expect(store.form.assignedHosts).toEqual([])
 		expect(store.form.assignedSinks).toEqual([])
 	})
@@ -142,7 +142,6 @@ describe('Pipeline Store & Multicluster Integration', () => {
 						pipeline_id: 'pipe-uuid-1',
 						name: 'Pipeline One',
 						adm_status: 1,
-						visibility: 1,
 						created_at: new Date().toISOString(),
 						last_updated: new Date().toISOString(),
 						cluster_url: 'http://c1.test:8080',
@@ -152,7 +151,6 @@ describe('Pipeline Store & Multicluster Integration', () => {
 						pipeline_id: 'pipe-uuid-2',
 						name: 'Pipeline Two',
 						adm_status: 0,
-						visibility: 0,
 						created_at: new Date().toISOString(),
 						last_updated: new Date().toISOString(),
 						cluster_url: 'http://c1.test:8080',
@@ -171,10 +169,8 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		expect(store.pagination.totalRecords).toBe(2)
 		expect(store.pipelines[0].cluster_name).toBe('Cluster 1')
 		expect(store.pipelines[0].status).toBe('running')
-		expect(store.pipelines[0].visibility).toBe(1)
 		expect(store.pipelines[1].cluster_name).toBe('Cluster 1')
 		expect(store.pipelines[1].status).toBe('stopped')
-		expect(store.pipelines[1].visibility).toBe(0)
 	})
 
 	it('fetches pipelines only for the active cluster when activeClusterURL is set', async () => {
@@ -189,7 +185,6 @@ describe('Pipeline Store & Multicluster Integration', () => {
 						pipeline_id: 'pipe-uuid-2',
 						name: 'Pipeline Two',
 						adm_status: 1,
-						visibility: 1,
 						created_at: new Date().toISOString(),
 						last_updated: new Date().toISOString(),
 						cluster_url: 'http://c2.test:8080',
@@ -356,7 +351,6 @@ describe('Pipeline Store & Multicluster Integration', () => {
 			data: {
 				pipeline_id: 'pipe-2',
 				name: 'Pipe 2',
-				visibility: 1,
 				adm_status: 1,
 				host_ids: ['new-host'],
 				sink_ids: [],
@@ -427,7 +421,6 @@ describe('Pipeline Store & Multicluster Integration', () => {
 			data: {
 				pipeline_id: 'pipe-edit-hydrate',
 				name: 'Pipe Edit Hydrate',
-				visibility: 1,
 				adm_status: 1,
 				host_ids: assignedHostIds,
 				sink_ids: assignedSinkIds,
@@ -584,32 +577,6 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		expect(fetchSpy).toHaveBeenCalled()
 	})
 
-	it('keeps the existing visibility when updating a legacy public pipeline', async () => {
-		const updateSpy = vi.spyOn(pipelinesApi, 'updatePipeline').mockResolvedValue({
-			success: true
-		} as any)
-		vi.spyOn(pipelinesApi, 'getPipelines').mockResolvedValue({
-			success: true,
-			data: { pipelines: [], total: 0 }
-		} as any)
-
-		const store = usePipelineStore()
-		store.pipelineFormMode = FormMode.UPDATE
-		store.currentPipeline = { id: 'legacy-pipe', visibility: 1 } as any
-		store.form.name = 'Legacy'
-		store.form.cluster_url = 'http://c1.test:8080'
-		store.form.visibility = 1
-		store.form.assignedHosts = ['host-1']
-
-		await store.savePipeline()
-
-		expect(updateSpy).toHaveBeenCalledWith(
-			'legacy-pipe',
-			expect.objectContaining({ visibility: 1 }),
-			['http://c1.test:8080']
-		)
-	})
-
 	it('deletes a pipeline using deletePipeline API', async () => {
 		const deleteSpy = vi.spyOn(pipelinesApi, 'deletePipeline').mockResolvedValue({
 			success: true
@@ -635,6 +602,19 @@ describe('Pipeline Store & Multicluster Integration', () => {
 		expect(res).toBe(true)
 		expect(deleteSpy).toHaveBeenCalledWith('pipe-to-delete', ['http://c1.test:8080'])
 		expect(store.pipelines.length).toBe(0)
+		deleteSpy.mockRestore()
+	})
+
+	it('keeps the pipeline listed when core rejects the delete', async () => {
+		vi.spyOn(httpService, 'delete').mockImplementation(async (_path, config) => {
+			if (config?.rethrowErrors) throw { status: 403, message: 'Forbidden' }
+			return undefined
+		})
+		const store = usePipelineStore()
+		store.pipelines = [{ id: 'pipe-1' }] as any
+
+		expect(await store.deletePipeline('pipe-1')).toBe(false)
+		expect(store.pipelines).toHaveLength(1)
 	})
 
 	it('syncs and locks global cluster filter on entering pipeline builder, and preserves pipeline cluster on leaving', async () => {

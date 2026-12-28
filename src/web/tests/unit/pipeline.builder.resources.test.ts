@@ -38,7 +38,6 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 		store.pipelineDetail = {
 			pipeline_id: 'pipe-1',
 			name: 'Telemetry Pipeline',
-			visibility: 1,
 			adm_status: 1,
 			created_at: '2026-11-01T00:00:00Z',
 			last_updated: '2026-11-01T00:00:00Z',

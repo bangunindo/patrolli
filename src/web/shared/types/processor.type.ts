@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type {
-	CreateProcessorBody,
-	ListProcessorsQueryParams
+	ListProcessorsQueryParams,
+	UpdateProcessorBody
 } from '@@/shared/generated/processors.type'
 import {
 	ListProcessorResponseInner,
@@ -71,7 +71,7 @@ export interface IProcessor<
 
 export interface IProcessorForm<
 	T extends keyof ProcessorConfigMap = keyof ProcessorConfigMap
-> extends Omit<z.infer<typeof CreateProcessorBody>, 'config'> {
+> extends Omit<z.infer<typeof UpdateProcessorBody>, 'config'> {
 	config: { type?: T; module?: T; config?: ProcessorConfigMap[T] | any }
 }
 

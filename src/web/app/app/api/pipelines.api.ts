@@ -5,8 +5,10 @@
 import type { AxiosRequestConfig } from 'axios'
 import type {
 	CreatePipelineRequest,
+	PatchPipelineInvitationsRequest,
 	ResponseDataGetPipelineGraphResponse,
 	ResponseDataGetPipelineNodeResponse,
+	ResponseDataListPipelineInvitationsResponse,
 	ResponseDataListPipelineResponse,
 	ResponseDataPipelineDetail,
 	ResponseDataTupleUnit,
@@ -16,12 +18,6 @@ import type {
 } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { BULK_REQUEST_TIMEOUT_MS } from '@@/shared/constants/bulk.constant'
 import type {
-	IInvitePipelineMembersRequest,
-	IPipelineAccessResponse,
-	IRemovePipelineMembersRequest,
-	IUpdatePipelineMembersRequest
-} from '@@/shared/types/pipeline-access.type'
-import type {
 	IBulkPipelineBffResponse,
 	IBulkPipelineDeleteRequest,
 	IBulkPipelineUpdateRequest,
@@ -29,14 +25,6 @@ import type {
 	IPipelineQueryParams
 } from '@@/shared/types/pipeline.type'
 import { httpService } from '@/app/services/http.service'
-
-// The access modal shows its own toasts and inline errors, so skip the global ones
-// and rethrow so the store can read the error detail.
-const ACCESS_REQUEST_CONFIG: AxiosRequestConfig = {
-	suppressSuccessToast: true,
-	suppressErrorToast: true,
-	rethrowErrors: true
-}
 
 const pipelinesApi = {
 	path: '/api/pipelines',
@@ -58,9 +46,10 @@ const pipelinesApi = {
 
 	async getPipelineById(
 		id: string,
-		clusterURLs?: string[]
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
 	): Promise<ResponseDataPipelineDetail | undefined> {
-		return httpService.get(`${this.path}/${id}`, undefined, clusterURLs)
+		return httpService.get(`${this.path}/${id}`, config, clusterURLs)
 	},
 
 	async createPipeline(
@@ -84,7 +73,11 @@ const pipelinesApi = {
 		clusterURLs?: string[]
 	): Promise<ResponseDataTupleUnit | undefined> {
 		try {
-			return await httpService.delete(`${this.path}/${id}`, undefined, clusterURLs)
+			return await httpService.delete(
+				`${this.path}/${id}`,
+				{ rethrowErrors: true },
+				clusterURLs
+			)
 		} catch (error: any) {
 			throw new Error(error.message || 'Failed to delete pipeline')
 		}
@@ -162,50 +155,22 @@ const pipelinesApi = {
 		})
 	},
 
-	async getPipelineAccess(
+	async getPipelineInvitations(
 		id: string,
-		clusterURLs?: string[]
-	): Promise<IPipelineAccessResponse | undefined> {
-		return httpService.get(`${this.path}/${id}/access`, ACCESS_REQUEST_CONFIG, clusterURLs)
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
+	): Promise<ResponseDataListPipelineInvitationsResponse | undefined> {
+		return httpService.get(`${this.path}/${id}/invitations`, config, clusterURLs)
 	},
 
-	async invitePipelineMembers(
+	/** Applies all changes or none. Core answers 204 without a body. */
+	async patchPipelineInvitations(
 		id: string,
-		payload: IInvitePipelineMembersRequest,
-		clusterURLs?: string[]
-	): Promise<IPipelineAccessResponse | undefined> {
-		return httpService.post(
-			`${this.path}/${id}/access/members`,
-			payload,
-			ACCESS_REQUEST_CONFIG,
-			clusterURLs
-		)
-	},
-
-	async updatePipelineMembers(
-		id: string,
-		payload: IUpdatePipelineMembersRequest,
-		clusterURLs?: string[]
-	): Promise<IPipelineAccessResponse | undefined> {
-		return httpService.patch(
-			`${this.path}/${id}/access/members`,
-			payload,
-			ACCESS_REQUEST_CONFIG,
-			clusterURLs
-		)
-	},
-
-	async removePipelineMembers(
-		id: string,
-		payload: IRemovePipelineMembersRequest,
-		clusterURLs?: string[]
-	): Promise<IPipelineAccessResponse | undefined> {
-		return httpService.post(
-			`${this.path}/${id}/access/members/remove`,
-			payload,
-			ACCESS_REQUEST_CONFIG,
-			clusterURLs
-		)
+		payload: PatchPipelineInvitationsRequest,
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
+	): Promise<void> {
+		await httpService.patch(`${this.path}/${id}/invitations`, payload, config, clusterURLs)
 	}
 }
 

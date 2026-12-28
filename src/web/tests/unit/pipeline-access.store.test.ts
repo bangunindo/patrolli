@@ -5,129 +5,174 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import pipelinesApi from '@/app/api/pipelines.api'
+import usersApi from '@/app/api/users.api'
 import { usePipelineAccessStore } from '@/stores/pipeline-access.store'
-import type { IPipelineAccess } from '@@/shared/types/pipeline-access.type'
 
-function accessWith(...members: [string, 'editor' | 'viewer'][]): IPipelineAccess {
-	return {
-		owner: { user_id: 'owner', username: 'owner' },
-		members: members.map(([id, role]) => ({
+type Member = [string, 'editor' | 'viewer']
+
+const ok = (data: unknown) => ({ success: true, status_code: 200, data }) as any
+
+const invitations = (...members: Member[]) =>
+	ok({
+		invitations: members.map(([id, role]) => ({
 			user_id: id,
 			username: id,
-			role,
-			last_updated: '2026-12-22T00:00:00Z'
-		})),
-		can_manage: true
-	}
-}
+			display_name: null,
+			role
+		}))
+	})
 
-const ok = (data: IPipelineAccess) => ({ success: true, status_code: 200, data }) as any
+function mockInvitations(...members: Member[]) {
+	return vi
+		.spyOn(pipelinesApi, 'getPipelineInvitations')
+		.mockResolvedValue(invitations(...members))
+}
 
 describe('pipeline access store', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())
 		vi.restoreAllMocks()
+		vi.spyOn(pipelinesApi, 'getPipelineById').mockResolvedValue(ok({ owner_user_id: 'owner' }))
+		vi.spyOn(usersApi, 'getUserById').mockResolvedValue(
+			ok({ user_id: 'owner', username: 'owner-name' })
+		)
 	})
 
-	it('opens a pipeline and loads its access for that cluster', async () => {
-		const spy = vi
-			.spyOn(pipelinesApi, 'getPipelineAccess')
-			.mockResolvedValue(ok(accessWith(['budi', 'editor'])))
+	it('loads the owner and invitations from the given cluster', async () => {
+		const list = mockInvitations(['budi', 'editor'])
 		const store = usePipelineAccessStore()
 
 		expect(await store.open('pipe-1', 'http://alpha')).toBe(true)
-		expect(spy).toHaveBeenCalledWith('pipe-1', ['http://alpha'])
-		expect(store.owner?.username).toBe('owner')
+		expect(list).toHaveBeenCalledWith('pipe-1', ['http://alpha'], expect.anything())
+		expect(usersApi.getUserById).toHaveBeenCalledWith(
+			'owner',
+			['http://alpha'],
+			expect.anything()
+		)
+		expect(store.owner?.username).toBe('owner-name')
 		expect(store.memberCount).toBe(1)
-		expect(store.canManage).toBe(true)
 	})
 
-	it('sends bulk invite, update and remove payloads', async () => {
-		vi.spyOn(pipelinesApi, 'getPipelineAccess').mockResolvedValue(ok(accessWith()))
-		const invite = vi
-			.spyOn(pipelinesApi, 'invitePipelineMembers')
-			.mockResolvedValue(ok(accessWith(['a', 'viewer'], ['b', 'viewer'])))
-		const update = vi
-			.spyOn(pipelinesApi, 'updatePipelineMembers')
-			.mockResolvedValue(ok(accessWith(['a', 'editor'], ['b', 'editor'])))
-		const remove = vi
-			.spyOn(pipelinesApi, 'removePipelineMembers')
-			.mockResolvedValue(ok(accessWith()))
+	it('supports a pipeline without an owner', async () => {
+		vi.mocked(pipelinesApi.getPipelineById).mockResolvedValue(ok({ owner_user_id: null }))
+		mockInvitations(['a', 'viewer'])
+		const store = usePipelineAccessStore()
+
+		expect(await store.open('pipe-1')).toBe(true)
+		expect(store.owner).toBeNull()
+		expect(usersApi.getUserById).not.toHaveBeenCalled()
+	})
+
+	it('still lists members when the owner lookup fails', async () => {
+		vi.mocked(usersApi.getUserById).mockRejectedValue({ status: 403 })
+		mockInvitations(['a', 'viewer'])
+		const store = usePipelineAccessStore()
+
+		expect(await store.open('pipe-1')).toBe(true)
+		expect(store.owner?.user_id).toBe('owner')
+		expect(store.memberCount).toBe(1)
+	})
+
+	it('sends add, update and remove batches and reloads after each', async () => {
+		const list = mockInvitations()
+		// Core answers 204, so there is no body to read.
+		const patch = vi.spyOn(pipelinesApi, 'patchPipelineInvitations').mockResolvedValue()
 		const store = usePipelineAccessStore()
 		await store.open('pipe-1')
 
+		list.mockResolvedValue(invitations(['a', 'viewer'], ['b', 'viewer']))
 		expect(await store.inviteMembers(['a', 'b'], 'viewer')).toBe(true)
-		expect(invite).toHaveBeenCalledWith(
-			'pipe-1',
-			{
-				members: [
-					{ user_id: 'a', role: 'viewer' },
-					{ user_id: 'b', role: 'viewer' }
-				]
-			},
-			undefined
-		)
-		expect(store.memberCount).toBe(2)
-
-		expect(await store.updateMemberRoles(['a', 'b'], 'editor')).toBe(true)
-		expect(update.mock.calls[0]![1]).toEqual({
-			members: [
-				{ user_id: 'a', role: 'editor' },
-				{ user_id: 'b', role: 'editor' }
+		expect(patch.mock.calls[0]![1]).toEqual({
+			add: [
+				{ user_id: 'a', role: 'viewer' },
+				{ user_id: 'b', role: 'viewer' }
 			]
 		})
+		expect(store.memberCount).toBe(2)
+		expect(store.hasChanges).toBe(true)
 
-		expect(await store.removeMembers(['a', 'b'])).toBe(true)
-		expect(remove.mock.calls[0]![1]).toEqual({ user_ids: ['a', 'b'] })
-		expect(store.memberCount).toBe(0)
-	})
-
-	it('drops removed members from the selection', async () => {
-		vi.spyOn(pipelinesApi, 'getPipelineAccess').mockResolvedValue(
-			ok(accessWith(['a', 'viewer'], ['b', 'viewer']))
-		)
-		vi.spyOn(pipelinesApi, 'removePipelineMembers').mockResolvedValue(
-			ok(accessWith(['b', 'viewer']))
-		)
-		const store = usePipelineAccessStore()
-		await store.open('pipe-1')
+		expect(await store.updateMemberRoles(['a'], 'editor')).toBe(true)
+		expect(patch.mock.calls[1]![1]).toEqual({ update: [{ user_id: 'a', role: 'editor' }] })
 
 		store.setSelected(['a', 'b', 'not-a-member'])
-		expect(store.selectedIds).toEqual(['a', 'b'])
-
-		await store.removeMembers(['a'])
+		list.mockResolvedValue(invitations(['b', 'viewer']))
+		expect(await store.removeMembers(['a'])).toBe(true)
+		expect(patch.mock.calls[2]![1]).toEqual({ remove: ['a'] })
 		expect(store.selectedIds).toEqual(['b'])
-
-		store.toggleSelected('b')
-		expect(store.selectedCount).toBe(0)
 	})
 
-	it('keeps state and exposes the error detail when a request fails', async () => {
-		vi.spyOn(pipelinesApi, 'getPipelineAccess').mockResolvedValue(
-			ok(accessWith(['a', 'viewer']))
-		)
-		vi.spyOn(pipelinesApi, 'invitePipelineMembers').mockRejectedValue({
+	it('reloads and names the user when core reports a conflict', async () => {
+		const list = mockInvitations()
+		vi.spyOn(pipelinesApi, 'patchPipelineInvitations').mockRejectedValue({
 			status: 409,
-			data: { error: { detail: 'User b is already a member' } }
+			data: {
+				error: {
+					title: 'Invitation already exists',
+					data: { operation: 'add', user_id: 'b' }
+				}
+			}
 		})
 		const store = usePipelineAccessStore()
 		await store.open('pipe-1')
 
-		expect(await store.inviteMembers(['b'], 'viewer')).toBe(false)
-		expect(store.error).toBe('User b is already a member')
+		list.mockResolvedValue(invitations(['b', 'viewer']))
+		expect(await store.inviteMembers(['a', 'b'], 'viewer')).toBe(false)
+		expect(store.error).toBe('Invitation already exists')
+		expect(store.errorUserId).toBe('b')
 		expect(store.memberCount).toBe(1)
+		expect(store.hasChanges).toBe(false)
 		expect(store.loading.mutate).toBe(false)
+	})
+
+	it('keeps the list when a change is forbidden', async () => {
+		const list = mockInvitations(['a', 'viewer'])
+		vi.spyOn(pipelinesApi, 'patchPipelineInvitations').mockRejectedValue({
+			status: 403,
+			data: { error: { title: 'Forbidden', detail: 'Not permitted' } }
+		})
+		const store = usePipelineAccessStore()
+		await store.open('pipe-1')
+
+		expect(await store.removeMembers(['a'])).toBe(false)
+		expect(store.error).toBe('Not permitted')
+		expect(store.memberCount).toBe(1)
+		expect(list).toHaveBeenCalledTimes(1)
+	})
+
+	it('reports a saved change as successful when closed during the request or reload', async () => {
+		const list = mockInvitations(['a', 'viewer'])
+		const patch = vi.spyOn(pipelinesApi, 'patchPipelineInvitations').mockResolvedValue()
+		const store = usePipelineAccessStore()
+
+		await store.open('pipe-1')
+		let finishPatch!: () => void
+		patch.mockReturnValueOnce(new Promise<void>((r) => (finishPatch = r)))
+		const duringPatch = store.updateMemberRoles(['a'], 'editor')
+		store.reset()
+		finishPatch()
+		expect(await duringPatch).toBe(true)
+		expect(store.hasChanges).toBe(false)
+
+		await store.open('pipe-1')
+		let finishReload!: (v: any) => void
+		list.mockReturnValueOnce(new Promise((r) => (finishReload = r)))
+		const duringReload = store.updateMemberRoles(['a'], 'editor')
+		await vi.waitFor(() => expect(store.hasChanges).toBe(true))
+		store.reset()
+		finishReload(invitations(['a', 'editor']))
+		expect(await duringReload).toBe(true)
+		expect(store.access).toBeNull()
 	})
 
 	it('ignores a response for a pipeline that was closed', async () => {
 		let resolve!: (v: any) => void
-		vi.spyOn(pipelinesApi, 'getPipelineAccess').mockReturnValue(
+		vi.spyOn(pipelinesApi, 'getPipelineInvitations').mockReturnValue(
 			new Promise((r) => (resolve = r))
 		)
 		const store = usePipelineAccessStore()
 		const pending = store.open('pipe-1')
 		store.reset()
-		resolve(ok(accessWith(['a', 'viewer'])))
+		resolve(invitations(['a', 'viewer']))
 
 		expect(await pending).toBe(false)
 		expect(store.access).toBeNull()

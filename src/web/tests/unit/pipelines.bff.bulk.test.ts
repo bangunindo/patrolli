@@ -84,7 +84,6 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 							data: {
 								name: 'Pipeline Alpha',
 								adm_status: 1,
-								visibility: 1,
 								host_ids: ['h-1'],
 								sink_ids: ['s-1'],
 								last_updated: '2026-10-22T00:00:00Z'
@@ -100,7 +99,6 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 							data: {
 								name: 'Pipeline Beta',
 								adm_status: 0,
-								visibility: 0,
 								host_ids: ['h-2'],
 								sink_ids: ['s-2'],
 								last_updated: '2026-10-22T01:00:00Z'
@@ -131,7 +129,6 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 				body: {
 					name: 'Pipeline Alpha',
 					adm_status: 0,
-					visibility: 1,
 					host_ids: ['h-1'],
 					sink_ids: ['s-1'],
 					last_updated: '2026-10-22T00:00:00Z',
@@ -147,7 +144,6 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 				body: {
 					name: 'Pipeline Beta',
 					adm_status: 1,
-					visibility: 0,
 					host_ids: ['h-2'],
 					sink_ids: ['s-2'],
 					last_updated: '2026-10-22T01:00:00Z',

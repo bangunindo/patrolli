@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import {
 	AddAttributes,
-	CreateProcessorRequest,
+	UpdateProcessorRequest,
 	DropAttributes,
 	RenameAttributes
 } from '@@/shared/generated/patrolliAPI.schemas.type'
@@ -179,7 +179,7 @@ describe('Processor Record Fields Dynamic Form Integration', () => {
 		})
 	})
 
-	describe('CreateProcessorRequest Integration', () => {
+	describe('UpdateProcessorRequest Integration', () => {
 		it('should successfully validate processor with drop_attributes module', () => {
 			const payload = {
 				adm_status: 1,
@@ -195,7 +195,7 @@ describe('Processor Record Fields Dynamic Form Integration', () => {
 			}
 
 			const result = AutoFormAdapter.sanitizeAndValidate(
-				CreateProcessorRequest,
+				UpdateProcessorRequest,
 				payload,
 				processorHints
 			)
@@ -222,7 +222,7 @@ describe('Processor Record Fields Dynamic Form Integration', () => {
 			}
 
 			const result = AutoFormAdapter.sanitizeAndValidate(
-				CreateProcessorRequest,
+				UpdateProcessorRequest,
 				payload,
 				processorHints
 			)
@@ -250,7 +250,7 @@ describe('Processor Record Fields Dynamic Form Integration', () => {
 			}
 
 			const result = AutoFormAdapter.sanitizeAndValidate(
-				CreateProcessorRequest,
+				UpdateProcessorRequest,
 				payload,
 				processorHints
 			)
