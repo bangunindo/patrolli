@@ -77,6 +77,8 @@ async fn reads_follow_grants_and_keep_user_visibility_separate() {
         "?offset=-1",
         "?offset=1&offset=2",
         "?name=Admin",
+        "?type=other",
+        "?search=a&search=b",
         "/not-a-uuid",
         "/catalog?extra=true",
     ] {
@@ -160,6 +162,81 @@ async fn reads_follow_grants_and_keep_user_visibility_separate() {
     )
     .await;
     expect(h.request(GET, ROLES, &member), StatusCode::FORBIDDEN).await;
+}
+
+#[tokio::test]
+async fn role_and_assignment_filters_apply_before_pagination() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let role = expect(
+        h.request(POST, ROLES, &sa).json(&json!({
+            "name": "Team_Admin", "level": "Standard", "permissions": []
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let id = role["role_id"].as_str().unwrap();
+
+    let page = expect(
+        h.request(
+            GET,
+            &format!("{ROLES}?search=dMi&type=builtin&limit=1&offset=1"),
+            &sa,
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["roles"][0]["builtin_key"], "superadmin");
+    for filter in ["search=ADMIN&type=custom", "search=_"] {
+        let list = expect(
+            h.request(GET, &format!("{ROLES}?{filter}"), &sa),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(list["total"], 1);
+        assert_eq!(list["roles"][0]["role_id"], id);
+    }
+
+    h.user("teamlead").await;
+    expect(
+        h.request(POST, "/api/v1/users", &sa).json(&json!({
+            "username": "alex", "display_name": "Team coordinator",
+            "email": "private@example.org", "role_id": id
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    for (filter, username) in [("role_id", "alex"), ("exclude_role_id", "teamlead")] {
+        let path = format!("/api/v1/users?search=eAm&{filter}={id}&limit=1");
+        let list = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
+        assert_eq!(list["total"], 1);
+        assert_eq!(list["users"][0]["username"], username);
+    }
+    let member = builtin(&h, &sa, "member").await;
+    let member_id = member["role_id"].as_str().unwrap();
+    let included = format!("/api/v1/users?role_id={id}&role_id={member_id}");
+    let list = expect(h.request(GET, &included, &sa), StatusCode::OK).await;
+    assert_eq!(list["total"], 2);
+    assert_eq!(list["users"][0]["username"], "alex");
+    assert_eq!(list["users"][1]["username"], "teamlead");
+
+    let excluded = format!("/api/v1/users?exclude_role_id={id}&exclude_role_id={member_id}");
+    let list = expect(h.request(GET, &excluded, &sa), StatusCode::OK).await;
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["users"][0]["username"], "root");
+
+    let overlap = format!("{included}&exclude_role_id={id}");
+    let list = expect(h.request(GET, &overlap, &sa), StatusCode::OK).await;
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["users"][0]["username"], "teamlead");
+
+    for search in ["private", "%25"] {
+        let path = format!("/api/v1/users?search={search}");
+        let list = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
+        assert_eq!(list["total"], 0);
+        assert_eq!(list["users"], json!([]));
+    }
 }
 
 #[tokio::test]

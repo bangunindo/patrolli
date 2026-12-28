@@ -54,7 +54,7 @@ use uuid::Uuid;
         update_role::update_role,
         delete_role::delete_role,
     ),
-    components(schemas(RoleSummary, RoleWriteResponse))
+    components(schemas(RoleSummary, RoleWriteResponse, list_roles::RoleType))
 )]
 pub struct RolesHandler;
 

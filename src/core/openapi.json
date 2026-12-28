@@ -4585,6 +4585,23 @@
         "operationId": "list_roles",
         "parameters": [
           {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive substring of the role name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RoleType"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -4620,7 +4637,7 @@
             }
           },
           "400": {
-            "description": "Invalid pagination",
+            "description": "Invalid filters or pagination",
             "content": {
               "application/json": {
                 "schema": {
@@ -6416,10 +6433,36 @@
           {
             "name": "role_id",
             "in": "query",
+            "description": "Repeat to include users with any of these roles.",
             "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "exclude_role_id",
+            "in": "query",
+            "description": "Repeat to exclude users with any of these roles, even if also included.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive substring of the username or display name. Never searches email.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -17317,6 +17360,13 @@
             "format": "int64"
           }
         }
+      },
+      "RoleType": {
+        "type": "string",
+        "enum": [
+          "builtin",
+          "custom"
+        ]
       },
       "RoleWriteResponse": {
         "type": "object",

@@ -41,7 +41,9 @@ Read this before changing authentication, permissions, user management, or pipel
 
 ## Role management
 
-- `GET /api/v1/roles`, `/roles/{role_id}` and `/roles/catalog` require `roles:view`. The catalog lists valid actions and scopes, not what the caller can grant. Member and Operator lack `roles:view` by default but may receive it. Role counts require `users:view` and include disabled accounts. `GET /api/v1/users?role_id={uuid}` applies the existing user visibility rules.
+- `GET /api/v1/roles`, `/roles/{role_id}` and `/roles/catalog` require `roles:view`. The catalog lists valid actions and scopes, not what the caller can grant. Member and Operator lack `roles:view` by default but may receive it. Role counts require `users:view` and include disabled accounts.
+- `GET /api/v1/roles` filters by `search` (role name) and `type` (`builtin` or `custom`). `GET /api/v1/users` searches usernames and display names only with `search`. Repeat `role_id` to include users with any listed role, for example `?role_id={uuid1}&role_id={uuid2}`. Repeat `exclude_role_id` to omit users with any listed role. Exclusions take precedence and do not check reassignment authority.
+- Both lists match `search` as a case-insensitive literal substring. Filters combine before counting and pagination.
 - Role summaries and details expose `level` as `"Standard"` or `"Protected"`. POST requires it. PATCH preserves it when omitted. The API rejects other values, nulls and `administration_level_id`. Level IDs and ordering stay internal. Resolve the level name in the locked write transaction before checking authority.
 - `POST /api/v1/roles` requires `roles:create` at the proposed level and coverage of all proposed grants. Admin can create at or below its level.
 - `PATCH /api/v1/roles/{role_id}` checks every supplied field at both current and resulting levels. A custom role rename requires `roles:edit_metadata`, without comparing grants. Admin can rename custom roles strictly below its level. Builtin names are fixed.

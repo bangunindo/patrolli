@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::handlers::list_filters::search_pattern;
 use crate::handlers::roles::{RoleSummary, invalid, read_snapshot, summaries, summary};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
@@ -12,17 +13,29 @@ use axum::{
     extract::{Query, State, rejection::QueryRejection},
 };
 use patrolli::authz::Actor;
+use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::Roles;
-use sea_query::{Asterisk, Expr, Func, Order, PostgresQueryBuilder, Query as DbQuery};
+use sea_query::extension::postgres::PgExpr;
+use sea_query::{Expr, ExprTrait, Order, PostgresQueryBuilder};
 use sea_query_postgres::PostgresBinder;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::{IntoParams, ToSchema};
 
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoleType {
+    Builtin,
+    Custom,
+}
+
 #[derive(Clone, Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct ListRoleRequest {
+    /// Case-insensitive substring of the role name.
+    pub search: Option<String>,
+    pub r#type: Option<RoleType>,
     #[param(minimum = 1, maximum = 100, default = 20)]
     pub limit: Option<u64>,
     #[param(minimum = 0, default = 0)]
@@ -42,7 +55,7 @@ pub struct ListRoleResponse {
     params(ListRoleRequest),
     responses(
         (status = 200, description = "Cluster roles ordered by name and ID", body = ResponseData<ListRoleResponse>),
-        (status = 400, description = "Invalid pagination", body = ResponseError),
+        (status = 400, description = "Invalid filters or pagination", body = ResponseError),
         (status = 401, description = "Unauthorized", body = ResponseError),
         (status = 403, description = "Forbidden", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -67,7 +80,20 @@ pub async fn list_roles(
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let (tx, snapshot) = read_snapshot(&mut client, &actor, &[]).await?;
 
-    let (sql, values) = summaries(snapshot.actor())
+    let mut query = summaries(snapshot.actor());
+    if let Some(search) = &page.search {
+        query.and_where(Expr::col((Roles::Table, Roles::Name)).ilike(search_pattern(search)));
+    }
+    if let Some(role_type) = page.r#type {
+        let key = Expr::col(Roles::BuiltinKey);
+        query.and_where(match role_type {
+            RoleType::Builtin => key.is_not_null(),
+            RoleType::Custom => key.is_null(),
+        });
+    }
+
+    let total_query = generate_count_query(&query);
+    let (sql, values) = query
         .order_by((Roles::Table, Roles::Name), Order::Asc)
         .order_by(Roles::RoleId, Order::Asc)
         .limit(limit)
@@ -81,10 +107,7 @@ pub async fn list_roles(
         .map(summary)
         .collect::<Result<_, _>>()?;
 
-    let (sql, values) = DbQuery::select()
-        .expr(Func::count(Expr::col(Asterisk)))
-        .from(Roles::Table)
-        .build_postgres(PostgresQueryBuilder);
+    let (sql, values) = total_query.build_postgres(PostgresQueryBuilder);
     let total = tx
         .query_one(sql.as_str(), &values.as_params())
         .await
