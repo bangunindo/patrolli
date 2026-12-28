@@ -138,9 +138,7 @@ export const usePipelineStore = defineStore(
 		const form = reactive<IPipelineCreateForm>({
 			name: '',
 			cluster_url: appHelper.getDefaultClusterValue() || '',
-			visibility: 0,
 			adm_status: 1,
-			accessibleUsers: [],
 			assignedHosts: [],
 			assignedSinks: []
 		})
@@ -148,9 +146,7 @@ export const usePipelineStore = defineStore(
 		function resetForm() {
 			form.name = ''
 			form.cluster_url = appHelper.getDefaultClusterValue() || ''
-			form.visibility = 0
 			form.adm_status = 1
-			form.accessibleUsers = []
 			form.assignedHosts = []
 			form.assignedSinks = []
 			form.last_updated = undefined
@@ -182,7 +178,6 @@ export const usePipelineStore = defineStore(
 				code: `pipe-${item.pipeline_id.slice(0, 8)}`,
 				status,
 				adm_status: item.adm_status,
-				visibility: item.visibility,
 				assignedHostsCount: item.host_count ?? hostIds.length,
 				assignedSinksCount: item.sink_count ?? sinkIds.length,
 				lastUpdate: formatUtcDate(item.last_updated, undefined, 'Just now'),
@@ -293,9 +288,7 @@ export const usePipelineStore = defineStore(
 				resetSelectorCaches()
 				form.name = pipeline.name
 				form.cluster_url = pipeline.cluster_url || appHelper.getDefaultClusterValue() || ''
-				form.visibility = pipeline.visibility ?? 0
 				form.adm_status = pipeline.adm_status ?? 1
-				form.accessibleUsers = [...(pipeline.accessibleUsers || [])]
 				form.assignedHosts = [...pipeline.assignedHosts]
 				form.assignedSinks = [...pipeline.assignedSinks]
 
@@ -309,7 +302,6 @@ export const usePipelineStore = defineStore(
 					form.last_updated = detail.last_updated
 					form.assignedHosts = [...(detail.host_ids || [])]
 					form.assignedSinks = [...(detail.sink_ids || [])]
-					form.visibility = detail.visibility
 					form.adm_status = detail.adm_status
 
 					await Promise.all([
@@ -360,8 +352,6 @@ export const usePipelineStore = defineStore(
 					const payload: UpdatePipelineRequest = {
 						name: form.name.trim(),
 						adm_status: form.adm_status ?? 1,
-						// Kept as-is so legacy public pipelines are not changed by an edit.
-						visibility: form.visibility,
 						host_ids: form.assignedHosts,
 						sink_ids: form.assignedSinks,
 						last_updated: form.last_updated || new Date().toISOString(),
@@ -407,12 +397,15 @@ export const usePipelineStore = defineStore(
 			try {
 				const cUrls = clusterURL ? [clusterURL] : undefined
 				await pipelinesApi.deletePipeline(id, cUrls)
-				pipelines.value = pipelines.value.filter((p) => p.id !== id)
-				return true
 			} catch (err: any) {
-				error.value = err.message || 'Failed to delete pipeline'
-				return false
+				// 404 means it is already gone or hidden, so it must leave the table too.
+				if (err?.status !== 404) {
+					error.value = err?.message || 'Failed to delete pipeline'
+					return false
+				}
 			}
+			pipelines.value = pipelines.value.filter((p) => p.id !== id)
+			return true
 		}
 
 		async function togglePipelineStatus(id: string, clusterURL?: string) {
@@ -430,7 +423,6 @@ export const usePipelineStore = defineStore(
 					const payload: UpdatePipelineRequest = {
 						name: detail.name,
 						adm_status: nextAdmStatus,
-						visibility: detail.visibility,
 						host_ids: detail.host_ids || [],
 						sink_ids: detail.sink_ids || [],
 						last_updated: detail.last_updated,

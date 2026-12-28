@@ -12,6 +12,7 @@ import type {
 	IListUsersQueryParams,
 	IUserSummaryApiResponse,
 	ResponseDataCreateUserResponse,
+	ResponseDataGetUserResponse,
 	ResponseDataListUserResponse,
 	ResponseDataTupleUnit,
 	ResponseDataUpdateUserResponse,
@@ -35,6 +36,14 @@ const usersApi = {
 			},
 			clusterURLs
 		)
+	},
+
+	async getUserById(
+		userId: string,
+		clusterURLs?: string[],
+		config?: AxiosRequestConfig
+	): Promise<ResponseDataGetUserResponse | undefined> {
+		return httpService.get(`${this.path}/${userId}`, config, clusterURLs)
 	},
 
 	async createUser(

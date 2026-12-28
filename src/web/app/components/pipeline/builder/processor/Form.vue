@@ -5,12 +5,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
 import { useProcessorStore } from '@/stores/processors.store'
 import { FormMode } from '@@/shared/types/app.type'
 import { type IProcessorForm } from '@@/shared/types/processor.type'
-import { CreateProcessorRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
+import { UpdateProcessorRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { processorHints } from '@/app/services/forms/ui-hints/processor.hints'
 
 import appHelper from '@/app/helpers/app.helper'
@@ -19,6 +20,12 @@ import AppInputText from '@/components/app/input/AppInputText.vue'
 import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue'
 
 const processorStore = useProcessorStore()
+const builderStore = usePipelineBuildStore()
+const canEdit = computed(() => builderStore.permissions.canEdit)
+const title = computed(() => {
+	if (!canEdit.value) return 'Processor Details'
+	return processorFormMode.value === FormMode.ADD ? 'Create Processor' : 'Edit Processor'
+})
 
 const { processorFormMode, currentProcessor, loading, customSubmitHandler, lockedCluster } =
 	storeToRefs(processorStore)
@@ -245,7 +252,7 @@ watch(
 				<UiIcon name="transit-connection-variant" size="20px" />
 			</div>
 			<h4 class="text-base font-semibold text-foreground">
-				{{ processorFormMode === FormMode.ADD ? 'Create Processor' : 'Edit Processor' }}
+				{{ title }}
 			</h4>
 		</div>
 
@@ -254,10 +261,10 @@ watch(
 				ref="dynamicFormRef"
 				v-model="form"
 				:initial-data="processorFormMode === FormMode.UPDATE ? currentProcessor : null"
-				:schema="CreateProcessorRequest"
+				:schema="UpdateProcessorRequest"
 				:hints="processorHints"
 				:transform="transformFormData"
-				:disabled="loading.form"
+				:disabled="loading.form || !canEdit"
 				:loading="loading.form"
 				@submit="handleFormSubmit"
 			>
@@ -271,6 +278,7 @@ watch(
 							label="Name"
 							label-class="font-semibold"
 							required
+							:readonly="!canEdit"
 							:error="error"
 						/>
 						<AppInputCluster
@@ -292,9 +300,15 @@ watch(
 				type="button"
 				@click="closeFormModal"
 			>
-				Cancel
+				{{ canEdit ? 'Cancel' : 'Close' }}
 			</UiButton>
-			<UiButton size="sm" :disabled="loading.form" type="button" @click="triggerSubmit">
+			<UiButton
+				v-if="canEdit"
+				size="sm"
+				:disabled="loading.form"
+				type="button"
+				@click="triggerSubmit"
+			>
 				<UiIcon
 					v-if="loading.form"
 					name="loading"

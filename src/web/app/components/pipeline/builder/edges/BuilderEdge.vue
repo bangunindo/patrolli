@@ -50,7 +50,11 @@ function handleLabelClick() {
 		stroke="transparent"
 		stroke-width="24"
 		class="cursor-pointer pointer-events-auto"
-		title="Click to select items for this connection"
+		:title="
+			store.permissions.canEdit
+				? 'Click to select items for this connection'
+				: 'Click to view items for this connection'
+		"
 		@click.stop="handleLabelClick"
 	/>
 
@@ -76,7 +80,11 @@ function handleLabelClick() {
 			<div
 				v-if="data?.label"
 				class="px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 border border-[#BAE6FD] dark:border-sky-800 hover:border-sky-500 text-[10px] font-medium text-[#475569] dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 shadow-xs flex items-center justify-center select-none cursor-pointer transition-all hover:scale-105 active:scale-95"
-				title="Click to edit selected items"
+				:title="
+					store.permissions.canEdit
+						? 'Click to edit selected items'
+						: 'Click to view selected items'
+				"
 				@click.stop="handleLabelClick"
 			>
 				{{ data.label }}
@@ -84,7 +92,7 @@ function handleLabelClick() {
 
 			<!-- Plus Button (matching Figma #2778:139810) -->
 			<button
-				v-else-if="data?.showAddButton"
+				v-else-if="data?.showAddButton && store.permissions.canEdit"
 				type="button"
 				title="Add intermediate node"
 				class="w-4 h-4 rounded-[3px] bg-primary hover:bg-primary/90 text-primary-foreground flex items-center justify-center shadow-xs cursor-pointer transition-transform hover:scale-115 active:scale-95"

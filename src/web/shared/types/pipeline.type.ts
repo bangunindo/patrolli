@@ -26,13 +26,11 @@ export interface IPipelineItem {
 	code: string
 	status: PipelineStatus
 	adm_status?: number
-	visibility?: number
 	assignedHostsCount: number
 	assignedSinksCount: number
 	lastUpdate: string
 	assignedHosts: string[]
 	assignedSinks: string[]
-	accessibleUsers?: string[]
 	createdAt?: string
 	cluster_url?: string
 	cluster_name?: string
@@ -55,9 +53,7 @@ export interface ISinkSelectorItem {
 export interface IPipelineCreateForm {
 	name: string
 	cluster_url: string
-	visibility: number
 	adm_status: number
-	accessibleUsers: string[]
 	assignedHosts: string[]
 	assignedSinks: string[]
 	last_updated?: string

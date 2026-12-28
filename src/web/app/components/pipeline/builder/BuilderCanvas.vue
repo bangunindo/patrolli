@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useVueFlow, VueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import '@vue-flow/core/dist/style.css'
@@ -22,6 +22,7 @@ import EdgeItemsModal from '@/components/pipeline/builder/modals/EdgeItemsModal.
 import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
 
 const store = usePipelineBuildStore()
+const canEdit = computed(() => store.permissions.canEdit)
 const {
 	project,
 	onConnect,
@@ -34,6 +35,7 @@ const {
 } = useVueFlow('pipeline-canvas')
 
 onConnect((params) => {
+	if (!canEdit.value) return
 	store.connectNodes(
 		params.source,
 		params.target,
@@ -78,6 +80,7 @@ function onDragOver(event: DragEvent) {
 
 function onDrop(event: DragEvent) {
 	event.preventDefault()
+	if (!canEdit.value) return
 	const nodeType = event.dataTransfer?.getData('application/vueflow')
 	if (!nodeType) return
 
@@ -97,6 +100,7 @@ function onDrop(event: DragEvent) {
 }
 
 function handleKeyDown(e: KeyboardEvent) {
+	if (!canEdit.value) return
 	if (
 		(e.target as HTMLElement)?.tagName === 'INPUT' ||
 		(e.target as HTMLElement)?.tagName === 'TEXTAREA' ||
@@ -150,11 +154,14 @@ onUnmounted(() => {
 			:default-viewport="{ zoom: 1, x: 0, y: 0 }"
 			:min-zoom="0.2"
 			:max-zoom="4"
+			:nodes-draggable="canEdit"
+			:nodes-connectable="canEdit"
+			:delete-key-code="canEdit ? 'Backspace' : null"
 			@node-drag-stop="store.markDirty"
 		>
 			<Background pattern-color="#94A3B8" :gap="16" :size="1" />
 			<CanvasBottomControls />
-			<CanvasNodeToolbar v-if="!store.loading.canvas" />
+			<CanvasNodeToolbar v-if="canEdit && !store.loading.canvas" />
 
 			<!-- Custom Node Renderers matching Figma 2778:139774 -->
 			<template #node-source="props">

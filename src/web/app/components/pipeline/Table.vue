@@ -17,13 +17,16 @@ import PipelineAccessModal from '@/components/pipeline/access/PipelineAccessModa
 import { useConfirm } from '@/composables/useConfirm'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
+import { usePipelinePermissionStore } from '@/stores/pipeline-permission.store'
 import { usePipelineStore } from '@/stores/pipelines.store'
 import { FormMode } from '@@/shared/types/app.type'
+import type { IPipelinePermissions } from '@@/shared/types/pipeline-access.type'
 import type { IPipelineItem } from '@@/shared/types/pipeline.type'
 
 const route = useRoute()
 const router = useRouter()
 const pipelineStore = usePipelineStore()
+const permissionStore = usePipelinePermissionStore()
 const { confirm } = useConfirm()
 const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
@@ -215,6 +218,7 @@ pipelineUrlSync.watchExternalRouteChange((parsed) => {
 })
 
 onMounted(() => {
+	permissionStore.clear()
 	applyRouteState(pipelineUrlSync.readFromRoute())
 	pipelineStore.fetchPipelines(getClusterUrls())
 })
@@ -240,6 +244,19 @@ pipelineStore.$onAction((context) => {
 	}
 })
 
+// Loaded when a row menu opens, so the list does not need one request per row. A known role
+// is reloaded too, because it may have changed.
+function onActionMenuToggle(open: boolean, pipeline: IPipelineItem) {
+	if (open) void permissionStore.load(pipeline.id, pipeline.cluster_url)
+}
+
+function can(pipeline: IPipelineItem, permission: keyof IPipelinePermissions) {
+	return (
+		permissionStore.isLoaded(pipeline.id, pipeline.cluster_url) &&
+		permissionStore.permissionsFor(pipeline.id, pipeline.cluster_url)[permission]
+	)
+}
+
 const accessModalOpen = ref(false)
 const accessPipeline = ref<IPipelineItem | null>(null)
 
@@ -248,8 +265,11 @@ function openAccessModal(pipeline: IPipelineItem) {
 	accessModalOpen.value = true
 }
 
-async function onAccessModalClosed(hasChanges: boolean) {
-	if (hasChanges) await pipelineStore.fetchPipelines(getClusterUrls())
+async function onAccessModalClosed(hasChanges: boolean, accessLost: boolean) {
+	if (accessLost && accessPipeline.value) {
+		removeSelectedPipelineKey(getPipelineKey(accessPipeline.value))
+	}
+	if (hasChanges || accessLost) await refetchPipelinesAndClampPage()
 }
 
 async function navigateToBuilder(pipeline?: IPipelineItem) {
@@ -429,7 +449,9 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 			<!-- Col: Action Menu -->
 			<template #col.action="prop">
 				<div class="flex flex-row justify-end">
-					<UiDropdownMenu>
+					<UiDropdownMenu
+						@update:open="(open: boolean) => onActionMenuToggle(open, prop.data)"
+					>
 						<UiDropdownMenuTrigger as-child>
 							<UiButton
 								variant="ghost"
@@ -442,6 +464,8 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 
 						<UiDropdownMenuContent align="end" class="w-44">
 							<UiDropdownMenuItem
+								v-if="can(prop.data, 'canEdit')"
+								data-testid="pipeline-action-edit"
 								class="cursor-pointer gap-2"
 								@click="
 									pipelineStore.togglePipelineModalForm(
@@ -470,6 +494,8 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 								<span>Manage Access</span>
 							</UiDropdownMenuItem>
 							<UiDropdownMenuItem
+								v-if="can(prop.data, 'canOperate')"
+								data-testid="pipeline-action-status"
 								class="cursor-pointer gap-2"
 								@click="
 									promptStatusSingle(
@@ -492,8 +518,10 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 										: 'Start Pipeline'
 								}}</span>
 							</UiDropdownMenuItem>
-							<UiDropdownMenuSeparator />
+							<UiDropdownMenuSeparator v-if="can(prop.data, 'canDelete')" />
 							<UiDropdownMenuItem
+								v-if="can(prop.data, 'canDelete')"
+								data-testid="pipeline-action-delete"
 								class="cursor-pointer gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
 								@click="promptDeleteSingle(prop.data)"
 							>

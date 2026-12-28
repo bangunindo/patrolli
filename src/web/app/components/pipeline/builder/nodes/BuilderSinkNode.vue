@@ -107,7 +107,7 @@ function handleDelete(event: MouseEvent) {
 			</div>
 
 			<!-- 3-Dots Menu -->
-			<div ref="menuRef" class="relative shrink-0">
+			<div v-if="store.permissions.canEdit" ref="menuRef" class="relative shrink-0">
 				<button
 					type="button"
 					class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors shrink-0 p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800"

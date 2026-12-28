@@ -8,11 +8,8 @@
 import * as zod from 'zod'
 
 import {
-	CreateProcessorRequest,
 	ProcessorKind,
-	ResponseDataCreateProcessorResponse,
 	ResponseDataListProcessorResponse,
-	ResponseDataTupleUnit,
 	ResponseDataUpdateProcessorResponse,
 	UpdateProcessorRequest
 } from './patrolliAPI.schemas.type.ts'
@@ -37,13 +34,6 @@ export const ListProcessorsQueryParams = zod.object({
 export const ListProcessorsResponse = ResponseDataListProcessorResponse
 
 /**
- * @summary Create a processor. Pipeline APIs manage its input connections.
- */
-export const CreateProcessorBody = CreateProcessorRequest
-
-export const CreateProcessorResponse = ResponseDataCreateProcessorResponse
-
-/**
  * @summary Update a processor's configuration without changing its input connections.
  */
 export const UpdateProcessorParams = zod.object({
@@ -53,12 +43,3 @@ export const UpdateProcessorParams = zod.object({
 export const UpdateProcessorBody = UpdateProcessorRequest
 
 export const UpdateProcessorResponse = ResponseDataUpdateProcessorResponse
-
-/**
- * @summary Delete a processor
- */
-export const DeleteProcessorParams = zod.object({
-	processor_id: zod.uuid().describe('Processor UUID')
-})
-
-export const DeleteProcessorResponse = ResponseDataTupleUnit

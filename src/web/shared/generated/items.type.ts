@@ -23,11 +23,9 @@ import {
 	ResponseDataTupleUnit,
 	ResponseDataUpdateAppliedTemplateItemRequest,
 	ResponseDataUpdateHostItemRequest,
-	ResponseDataUpdateItemRequest,
 	ResponseDataUpdateTemplateItemRequest,
 	UpdateAppliedTemplateItemRequest,
 	UpdateHostItemRequest,
-	UpdateItemRequest,
 	UpdateTemplateItemRequest
 } from './patrolliAPI.schemas.type.ts'
 
@@ -108,11 +106,7 @@ export const ListItemsQueryParams = zod.object({
 	types: zod
 		.array(ItemKind)
 		.optional()
-		.describe('If specified, only return items that are of the specified types'),
-	collect_item_stats: zod
-		.boolean()
-		.optional()
-		.describe('If `true``, try to collect ItemStats from peers in cluster.')
+		.describe('If specified, only return items that are of the specified types')
 })
 
 export const ListItemsResponse = ResponseDataListItemResponse
@@ -215,20 +209,6 @@ export const GetItemParams = zod.object({
 })
 
 export const GetItemResponse = ResponseDataItemSchema
-
-/**
- * Deprecated: use PUT /items/{item_id}/host, PUT /items/{item_id}/template or
- * PUT /items/{item_id}/applied-template instead.
- * @deprecated
- * @summary Update an item by ID
- */
-export const UpdateItemParams = zod.object({
-	item_id: zod.uuid().describe('Item UUID')
-})
-
-export const UpdateItemBody = UpdateItemRequest
-
-export const UpdateItemResponse = ResponseDataUpdateItemRequest
 
 /**
  * @summary Delete an item by ID

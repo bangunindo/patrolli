@@ -14,7 +14,7 @@ import { introspectZodSchema } from '@/app/services/forms/zod-introspector'
 import { AutoFormAdapter } from '@/app/services/forms/auto-adapter'
 import {
 	AddAttributes,
-	CreateProcessorRequest,
+	UpdateProcessorRequest,
 	MaskAttributes
 } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { processorHints } from '@/app/services/forms/ui-hints/processor.hints'
@@ -142,7 +142,7 @@ describe('Processor DynamicZodForm Integration', () => {
 		expect(draft.overwrite).toBe(false)
 
 		const defaultResult = AutoFormAdapter.toRequest(
-			CreateProcessorRequest,
+			UpdateProcessorRequest,
 			{
 				name: 'Enrich Logs Processor',
 				adm_status: 1,
@@ -422,7 +422,7 @@ describe('Processor DynamicZodForm Integration', () => {
 	})
 
 	it('should introspect MaskAttributes as array-object with distributed union and primitive-union mask_with', () => {
-		const fields = introspectZodSchema(CreateProcessorRequest, [], processorHints)
+		const fields = introspectZodSchema(UpdateProcessorRequest, [], processorHints)
 		const configField = fields.find((f) => f.name === 'config')
 		const maskConfigDesc = configField?.unionBranches?.mask_attributes?.find(
 			(f) => f.name === 'config'
@@ -456,7 +456,7 @@ describe('Processor DynamicZodForm Integration', () => {
 	it('should sanitize MaskAttributes typed mask_with values and strip value_regex on full operation', () => {
 		for (const maskWith of ['*', '', 'null', 0, 2.5, null]) {
 			const res = AutoFormAdapter.toRequest(
-				CreateProcessorRequest,
+				UpdateProcessorRequest,
 				{
 					adm_status: 1,
 					name: 'mask-proc',
@@ -486,7 +486,7 @@ describe('Processor DynamicZodForm Integration', () => {
 		}
 
 		const partialRes = AutoFormAdapter.toRequest(
-			CreateProcessorRequest,
+			UpdateProcessorRequest,
 			{
 				adm_status: 1,
 				name: 'mask-partial',
