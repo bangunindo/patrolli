@@ -127,7 +127,7 @@ async fn reads_follow_grants_and_keep_user_visibility_separate() {
         .find(|a| a["action"] == "users:assign_role")
         .unwrap();
     assert_eq!(assignment["scope_kinds"], json!(["all", "role_assignment"]));
-    let filter = format!("/api/v1/users?role_id={id}");
+    let filter = format!("/api/v1/users?role_ids={id}");
     let users = expect(h.request(GET, &filter, &operator), StatusCode::OK).await;
     assert_eq!(users["total"], 1);
     assert_eq!(users["users"][0]["username"], "member");
@@ -207,7 +207,7 @@ async fn role_and_assignment_filters_apply_before_pagination() {
         StatusCode::CREATED,
     )
     .await;
-    for (filter, username) in [("role_id", "alex"), ("exclude_role_id", "teamlead")] {
+    for (filter, username) in [("role_ids", "alex"), ("exclude_role_ids", "teamlead")] {
         let path = format!("/api/v1/users?search=eAm&{filter}={id}&limit=1");
         let list = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
         assert_eq!(list["total"], 1);
@@ -215,18 +215,18 @@ async fn role_and_assignment_filters_apply_before_pagination() {
     }
     let member = builtin(&h, &sa, "member").await;
     let member_id = member["role_id"].as_str().unwrap();
-    let included = format!("/api/v1/users?role_id={id}&role_id={member_id}");
+    let included = format!("/api/v1/users?role_ids={id}&role_ids={member_id}");
     let list = expect(h.request(GET, &included, &sa), StatusCode::OK).await;
     assert_eq!(list["total"], 2);
     assert_eq!(list["users"][0]["username"], "alex");
     assert_eq!(list["users"][1]["username"], "teamlead");
 
-    let excluded = format!("/api/v1/users?exclude_role_id={id}&exclude_role_id={member_id}");
+    let excluded = format!("/api/v1/users?exclude_role_ids={id}&exclude_role_ids={member_id}");
     let list = expect(h.request(GET, &excluded, &sa), StatusCode::OK).await;
     assert_eq!(list["total"], 1);
     assert_eq!(list["users"][0]["username"], "root");
 
-    let overlap = format!("{included}&exclude_role_id={id}");
+    let overlap = format!("{included}&exclude_role_ids={id}");
     let list = expect(h.request(GET, &overlap, &sa), StatusCode::OK).await;
     assert_eq!(list["total"], 1);
     assert_eq!(list["users"][0]["username"], "teamlead");

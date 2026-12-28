@@ -33,9 +33,9 @@ use uuid::Uuid;
 pub struct ListUserRequest {
     pub user_ids: Option<Vec<Uuid>>,
     /// Repeat to include users with any of these roles.
-    pub role_id: Option<Vec<Uuid>>,
+    pub role_ids: Option<Vec<Uuid>>,
     /// Repeat to exclude users with any of these roles, even if also included.
-    pub exclude_role_id: Option<Vec<Uuid>>,
+    pub exclude_role_ids: Option<Vec<Uuid>>,
     /// Case-insensitive substring of the username or display name. Never searches email.
     pub search: Option<String>,
     pub username: Option<String>,
@@ -137,11 +137,11 @@ pub async fn list_users(
         query.and_where(Expr::col(Users::UserId).is_in(user_ids.clone()));
     }
 
-    if let Some(role_ids) = params.role_id {
+    if let Some(role_ids) = params.role_ids {
         query.and_where(Expr::col(Users::RoleId).is_in(role_ids));
     }
 
-    if let Some(role_ids) = params.exclude_role_id {
+    if let Some(role_ids) = params.exclude_role_ids {
         query.and_where(Expr::col(Users::RoleId).is_not_in(role_ids));
     }
 

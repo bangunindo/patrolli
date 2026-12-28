@@ -6431,7 +6431,7 @@
             }
           },
           {
-            "name": "role_id",
+            "name": "role_ids",
             "in": "query",
             "description": "Repeat to include users with any of these roles.",
             "required": false,
@@ -6444,7 +6444,7 @@
             }
           },
           {
-            "name": "exclude_role_id",
+            "name": "exclude_role_ids",
             "in": "query",
             "description": "Repeat to exclude users with any of these roles, even if also included.",
             "required": false,
