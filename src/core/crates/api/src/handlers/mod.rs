@@ -13,6 +13,7 @@ pub(super) mod hosts;
 pub(super) mod items;
 mod list_filters;
 pub(super) mod listeners;
+pub(super) mod lookup_tables;
 pub(super) mod nodes;
 pub(super) mod pipelines;
 pub(super) mod processors;

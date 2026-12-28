@@ -11,6 +11,8 @@ use strum_macros::{Display, EnumDiscriminants, EnumString};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+mod schema;
+
 /// Whether a validation pass may reject a table because a source file is not on
 /// this node's filesystem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +114,7 @@ impl LookupTable {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema, EnumDiscriminants)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, EnumDiscriminants)]
 #[serde(rename_all = "snake_case", tag = "type")]
 #[strum_discriminants(
     name(KeyKind),
@@ -252,7 +254,7 @@ pub struct Hash {
     pub key_columns: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema, EnumDiscriminants)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, EnumDiscriminants)]
 #[serde(rename_all = "snake_case", tag = "type")]
 #[strum_discriminants(
     name(SourceKind),
@@ -335,6 +337,7 @@ impl Source {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[schema(as = LookupTableFile)]
 #[serde(deny_unknown_fields)]
 pub struct File {
     pub format: Format,
@@ -399,7 +402,7 @@ pub enum Compression {
     Lz4,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Format {
     Csv(Csv),

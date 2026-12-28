@@ -9,12 +9,16 @@ import 'vue-sonner/style.css'
 import { toast } from 'vue-sonner'
 import ModalConfirmation from '@/components/modal/ModalConfirmation.vue'
 import AppSplashLoader from '@/components/app/loading/AppSplashLoader.vue'
+import { useBranding } from '@/composables/useBranding'
 import { useAppStore } from '@/stores/app.store'
 import { storeToRefs } from 'pinia'
 import { onMounted, watch } from 'vue'
 
 const appStore = useAppStore()
 const { notificationItems } = storeToRefs(appStore)
+
+const { productName } = useBranding()
+useHead({ title: () => productName.value })
 
 onMounted(() => {
 	appStore.setDarkModeStatus(false)

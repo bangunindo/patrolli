@@ -604,7 +604,7 @@ export const listenerHints: Record<string, UiHint> = {
 	},
 	'config.internal_logs.include.name': {
 		label: 'Module Name',
-		placeholder: 'e.g. patrolli::pipeline'
+		placeholder: 'e.g. my_module::pipeline'
 	},
 	'config.internal_logs.include.level': {
 		label: 'Log Level',
@@ -613,6 +613,6 @@ export const listenerHints: Record<string, UiHint> = {
 	'config.internal_logs.exclude': {
 		label: 'Exclude Modules',
 		widget: 'array-string',
-		placeholder: 'e.g. patrolli::noisy_module'
+		placeholder: 'e.g. my_module::noisy_module'
 	}
 }

@@ -4564,9 +4564,11 @@ export type NodeKindOutput = zod.output<typeof NodeKind>
 export const NodeLink = zod.object({
 	dst_address: zod.string(),
 	dst_node_id: zod.uuid(),
+	dst_node_name: zod.string(),
 	peer_version: zod.string().nullish(),
 	reason: zod.string().nullish(),
 	src_node_id: zod.uuid(),
+	src_node_name: zod.string(),
 	state_since: zod.iso.datetime({ offset: true }),
 	status: zod.string()
 })
@@ -5896,9 +5898,11 @@ export const ResponseDataVecNodeLink = zod
 				zod.object({
 					dst_address: zod.string(),
 					dst_node_id: zod.uuid(),
+					dst_node_name: zod.string(),
 					peer_version: zod.string().nullish(),
 					reason: zod.string().nullish(),
 					src_node_id: zod.uuid(),
+					src_node_name: zod.string(),
 					state_since: zod.iso.datetime({ offset: true }),
 					status: zod.string()
 				})

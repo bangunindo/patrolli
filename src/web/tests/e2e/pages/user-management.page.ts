@@ -81,7 +81,7 @@ export class UserManagementPage extends BasePage {
 		this.formTitle = this.modalForm.getByRole('heading', { name: /create user|edit user/i })
 		this.formFullNameInput = this.modalForm.getByPlaceholder(/enter full name/i)
 		this.formUsernameInput = this.modalForm.getByPlaceholder(/enter username/i)
-		this.formEmailInput = this.modalForm.getByPlaceholder(/user@patrolli\.local/i)
+		this.formEmailInput = this.modalForm.getByPlaceholder(/user@example\.com/i)
 		this.formPasswordInput = this.modalForm.getByPlaceholder(/enter password/i)
 		this.formAllowSsoSwitch = this.modalForm
 			.locator('div')

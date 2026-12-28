@@ -5,6 +5,7 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios'
 import http from 'node:http'
 import https from 'node:https'
+import { rebrandErrorPayload } from './branding.service'
 import { getOidcConfig } from './cluster.service'
 import { getDefaultCacheCheckTtlMs } from './config-file.service'
 import { getTlsConnectCacheKey, resolveTlsConnectOptions } from './ssl.service'
@@ -94,5 +95,9 @@ export async function executeHttpRequest<T = any>(
 	config: AxiosRequestConfig
 ): Promise<AxiosResponse<T>> {
 	const client = getServerHttpClient()
-	return client.request<T>(config)
+	const response = await client.request<T>(config)
+	if (response && response.status >= 400) {
+		rebrandErrorPayload(response.data)
+	}
+	return response
 }

@@ -24,7 +24,7 @@ export const userHints: Record<string, UiHint> = {
 		group: 'General Info',
 		groupVariant: 'section',
 		label: 'Email',
-		placeholder: 'user@patrolli.local'
+		placeholder: 'user@example.com'
 	},
 	allow_sso: {
 		order: 4,

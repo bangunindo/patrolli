@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use sea_query::{Expr, Iden, Value};
+use sea_query::extension::postgres::{PgBinOper, PgFunc};
+use sea_query::{Expr, ExprTrait, Iden, Value};
 use serde_repr::{Deserialize_repr, Serialize_repr};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
@@ -338,6 +339,99 @@ pub enum LookupTables {
     KeyType,
     Key,
 }
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum LookupTableColumn {
+    LookupTableId,
+    Name,
+    Type,
+    AdmStatus,
+    Labels,
+    LastUpdated,
+    Source,
+    SourceEmbed,
+    KeyType,
+    Key,
+    KeyEmbed,
+}
+
+impl LookupTableColumn {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LookupTableColumn::LookupTableId => "lookup_table_id",
+            LookupTableColumn::Name => "name",
+            LookupTableColumn::Type => "type",
+            LookupTableColumn::AdmStatus => "adm_status",
+            LookupTableColumn::Labels => "labels",
+            LookupTableColumn::LastUpdated => "last_updated",
+            LookupTableColumn::Source => "source",
+            LookupTableColumn::SourceEmbed => "source_embed",
+            LookupTableColumn::KeyType => "key_type",
+            LookupTableColumn::Key => "key",
+            LookupTableColumn::KeyEmbed => "key_embed",
+        }
+    }
+}
+
+impl Display for LookupTableColumn {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+impl From<LookupTableColumn> for Expr {
+    fn from(value: LookupTableColumn) -> Self {
+        match value {
+            LookupTableColumn::LookupTableId => {
+                Expr::col((LookupTables::Table, LookupTables::LookupTableId))
+            }
+            LookupTableColumn::Name => Expr::col((LookupTables::Table, LookupTables::Name)),
+            LookupTableColumn::Type => Expr::col((LookupTables::Table, LookupTables::Type)),
+            LookupTableColumn::AdmStatus => {
+                Expr::col((LookupTables::Table, LookupTables::AdmStatus))
+            }
+            LookupTableColumn::Labels => Expr::col((LookupTables::Table, LookupTables::Labels)),
+            LookupTableColumn::LastUpdated => {
+                Expr::col((LookupTables::Table, LookupTables::LastUpdated))
+            }
+            LookupTableColumn::Source => Expr::col((LookupTables::Table, LookupTables::Source)),
+            // `Source` and `Key` are internally tagged, so tag and body
+            // recombine with a jsonb merge rather than the adjacent-tag
+            // `json_build_object` of `SinkColumn::ConfigEmbed`. Neither body
+            // carries a `type` key, so the merge shadows nothing.
+            LookupTableColumn::SourceEmbed => Expr::from(PgFunc::json_build_object(vec![(
+                Expr::val("type").cast_as("text"),
+                Expr::col((LookupTables::Table, LookupTables::Type)),
+            )]))
+            .cast_as("jsonb")
+            .binary(
+                PgBinOper::Concatenate,
+                Expr::col((LookupTables::Table, LookupTables::Source)),
+            ),
+            LookupTableColumn::KeyType => Expr::col((LookupTables::Table, LookupTables::KeyType)),
+            LookupTableColumn::Key => Expr::col((LookupTables::Table, LookupTables::Key)),
+            LookupTableColumn::KeyEmbed => Expr::from(PgFunc::json_build_object(vec![(
+                Expr::val("type").cast_as("text"),
+                Expr::col((LookupTables::Table, LookupTables::KeyType)),
+            )]))
+            .cast_as("jsonb")
+            .binary(
+                PgBinOper::Concatenate,
+                Expr::col((LookupTables::Table, LookupTables::Key)),
+            ),
+        }
+    }
+}
+
+pub const LOOKUP_TABLE_COLUMNS: [LookupTableColumn; 7] = [
+    LookupTableColumn::LookupTableId,
+    LookupTableColumn::Name,
+    LookupTableColumn::AdmStatus,
+    LookupTableColumn::Labels,
+    LookupTableColumn::SourceEmbed,
+    LookupTableColumn::KeyEmbed,
+    LookupTableColumn::LastUpdated,
+];
 
 #[derive(Iden)]
 pub enum AdministrationLevels {

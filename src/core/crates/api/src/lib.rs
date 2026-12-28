@@ -16,8 +16,8 @@ use utoipa::{
 
 use crate::api_router::{Access::*, ApiRouter};
 use crate::handlers::{
-    OrderByDirection, auth, endpoints, health, hosts, items, listeners, nodes, pipelines,
-    processors, roles, sinks, templates, users,
+    OrderByDirection, auth, endpoints, health, hosts, items, listeners, lookup_tables, nodes,
+    pipelines, processors, roles, sinks, templates, users,
 };
 use crate::state::AppState;
 use axum::extract::MatchedPath;
@@ -70,6 +70,7 @@ impl Modify for SecurityAddon {
         (path = "/api/v1", api=sinks::SinksHandler),
         (path = "/api/v1", api=listeners::ListenersHandler),
         (path = "/api/v1", api=roles::RolesHandler),
+        (path = "/api/v1", api=lookup_tables::LookupTablesHandler),
         (path = "/api/v1", api=users::UsersHandler),
         (path = "/api/v1", api=pipelines::PipelinesHandler),
     ),
@@ -83,6 +84,7 @@ impl Modify for SecurityAddon {
         (name = "health", description = "Health check endpoints"),
         (name = "hosts", description = "Host management endpoints"),
         (name = "nodes", description = "Cluster node management endpoints"),
+        (name = "lookup_tables", description = "Lookup table management endpoints"),
         (name = "items", description = "Item management endpoints"),
         (name = "templates", description = "Template management endpoints"),
         (name = "roles", description = "Cluster role definitions and grants"),
@@ -331,6 +333,36 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
             "/api/v1/endpoints/{endpoint_id}",
             Permission(ConfigDelete),
             endpoints::delete_endpoint,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/lookup-tables",
+            Permission(ConfigView),
+            lookup_tables::list_lookup_tables,
+        )
+        .route(
+            MethodFilter::POST,
+            "/api/v1/lookup-tables",
+            Permission(ConfigCreate),
+            lookup_tables::create_lookup_table,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/lookup-tables/{lookup_table_id}",
+            Permission(ConfigView),
+            lookup_tables::get_lookup_table,
+        )
+        .route(
+            MethodFilter::PUT,
+            "/api/v1/lookup-tables/{lookup_table_id}",
+            Permission(ConfigEdit),
+            lookup_tables::update_lookup_table,
+        )
+        .route(
+            MethodFilter::DELETE,
+            "/api/v1/lookup-tables/{lookup_table_id}",
+            Permission(ConfigDelete),
+            lookup_tables::delete_lookup_table,
         )
         .route(
             MethodFilter::GET,

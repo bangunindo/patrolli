@@ -197,43 +197,43 @@ function buildDefaultPermissions(
 }
 
 export const MOCK_ASSIGNED_USERS: IRoleAssignedUser[] = [
-	{ id: 'u-1', name: 'Faris Rahman', email: 'faris.rahman@patrolli.io' },
-	{ id: 'u-2', name: 'Aditya Wibowo', email: 'aditya.wibowo@patrolli.io' },
-	{ id: 'u-3', name: 'Nadia Putri', email: 'nadia.putri@patrolli.io' },
-	{ id: 'u-4', name: 'Bianca Vance', email: 'bianca.vance@patrolli.io' },
-	{ id: 'u-5', name: 'Raka Pratama', email: 'raka.pratama@patrolli.io' },
-	{ id: 'u-6', name: 'Alya Putri', email: 'alya.putri@patrolli.io' },
-	{ id: 'u-7', name: 'Nathan Kurniawan', email: 'nathan.kurniawan@patrolli.io' },
-	{ id: 'u-8', name: 'Ryan Prasetyo', email: 'ryan.prasetyo@patrolli.io' },
-	{ id: 'u-9', name: 'Julian Mahendra', email: 'julian.mahendra@patrolli.io' },
-	{ id: 'u-10', name: 'Siti Nurhaliza', email: 'siti.nurhaliza@patrolli.io' },
-	{ id: 'u-11', name: 'Dimas Saputra', email: 'dimas.saputra@patrolli.io' },
-	{ id: 'u-12', name: 'Clara Wijaya', email: 'clara.wijaya@patrolli.io' }
+	{ id: 'u-1', name: 'Faris Rahman', email: 'faris.rahman@example.com' },
+	{ id: 'u-2', name: 'Aditya Wibowo', email: 'aditya.wibowo@example.com' },
+	{ id: 'u-3', name: 'Nadia Putri', email: 'nadia.putri@example.com' },
+	{ id: 'u-4', name: 'Bianca Vance', email: 'bianca.vance@example.com' },
+	{ id: 'u-5', name: 'Raka Pratama', email: 'raka.pratama@example.com' },
+	{ id: 'u-6', name: 'Alya Putri', email: 'alya.putri@example.com' },
+	{ id: 'u-7', name: 'Nathan Kurniawan', email: 'nathan.kurniawan@example.com' },
+	{ id: 'u-8', name: 'Ryan Prasetyo', email: 'ryan.prasetyo@example.com' },
+	{ id: 'u-9', name: 'Julian Mahendra', email: 'julian.mahendra@example.com' },
+	{ id: 'u-10', name: 'Siti Nurhaliza', email: 'siti.nurhaliza@example.com' },
+	{ id: 'u-11', name: 'Dimas Saputra', email: 'dimas.saputra@example.com' },
+	{ id: 'u-12', name: 'Clara Wijaya', email: 'clara.wijaya@example.com' }
 ]
 
 export const MOCK_ASSIGNABLE_USERS: IRoleAssignedUser[] = [
 	{
 		id: 'u-20',
 		name: 'Rudi Pratama',
-		email: 'rudi.pratama@patrolli.io',
+		email: 'rudi.pratama@example.com',
 		currentRoleName: 'Member'
 	},
 	{
 		id: 'u-21',
 		name: 'Hendra Gunawan',
-		email: 'hendra.gunawan@patrolli.io',
+		email: 'hendra.gunawan@example.com',
 		currentRoleName: 'Operator'
 	},
 	{
 		id: 'u-22',
 		name: 'Maya Kusuma',
-		email: 'maya.kusuma@patrolli.io',
+		email: 'maya.kusuma@example.com',
 		currentRoleName: 'Read-only Analyst'
 	},
 	{
 		id: 'u-23',
 		name: 'Bagas Setiawan',
-		email: 'bagas.setiawan@patrolli.io',
+		email: 'bagas.setiawan@example.com',
 		currentRoleName: 'Incident Responder'
 	}
 ]

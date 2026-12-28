@@ -5,6 +5,7 @@
 import type { H3Event } from 'h3'
 import { getQuery, readBody, setResponseHeader, setResponseStatus } from 'h3'
 import { establishAuthSession } from '@@/server/modules/auth/auth.controller'
+import { getProductName } from '@@/server/services/branding.service'
 import { renderOidcErrorHtml, renderOidcSuccessHtml } from '@@/server/utils/auth-html'
 import type { IOidcPublicConfig } from '@@/shared/types/oidc.type'
 import { sanitizeRedirectPath } from '@@/shared/utils/redirect'
@@ -24,6 +25,10 @@ function respondOidcHtml(event: H3Event, status: number, html: string): string {
 	setResponseStatus(event, status)
 	setResponseHeader(event, 'content-type', 'text/html; charset=utf-8')
 	return html
+}
+
+function respondOidcError(event: H3Event, status: number, message: string): string {
+	return respondOidcHtml(event, status, renderOidcErrorHtml(message, getProductName()))
 }
 
 const OIDC_CLIENT_VALIDATION_ERROR_CODES = new Set([
@@ -147,21 +152,19 @@ export async function handleOidcCallback(event: H3Event) {
 
 	if (error || !code) {
 		const errMessage = error || 'Authorization code not found in callback query.'
-		return respondOidcHtml(event, 400, renderOidcErrorHtml(errMessage))
+		return respondOidcError(event, 400, errMessage)
 	}
 
 	if (!oidcConfig) {
-		return respondOidcHtml(event, 500, renderOidcErrorHtml(errorPayload.error.detail))
+		return respondOidcError(event, 500, errorPayload.error.detail)
 	}
 
 	const callbackUrl = transaction ? buildOidcCallbackUrl(event, transaction.redirectUri) : null
 	if (!transaction || !callbackUrl) {
-		return respondOidcHtml(
+		return respondOidcError(
 			event,
 			400,
-			renderOidcErrorHtml(
-				'OIDC login session expired or invalid. Please try signing in again.'
-			)
+			'OIDC login session expired or invalid. Please try signing in again.'
 		)
 	}
 
@@ -170,19 +173,19 @@ export async function handleOidcCallback(event: H3Event) {
 		const authTokens = selectUpstreamAuthTokens(tokenSet, oidcConfig.token_source)
 
 		if (!authTokens.access_token) {
-			return respondOidcHtml(
+			return respondOidcError(
 				event,
 				400,
-				renderOidcErrorHtml('OIDC provider did not return an access or ID token.')
+				'OIDC provider did not return an access or ID token.'
 			)
 		}
 
 		establishAuthSession(event, authTokens, 'oidc')
 		const safeReturnTo = sanitizeRedirectPath(transaction.returnTo) ?? '/'
-		return respondOidcHtml(event, 200, renderOidcSuccessHtml(safeReturnTo))
+		return respondOidcHtml(event, 200, renderOidcSuccessHtml(safeReturnTo, getProductName()))
 	} catch (err: any) {
 		const status = resolveOidcErrorStatus(err)
-		return respondOidcHtml(event, status, renderOidcErrorHtml(formatOidcConnectionError(err)))
+		return respondOidcError(event, status, formatOidcConnectionError(err))
 	}
 }
 

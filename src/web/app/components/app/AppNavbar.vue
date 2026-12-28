@@ -12,6 +12,7 @@ import {
 	resolvePipelineBuilderCluster
 } from '@/app/helpers/cluster.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
+import { useBranding } from '@/composables/useBranding'
 import { useClusterUrlSync } from '@/composables/useClusterUrlSync'
 import { useAppStore } from '@/stores/app.store'
 import { useAuthStore } from '@/stores/auth.store'
@@ -28,6 +29,8 @@ const pipelineBuildStore = usePipelineBuildStore()
 const { activeClusterURL } = storeToRefs(appStore)
 const { isClusterReadonly, user } = storeToRefs(authStore)
 const { buildRouteWithCluster, syncClusterFromRoute, onHeaderClusterChange } = useClusterUrlSync()
+
+const { productName, logoLightUrl, logoDarkUrl } = useBranding()
 
 const isMobileMenuOpen = ref(false)
 
@@ -142,11 +145,15 @@ onUnmounted(() => {
 					class="flex items-center select-none"
 				>
 					<img
-						src="/logo-light.svg"
-						alt="PATROLLI"
-						class="h-5 w-auto block dark:hidden"
+						:src="logoLightUrl"
+						:alt="productName"
+						class="h-5 w-auto max-w-[160px] object-contain block dark:hidden"
 					/>
-					<img src="/logo-dark.svg" alt="PATROLLI" class="h-5 w-auto hidden dark:block" />
+					<img
+						:src="logoDarkUrl"
+						:alt="productName"
+						class="h-5 w-auto max-w-[160px] object-contain hidden dark:block"
+					/>
 				</NuxtLink>
 
 				<div class="hidden md:flex items-center gap-2">

@@ -2,6 +2,13 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+# branding:
+#     product_name: 'Acme Monitor'
+#     logo:
+#         light: './dev/branding/logo-light.svg'
+#         dark: './dev/branding/logo-dark.svg'
+#     favicon: './dev/branding/favicon.ico'
+
 ssl:
     enabled: true
     cert: './dev/certs/ssl/frontend.crt'

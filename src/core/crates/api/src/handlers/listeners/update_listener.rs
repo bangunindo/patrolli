@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use super::validation::ensure_listener_unused;
 use crate::error::ApiResultExt;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
@@ -94,6 +95,7 @@ pub struct UpdateListenerResponse {
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Listener not found", body = ResponseError),
+        (status = 409, description = "Listener is used by a lookup table and must remain BGP", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "listeners",
@@ -134,8 +136,18 @@ pub async fn update_listener(
             .with_detail(format!("Listener with id {} not found", listener_id)));
     };
 
-    // keep stored secrets
     let stored_type: String = row.try_get(0).ctx("get listener type")?;
+    let new_kind = ListenerKind::from(&payload.config);
+    if stored_type == ListenerKind::Bgp.to_string() && new_kind != ListenerKind::Bgp {
+        ensure_listener_unused(
+            &tx,
+            listener_id,
+            "Remove or reassign lookup tables using this listener before changing its type",
+        )
+        .await?;
+    }
+
+    // keep stored secrets
     let stored_config: serde_json::Value = row.try_get(1).ctx("get listener config")?;
     payload
         .config
@@ -153,10 +165,7 @@ pub async fn update_listener(
         .table(Listeners::Table)
         .and_where(Expr::col((Listeners::Table, Listeners::ListenerId)).eq(listener_id))
         .value(Listeners::Name, payload.name.clone())
-        .value(
-            Listeners::Type,
-            ListenerKind::from(&payload.config).to_string(),
-        )
+        .value(Listeners::Type, new_kind.to_string())
         .value(Listeners::AdmStatus, payload.adm_status as i16)
         .value(Listeners::Labels, payload.labels.clone())
         .value(Listeners::WorkerCount, payload.worker_count)
