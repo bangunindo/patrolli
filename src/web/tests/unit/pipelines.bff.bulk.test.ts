@@ -84,7 +84,6 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 							data: {
 								name: 'Pipeline Alpha',
 								adm_status: 1,
-								visibility: 1,
 								host_ids: ['h-1'],
 								sink_ids: ['s-1'],
 								last_updated: '2026-10-22T00:00:00Z'
@@ -100,7 +99,6 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 							data: {
 								name: 'Pipeline Beta',
 								adm_status: 0,
-								visibility: 0,
 								host_ids: ['h-2'],
 								sink_ids: ['s-2'],
 								last_updated: '2026-10-22T01:00:00Z'
@@ -131,7 +129,6 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 				body: {
 					name: 'Pipeline Alpha',
 					adm_status: 0,
-					visibility: 1,
 					host_ids: ['h-1'],
 					sink_ids: ['s-1'],
 					last_updated: '2026-10-22T00:00:00Z',
@@ -147,7 +144,6 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 				body: {
 					name: 'Pipeline Beta',
 					adm_status: 1,
-					visibility: 0,
 					host_ids: ['h-2'],
 					sink_ids: ['s-2'],
 					last_updated: '2026-10-22T01:00:00Z',
@@ -183,24 +179,31 @@ describe('BFF Bulk Endpoints for Pipelines', () => {
 		vi.mocked(h3.readBody).mockResolvedValueOnce({
 			items: [
 				{ pipeline_id: 'pipe-1', cluster_url: '/alpha' },
-				{ pipeline_id: 'pipe-2', cluster_url: '/alpha' }
+				{ pipeline_id: 'pipe-2', cluster_url: '/alpha' },
+				{ pipeline_id: 'already-gone', cluster_url: '/alpha' }
 			]
 		})
 		vi.mocked(clusterService.forwardToCluster).mockImplementation(async (_cluster, path) => {
 			if (path === '/api/v1/pipelines/pipe-1') {
 				return { status: 200, data: { success: true } } as any
 			}
+			if (path === '/api/v1/pipelines/already-gone') {
+				return { status: 404, data: { error: { detail: 'Pipeline not found' } } } as any
+			}
 			return {
-				status: 404,
-				data: { error: { detail: 'Pipeline not found' } }
+				status: 403,
+				data: { error: { detail: 'Forbidden' } }
 			} as any
 		})
 
 		const res = await pipelinesBulkDeleteHandler(event)
 		expect(res.success).toBe(true)
-		expect(res.data?.succeeded).toEqual([{ pipeline_id: 'pipe-1', cluster_url: '/alpha' }])
+		expect(res.data?.succeeded).toEqual([
+			{ pipeline_id: 'pipe-1', cluster_url: '/alpha' },
+			{ pipeline_id: 'already-gone', cluster_url: '/alpha' }
+		])
 		expect(res.data?.failed).toEqual([
-			{ pipeline_id: 'pipe-2', cluster_url: '/alpha', error: 'Pipeline not found' }
+			{ pipeline_id: 'pipe-2', cluster_url: '/alpha', error: 'Forbidden' }
 		])
 	})
 })

@@ -14,8 +14,10 @@ const SEARCH_LIMIT = 20
 
 const props = defineProps<{
 	clusterUrl?: string
-	/** Users who already have access and cannot be picked. */
+	/** Users who cannot be picked. */
 	excludeIds: Set<string>
+	/** Picking a user replaces the previous one. */
+	single?: boolean
 	disabled?: boolean
 }>()
 
@@ -30,13 +32,17 @@ let searchToken = 0
 const options = computed(() =>
 	results.value
 		.filter((u) => !props.excludeIds.has(u.user_id))
-		.map((u) => ({ ...u, label: u.display_name || u.username }))
+		.map((u) => ({
+			...u,
+			label: u.display_name || u.username,
+			subLabel: [u.display_name && u.username, u.email].filter(Boolean).join(' · ')
+		}))
 )
 
 const selectedIds = computed<string[]>({
 	get: () => selected.value.map((u) => u.user_id),
 	set: (ids) => {
-		selected.value = ids
+		selected.value = (props.single ? ids.slice(-1) : ids)
 			.map((id) => userCache.get(id))
 			.filter((u): u is IPipelineAccessUser => !!u)
 	}
@@ -83,8 +89,8 @@ onMounted(() => runSearch())
 			:options="options"
 			label-key="label"
 			value-key="user_id"
-			sub-label-key="email"
-			placeholder="Search user by name..."
+			sub-label-key="subLabel"
+			:placeholder="single ? 'Search new owner by username...' : 'Search by username...'"
 			empty-text="No users found matching filter"
 			pre-icon="magnify"
 			cache-key="pipeline-access-users"

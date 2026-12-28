@@ -11,6 +11,7 @@ import AppInputText from '@/components/app/input/AppInputText.vue'
 import AppInputSelect from '@/components/app/input/AppInputSelect.vue'
 
 const store = usePipelineBuildStore()
+const canEdit = computed(() => store.permissions.canEdit)
 
 const searchQuery = ref('')
 const selectedHostFilter = ref('all')
@@ -111,6 +112,7 @@ function toggleSelectAll() {
 }
 
 function toggleItem(item: any) {
+	if (!canEdit.value) return
 	const itemId = getItemId(item)
 	if (!itemId) return
 	const lower = itemId.toLowerCase()
@@ -164,10 +166,14 @@ function handleApply() {
 							<polyline points="2 17 12 22 22 17" />
 							<polyline points="2 12 12 17 22 12" />
 						</svg>
-						Select Items for Connection
+						{{ canEdit ? 'Select Items for Connection' : 'Items in Connection' }}
 					</h3>
 					<p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-						Choose items from selected pipeline hosts to process through this stream
+						{{
+							canEdit
+								? 'Choose items from selected pipeline hosts to process through this stream'
+								: 'Checked items are processed through this stream'
+						}}
 					</p>
 				</div>
 				<UiButton
@@ -211,6 +217,7 @@ function handleApply() {
 				class="px-6 py-2 bg-slate-100/60 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs"
 			>
 				<div
+					v-if="canEdit"
 					class="flex items-center gap-2 cursor-pointer select-none group"
 					@click="toggleSelectAll"
 				>
@@ -265,7 +272,8 @@ function handleApply() {
 					v-for="item in filteredItems"
 					v-else
 					:key="getItemId(item)"
-					class="flex items-center justify-between px-6 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition-colors"
+					class="flex items-center justify-between px-6 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+					:class="{ 'cursor-pointer': canEdit }"
 					@click="toggleItem(item)"
 				>
 					<div class="flex items-center gap-3 min-w-0">
@@ -309,9 +317,11 @@ function handleApply() {
 			<div
 				class="px-6 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-950/40"
 			>
-				<UiButton variant="ghost" size="sm" @click="handleClose"> Cancel </UiButton>
+				<UiButton variant="ghost" size="sm" @click="handleClose">
+					{{ canEdit ? 'Cancel' : 'Close' }}
+				</UiButton>
 
-				<UiButton size="sm" @click="handleApply">
+				<UiButton v-if="canEdit" size="sm" @click="handleApply">
 					Apply ({{ selectedItemIds.length }} Items)
 				</UiButton>
 			</div>

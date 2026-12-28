@@ -47,13 +47,15 @@ const props = defineProps<{
 	pipelineId: string | null
 	pipelineName?: string
 	clusterUrl?: string
+	/** Transferring can remove the caller's access, so unsaved edits must be saved first. */
+	hasUnsavedChanges?: boolean
 }>()
 
 const open = defineModel<boolean>('open', { required: true })
 
 const emit = defineEmits<{
-	/** Fired on close with whether any member was invited, updated, or removed. */
-	closed: [hasChanges: boolean]
+	/** Fired on close with whether access changed and whether the caller lost their own. */
+	closed: [hasChanges: boolean, accessLost: boolean]
 }>()
 
 const ROLE_OPTIONS: { value: PipelineMemberRole; label: string; description: string }[] = [
@@ -63,17 +65,32 @@ const ROLE_OPTIONS: { value: PipelineMemberRole; label: string; description: str
 
 const store = usePipelineAccessStore()
 const appStore = useAppStore()
-const { confirm } = useConfirm()
+const { confirm, confirmState } = useConfirm()
 
 const inviteUsers = ref<IPipelineAccessUser[]>([])
 const inviteRole = ref<PipelineMemberRole>('viewer')
+const transferring = ref(false)
+const changingRoles = ref(false)
+const newOwner = ref<IPipelineAccessUser[]>([])
 
 const busy = computed(() => store.loading.fetch || store.loading.mutate)
+const transferLabel = computed(() => (store.owner ? 'Transfer ownership' : 'Assign owner'))
 const totalCount = computed(() => store.memberCount + (store.owner ? 1 : 0))
 const excludeIds = computed(() => {
 	const ids = new Set(store.memberIds)
 	if (store.owner) ids.add(store.owner.user_id)
 	return ids
+})
+const ownerIds = computed(() => new Set(store.owner ? [store.owner.user_id] : []))
+const selectedMembers = computed(() =>
+	store.members.filter((m) => store.selectedIds.includes(m.user_id))
+)
+const ownerSubLabel = computed(() => {
+	const owner = store.owner
+	if (!owner) return ''
+	// The store uses the ID as the username when the owner lookup fails.
+	const username = owner.username !== owner.user_id ? `@${owner.username}` : ''
+	return [username, owner.email].filter(Boolean).join(' · ')
 })
 const allSelected = computed<boolean | 'indeterminate'>(() => {
 	if (store.selectedCount === 0) return false
@@ -86,13 +103,30 @@ watch(
 		if (isOpen && id) {
 			inviteUsers.value = []
 			inviteRole.value = 'viewer'
+			closeTransfer()
 			void store.open(id, props.clusterUrl)
 		} else if (!isOpen && previous?.[0]) {
-			emit('closed', store.hasChanges)
+			emit('closed', store.hasChanges, store.accessLost)
 			store.reset()
 		}
 	},
 	{ immediate: true }
+)
+
+// Waits for the confirm dialog, because leaving the builder may open its own, and for the
+// role change result, because closing clears the error it shows.
+watch(
+	() => store.accessLost && store.hasChanges && !confirmState.open && !changingRoles.value,
+	(lost) => {
+		if (lost) open.value = false
+	}
+)
+
+watch(
+	() => store.access !== null && !store.canTransfer,
+	(denied) => {
+		if (denied) closeTransfer()
+	}
 )
 
 function roleLabel(role: PipelineMemberRole) {
@@ -107,10 +141,19 @@ function plural(count: number, word: string) {
 	return `${count} ${word}${count === 1 ? '' : 's'}`
 }
 
-function notifyResult(ok: boolean, successTitle: string, successMessage: string) {
-	if (ok) appStore.showSuccess(successTitle, successMessage)
-	else appStore.showError('Pipeline Access', store.error || 'Request failed')
-	return ok
+function notifyResult(
+	ok: boolean,
+	users: IPipelineAccessUser[],
+	successTitle: string,
+	successMessage: string
+) {
+	if (ok) {
+		appStore.showSuccess(successTitle, successMessage)
+		return
+	}
+	const message = store.error || 'Request failed'
+	const rejected = users.find((u) => u.user_id === store.errorUserId)
+	appStore.showError('Pipeline Access', rejected ? `${userLabel(rejected)}: ${message}` : message)
 }
 
 function formatNames(users: IPipelineAccessUser[], max = 3) {
@@ -139,6 +182,7 @@ function onInvite() {
 			)
 			notifyResult(
 				ok,
+				users,
 				'Users Invited',
 				`${plural(users.length, 'user')} invited as ${roleLabel(role)}`
 			)
@@ -148,24 +192,41 @@ function onInvite() {
 	})
 }
 
+async function changeRoles(
+	members: IPipelineMember[],
+	role: PipelineMemberRole,
+	successTitle: string,
+	successMessage: string
+) {
+	changingRoles.value = true
+	const ok = await store.updateMemberRoles(
+		members.map((m) => m.user_id),
+		role
+	)
+	notifyResult(ok, members, successTitle, successMessage)
+	changingRoles.value = false
+	return ok
+}
+
 async function onChangeRole(member: IPipelineMember, role: PipelineMemberRole) {
 	if (member.role === role) return
-	const ok = await store.updateMemberRoles([member.user_id], role)
-	notifyResult(ok, 'Role Updated', `${userLabel(member)} is now ${roleLabel(role)}`)
+	await changeRoles(
+		[member],
+		role,
+		'Role Updated',
+		`${userLabel(member)} is now ${roleLabel(role)}`
+	)
 }
 
 async function onBulkChangeRole(role: PipelineMemberRole) {
-	const ids = [...store.selectedIds]
-	const ok = await store.updateMemberRoles(ids, role)
-	if (
-		notifyResult(
-			ok,
-			'Roles Updated',
-			`${plural(ids.length, 'member')} changed to ${roleLabel(role)}`
-		)
-	) {
-		store.clearSelection()
-	}
+	const members = selectedMembers.value
+	const ok = await changeRoles(
+		members,
+		role,
+		'Roles Updated',
+		`${plural(members.length, 'member')} changed to ${roleLabel(role)}`
+	)
+	if (ok) store.clearSelection()
 }
 
 function promptRemove(members: IPipelineMember[]) {
@@ -184,15 +245,55 @@ function promptRemove(members: IPipelineMember[]) {
 		cancelText: 'Cancel',
 		onConfirm: async () => {
 			const ok = await store.removeMembers(members.map((m) => m.user_id))
-			notifyResult(ok, 'Members Removed', `${plural(members.length, 'member')} removed`)
+			notifyResult(
+				ok,
+				members,
+				'Members Removed',
+				`${plural(members.length, 'member')} removed`
+			)
 			return ok
 		}
 	})
 }
 
-function onBulkRemove() {
-	const ids = new Set(store.selectedIds)
-	promptRemove(store.members.filter((m) => ids.has(m.user_id)))
+function closeTransfer() {
+	newOwner.value = []
+	transferring.value = false
+}
+
+function onTransfer() {
+	const user = newOwner.value[0]
+	if (!user) return
+	const previous = store.owner
+	const pipeline = props.pipelineName || 'this pipeline'
+	void confirm({
+		title: previous ? 'Transfer Ownership' : 'Assign Owner',
+		badge: 'Owner',
+		badgeTone: 'warning',
+		description: previous
+			? `Transfer "${pipeline}" from ${userLabel(previous)} to ${userLabel(user)}?\n${userLabel(previous)} will lose access unless their role covers all pipelines. Only the new owner or an administrator can undo this.`
+			: `Make ${userLabel(user)} the owner of "${pipeline}"?`,
+		confirmText: previous ? 'Transfer' : 'Assign',
+		confirmLoadingText: previous ? 'Transferring...' : 'Assigning...',
+		confirmVariant: previous ? 'destructive' : 'default',
+		cancelText: 'Cancel',
+		onConfirm: async () => {
+			const ok = await store.transferOwnership(user.user_id)
+			notifyResult(
+				ok,
+				[user],
+				previous ? 'Ownership Transferred' : 'Owner Assigned',
+				`${userLabel(user)} now owns "${pipeline}"`
+			)
+			if (ok) {
+				inviteUsers.value = inviteUsers.value.filter((u) => u.user_id !== user.user_id)
+				closeTransfer()
+			}
+			// Retrying cannot work once the pipeline is hidden from the caller.
+			if (store.accessLost) open.value = false
+			return ok || store.accessLost
+		}
+	})
 }
 
 function onToggleAll(value: boolean | 'indeterminate') {
@@ -227,16 +328,48 @@ function onToggleAll(value: boolean | 'indeterminate') {
 					· {{ pipelineName }}
 				</span>
 				<UiDialogDescription class="sr-only">
-					Invite users and manage their access to this pipeline
+					View and manage who can access this pipeline
 				</UiDialogDescription>
 			</UiDialogHeader>
 
 			<!-- Invite + bulk actions -->
+			<!-- Hidden instead of removed, because the picker holds the names of the picked users. -->
 			<div
-				v-if="store.canManage"
+				v-show="store.canInvite"
 				class="p-3 border-b border-border flex flex-col gap-2 bg-muted/40"
 			>
-				<div class="flex items-start gap-2">
+				<div
+					v-if="transferring"
+					class="flex items-start gap-2"
+					data-testid="access-transfer-form"
+				>
+					<AccessUserPicker
+						v-model="newOwner"
+						:cluster-url="clusterUrl"
+						:exclude-ids="ownerIds"
+						:disabled="busy"
+						single
+					/>
+					<UiButton
+						variant="outline"
+						size="xs"
+						class="h-9 shrink-0"
+						:disabled="busy"
+						@click="closeTransfer"
+					>
+						Cancel
+					</UiButton>
+					<UiButton
+						size="xs"
+						class="h-9 shrink-0"
+						:disabled="busy || newOwner.length === 0"
+						data-testid="access-transfer-submit"
+						@click="onTransfer"
+					>
+						{{ store.owner ? 'Transfer' : 'Assign' }}
+					</UiButton>
+				</div>
+				<div v-show="!transferring" class="flex items-start gap-2">
 					<AccessUserPicker
 						v-model="inviteUsers"
 						:cluster-url="clusterUrl"
@@ -321,7 +454,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 							size="xs"
 							class="h-7"
 							:disabled="busy"
-							@click="onBulkRemove"
+							@click="promptRemove(selectedMembers)"
 						>
 							Remove
 						</UiButton>
@@ -357,7 +490,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 						class="h-8 flex items-center gap-2.5 px-4 bg-muted/50 border-b border-border text-[10px] font-semibold tracking-wider text-muted-foreground uppercase"
 					>
 						<UiCheckbox
-							v-if="store.canManage"
+							v-if="store.canManageInvitations"
 							:model-value="allSelected"
 							:disabled="busy || store.memberCount === 0"
 							aria-label="Select all members"
@@ -365,24 +498,29 @@ function onToggleAll(value: boolean | 'indeterminate') {
 						/>
 						<span class="flex-1">User</span>
 						<span class="w-[96px]">Role</span>
-						<span v-if="store.canManage" class="w-7" />
+						<span v-if="store.canManageInvitations" class="w-7" />
 					</div>
 
 					<div class="p-1">
 						<div
-							v-if="store.owner"
+							data-testid="access-owner-row"
 							class="h-11 flex items-center gap-2.5 px-3 border-b border-border/50"
 						>
-							<span v-if="store.canManage" class="w-4 shrink-0" />
+							<span v-if="store.canManageInvitations" class="w-4 shrink-0" />
 							<div class="flex-1 min-w-0 flex flex-col">
-								<span class="text-xs font-semibold text-foreground truncate">
-									{{ userLabel(store.owner) }}
+								<span
+									class="text-xs font-semibold truncate"
+									:class="
+										store.owner ? 'text-foreground' : 'text-muted-foreground'
+									"
+								>
+									{{ store.owner ? userLabel(store.owner) : 'No owner' }}
 								</span>
 								<span
-									v-if="store.owner.email"
+									v-if="ownerSubLabel"
 									class="text-[10px] text-muted-foreground truncate"
 								>
-									{{ store.owner.email }}
+									{{ ownerSubLabel }}
 								</span>
 							</div>
 							<span class="w-[96px]">
@@ -393,7 +531,23 @@ function onToggleAll(value: boolean | 'indeterminate') {
 									Owner
 								</UiBadge>
 							</span>
-							<span v-if="store.canManage" class="w-7" />
+							<UiButton
+								v-if="store.canTransfer"
+								variant="ghost"
+								size="icon"
+								class="h-7 w-7 text-muted-foreground hover:text-primary"
+								:disabled="busy || hasUnsavedChanges"
+								:title="
+									hasUnsavedChanges
+										? 'Save your changes before transferring ownership'
+										: transferLabel
+								"
+								:aria-label="transferLabel"
+								data-testid="access-transfer-button"
+								@click="transferring = true"
+							>
+								<UiIcon name="account-switch-outline" size="16px" />
+							</UiButton>
 						</div>
 
 						<div
@@ -408,7 +562,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 							data-testid="access-member-row"
 						>
 							<UiCheckbox
-								v-if="store.canManage"
+								v-if="store.canManageInvitations"
 								:model-value="store.selectedIds.includes(member.user_id)"
 								:disabled="busy"
 								:aria-label="`Select ${member.username}`"
@@ -420,16 +574,13 @@ function onToggleAll(value: boolean | 'indeterminate') {
 								<span class="text-xs font-semibold text-foreground truncate">
 									{{ userLabel(member) }}
 								</span>
-								<span
-									v-if="member.email"
-									class="text-[10px] text-muted-foreground truncate"
-								>
-									{{ member.email }}
+								<span class="text-[10px] text-muted-foreground truncate">
+									@{{ member.username }}
 								</span>
 							</div>
 
 							<UiSelect
-								v-if="store.canManage"
+								v-if="store.canManageInvitations"
 								:model-value="member.role"
 								:disabled="busy"
 								@update:model-value="
@@ -458,7 +609,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 							</span>
 
 							<UiButton
-								v-if="store.canManage"
+								v-if="store.canManageInvitations"
 								variant="ghost"
 								size="icon"
 								class="h-7 w-7 text-muted-foreground hover:text-destructive"
@@ -479,10 +630,14 @@ function onToggleAll(value: boolean | 'indeterminate') {
 								size="24px"
 								class="text-muted-foreground"
 							/>
-							<span class="text-xs font-medium text-foreground"
-								>Only the owner has access</span
-							>
-							<span v-if="store.canManage" class="text-[11px] text-muted-foreground">
+							<span class="text-xs font-medium text-foreground">
+								{{
+									store.owner
+										? 'Only the owner has access'
+										: 'No owner or members'
+								}}
+							</span>
+							<span v-if="store.canInvite" class="text-[11px] text-muted-foreground">
 								Search for users above to share this pipeline.
 							</span>
 						</div>
@@ -495,7 +650,7 @@ function onToggleAll(value: boolean | 'indeterminate') {
 			>
 				<span class="text-[10px] text-muted-foreground">
 					{{
-						store.canManage
+						store.canInvite
 							? 'Editors can edit and invite · Viewers can only view'
 							: 'You can view who has access to this pipeline'
 					}}

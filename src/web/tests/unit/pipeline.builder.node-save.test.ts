@@ -27,6 +27,25 @@ describe('Pipeline Builder: Node Content Save Integration (updatePipelineNode)',
 		} as any)
 	})
 
+	it('stays dirty when the canvas is edited while saving', async () => {
+		let finishSave!: (value: any) => void
+		const saved = { success: true, data: { graph: { nodes: [], relations: [] } } }
+		vi.spyOn(pipelinesApi, 'updatePipelineGraph').mockReturnValueOnce(
+			new Promise((resolve) => (finishSave = resolve))
+		)
+		store.markDirty()
+
+		const saving = store.saveGraph()
+		store.markDirty()
+		finishSave(saved)
+		expect(await saving).toBe(true)
+		expect(store.isDirty).toBe(true)
+
+		vi.spyOn(pipelinesApi, 'updatePipelineGraph').mockResolvedValueOnce(saved as any)
+		expect(await store.saveGraph()).toBe(true)
+		expect(store.isDirty).toBe(false)
+	})
+
 	it('successfully executes Stage 1 (updatePipelineGraph) followed by Stage 2 (updatePipelineNode) for all node types', async () => {
 		// Mock nodes on canvas: 1 source, 1 processor_group, 1 sink
 		store.nodes = [

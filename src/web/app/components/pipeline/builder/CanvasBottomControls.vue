@@ -111,6 +111,7 @@ function handleAutoLayout() {
 
 		<!-- Auto Layout Button -->
 		<button
+			v-if="store.permissions.canEdit"
 			type="button"
 			class="h-[33px] px-3 flex items-center gap-2 bg-white dark:bg-slate-900 border border-[#D8D9DB] dark:border-slate-700 rounded-[3px] hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shadow-xs"
 			title="Auto Layout"
