@@ -81,6 +81,10 @@ const excludeIds = computed(() => {
 	if (store.owner) ids.add(store.owner.user_id)
 	return ids
 })
+const ownerIds = computed(() => new Set(store.owner ? [store.owner.user_id] : []))
+const selectedMembers = computed(() =>
+	store.members.filter((m) => store.selectedIds.includes(m.user_id))
+)
 const ownerSubLabel = computed(() => {
 	const owner = store.owner
 	if (!owner) return ''
