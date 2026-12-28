@@ -648,3 +648,154 @@ async fn invalid_edits_are_atomic_and_admin_creation_is_bounded() {
         .await;
     }
 }
+
+async fn role_with(h: &Harness, sa: &TestUser, name: &str, permissions: Value) -> Value {
+    expect(
+        h.request(POST, ROLES, sa)
+            .json(&json!({"name":name, "level":"Standard", "permissions":permissions})),
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+async fn login_status(h: &Harness, username: &str, password: &str) -> StatusCode {
+    send(
+        h.unauthenticated_request(POST, "/api/v1/auth/login")
+            .json(&json!({"username":username, "password":password})),
+    )
+    .await
+    .0
+}
+
+#[tokio::test]
+async fn password_reset_requires_covering_the_target_grants() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let holder = h.user("holder").await;
+    h.set_local_password(&holder, "original").await;
+    let powerful = role_with(
+        &h,
+        &sa,
+        "Powerful",
+        json!([{"action":"roles:edit","scope":{"kind":"all"}}]),
+    )
+    .await;
+    expect(assign(&h, &sa, &holder, &powerful), StatusCode::OK).await;
+    let path = format!("/api/v1/users/{}", holder.user_id);
+
+    expect(
+        h.request(PATCH, &path, &admin)
+            .json(&json!({"display_name":"changed", "password":"stolen"})),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(login_status(&h, "holder", "original").await, StatusCode::OK);
+    let user = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
+    assert_ne!(user["display_name"], "changed");
+
+    expect(
+        h.request(PATCH, &path, &sa)
+            .json(&json!({"password":"replaced"})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(login_status(&h, "holder", "replaced").await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn sso_and_username_changes_require_covering_the_target_grants() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let holder = h.user("holder").await;
+    h.pool
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            "UPDATE users SET oidc_subject = 'original-subject' WHERE user_id = $1",
+            &[&holder.user_id],
+        )
+        .await
+        .unwrap();
+    let powerful = role_with(
+        &h,
+        &sa,
+        "Powerful",
+        json!([{"action":"roles:edit","scope":{"kind":"all"}}]),
+    )
+    .await;
+    expect(assign(&h, &sa, &holder, &powerful), StatusCode::OK).await;
+    let path = format!("/api/v1/users/{}", holder.user_id);
+    let unlink = format!("{path}/unlink-sso");
+
+    for change in [
+        json!({"username":"attacker"}),
+        json!({"allow_sso":true}),
+        json!({"allow_sso":null}),
+    ] {
+        expect(
+            h.request(PATCH, &path, &admin).json(&change),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+    expect(h.request(POST, &unlink, &admin), StatusCode::FORBIDDEN).await;
+    let user = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
+    assert_eq!(user["username"], "holder");
+    assert_eq!(user["allow_sso"], false);
+    assert_eq!(user["sso_linked"], true);
+
+    // Fields that cannot be used to sign in as the holder follow level alone.
+    let user = expect(
+        h.request(PATCH, &path, &admin)
+            .json(&json!({"display_name":"managed", "email":"h@example.test", "adm_status":0})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(user["display_name"], "managed");
+    assert_eq!(user["email"], "h@example.test");
+    assert_eq!(user["adm_status"], 0);
+
+    expect(h.request(POST, &unlink, &sa), StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn admin_still_manages_sign_in_for_covered_accounts() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let member = h.user("member").await;
+    let operator = h.user_with_role("operator", "operator").await;
+    let custom = h.user("custom").await;
+    let covered = role_with(
+        &h,
+        &sa,
+        "Covered",
+        json!([{"action":"users:reset_password","scope":{"kind":"below_actor"}}]),
+    )
+    .await;
+    expect(assign(&h, &sa, &custom, &covered), StatusCode::OK).await;
+
+    for (user, username) in [
+        (&member, "member"),
+        (&operator, "operator"),
+        (&custom, "custom"),
+    ] {
+        let path = format!("/api/v1/users/{}", user.user_id);
+        let renamed = format!("{username}-renamed");
+        expect(
+            h.request(PATCH, &path, &admin)
+                .json(&json!({"username":renamed, "password":"reset", "allow_sso":true})),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(login_status(&h, &renamed, "reset").await, StatusCode::OK);
+        expect(
+            h.request(POST, &format!("{path}/unlink-sso"), &admin),
+            StatusCode::OK,
+        )
+        .await;
+    }
+}

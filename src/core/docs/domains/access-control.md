@@ -22,6 +22,7 @@ Read this before changing authentication, permissions, user management, or pipel
 
 - `users:view` allows basic account reads. `users:view_email` and `users:view_sso` independently control response fields. Member and Operator can read their own email and SSO status; Admin and Superadmin can read those fields on any account. `users:manage_sso` is separate and does not imply read access. Use the shared response projection in the [user handlers](../../crates/api/src/handlers/users/mod.rs).
 - Check each supplied account-update field. `users:edit_self` covers own display name and email; username edits require `users:edit`. Status and SSO changes require `users:set_status` and `users:manage_sso`. Self-service local password changes require `users:change_own_password` and the current password; a password in a generic update requires `users:reset_password`. Change roles through `PUT /api/v1/users/{user_id}/role`, not generic account updates.
+- Changing a password, username or `allow_sso` through a generic update, or unlinking SSO, requires `can_change_sign_in`: the field's action at the target's level **and** coverage of the target's current grants. Otherwise the caller could sign in as the account and exceed the permission ceiling. Usernames count because the first SSO login links by username. A role holding only `users:reset_password` therefore cannot reset a Member unless it also covers Member's grants. Display name, email, status and deletion do not compare grants.
 - `can_create_user` requires `users:create` and coverage of the initial role's current grants. Only builtin Member (omitted or selected by UUID) skips the assignment check. Other roles also require `users:assign_role` covering the destination level. A new account has no current target.
 - `can_assign_role` always requires `users:assign_role`, even for reassignment to Member. Check the current target and destination levels, but compare grants only with the destination. Admin can promote a lower account to an Admin-equivalent role but cannot then manage that peer or assign Superadmin's broader grants.
 - Preserve the lock order in `lock_account_write`: users table, account rows in UUID order, then authorization definitions. Keep password hashing outside these locks. After locking, reload authority with `account_write_authorization`; for SSO callers, the account must still allow SSO and match the verified subject.
@@ -51,14 +52,6 @@ Read this before changing authentication, permissions, user management, or pipel
 - `DELETE /api/v1/roles/{role_id}` requires `roles:delete` at the current level and coverage of current grants. Only unassigned custom roles can be deleted. Reassign all accounts first, including disabled ones. Admin cannot delete by default.
 - Builtin Superadmin cannot be edited. An equivalent custom role remains mutable, does not count toward recovery and has no last-holder guard.
 - Use `AccountWriteLock::RoleDefinition` before loading write authority. It locks the users table, caller row, administration levels, roles and grants in account-write order, taking write-compatible locks on definitions from the outset. Commit the parent, timestamp and grant changes together. Per-target capability responses remain deferred.
-
-## Known pitfalls
-
-### Password resets can expose privileged Standard accounts
-
-A Superadmin can give a custom role Superadmin-equivalent permissions and still set its level to `Standard`. By default, Admin can reset the local password of any account below `Protected`. An Admin could then sign in as a holder of that role and gain permissions they cannot grant directly.
-
-The permission ceiling applies to role assignment, not password resets. Use `Protected` for roles whose holders must be outside the default Admin reset scope. The API does not enforce this choice.
 
 ## Verification
 

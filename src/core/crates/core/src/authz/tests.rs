@@ -438,3 +438,39 @@ fn private_fields_and_management_have_separate_scopes() {
     assert!(reader.allows(Action::UsersViewSso, other));
     assert!(!reader.allows(Action::UsersManageSso, other));
 }
+
+#[test]
+fn sign_in_changes_require_level_action_and_grant_coverage() {
+    let caller = |scope: Scope| {
+        actor(role(
+            ADMIN,
+            [
+                (Action::ConfigView, Scope::All),
+                (Action::UsersEdit, Scope::BelowActor),
+                (Action::UsersResetPassword, scope),
+            ],
+        ))
+    };
+    let admin = caller(Scope::BelowActor);
+    let can_reset = |actor: &Actor, role: &Role| {
+        actor.can_change_sign_in(
+            Action::UsersResetPassword,
+            UserTarget {
+                user_id: OTHER,
+                role,
+            },
+        )
+    };
+
+    let covered = role(STANDARD, [(Action::ConfigView, Scope::All)]);
+    assert!(can_reset(&admin, &covered));
+    let missing_grant = role(STANDARD, [(Action::ConfigEdit, Scope::All)]);
+    assert!(!can_reset(&admin, &missing_grant));
+    let wider_scope = role(STANDARD, [(Action::UsersEdit, Scope::All)]);
+    assert!(!can_reset(&admin, &wider_scope));
+    let peer = role(ADMIN, [(Action::ConfigView, Scope::All)]);
+    assert!(!can_reset(&admin, &peer));
+    assert!(can_reset(&caller(Scope::All), &peer));
+    let without_action = actor(role(ADMIN, [(Action::ConfigView, Scope::All)]));
+    assert!(!can_reset(&without_action, &covered));
+}

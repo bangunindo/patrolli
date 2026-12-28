@@ -230,6 +230,12 @@ impl Actor {
             })
     }
 
+    /// Changing how an account signs in can hand over its authority, so the
+    /// caller must cover the target's current grants as well as its level.
+    pub fn can_change_sign_in(&self, action: Action, target: UserTarget<'_>) -> bool {
+        self.allows(action, Resource::User(target)) && self.covers_permissions(target.role)
+    }
+
     pub fn can_create_role(&self, proposed: &Role) -> bool {
         proposed.definition.builtin_key.is_none()
             && self.has(Action::RolesCreate, Resource::Role(proposed))

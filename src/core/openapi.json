@@ -6838,7 +6838,7 @@
           "users"
         ],
         "summary": "Update a user",
-        "description": "Only supplied fields change. Password resets require users:reset_password,\neven for the caller; self-service uses the change-password endpoint.",
+        "description": "Only supplied fields change. Password resets require users:reset_password,\neven for the caller; self-service uses the change-password endpoint.\nChanging the password, username or allow_sso also requires the caller's role\nto cover every permission in the target's role.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -7036,7 +7036,7 @@
           "users"
         ],
         "summary": "Unlink a user's SSO account",
-        "description": "The next SSO login that matches the username links again, so this also fixes a\nuser whose identity provider account was recreated. `allow_sso` is not changed.",
+        "description": "The next SSO login that matches the username links again, so this also fixes a\nuser whose identity provider account was recreated. `allow_sso` is not changed.\nRequires users:manage_sso, and the caller's role must cover every permission in\nthe target's role.",
         "operationId": "unlink_sso",
         "parameters": [
           {
