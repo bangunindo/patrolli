@@ -355,7 +355,7 @@ docker compose -f web/compose.yaml up -d
 
 A username and a password sign you in to one cluster only, because each cluster has its own users. To work on another cluster, open the user menu at the top right, click **Log Out**, and sign in again with the other cluster.
 
-The **Sign in with Keycloak** button works after you set up single sign-on. Single sign-on also lets you switch clusters without signing in again. See [Authentication](./authentication).
+The **Sign in with Keycloak** button works after you set up single sign-on. Single sign-on also lets you switch clusters without signing in again. See [Keycloak](./authentication-keycloak).
 
 ## Troubleshooting
 

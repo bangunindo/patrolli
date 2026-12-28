@@ -70,7 +70,15 @@ export default defineConfig({
                             { text: "Single Node with Backend", link: "/getting-started/deployment/single-node-with-backend" },
                             { text: "Clustering", link: "/getting-started/deployment/clustering" },
                             { text: "Multiple Cluster", link: "/getting-started/deployment/multiple-cluster" },
-                            { text: "Authentication", link: "/getting-started/deployment/authentication" },
+                            {
+                                text: "Authentication",
+                                link: "/getting-started/deployment/authentication",
+                                collapsed: true,
+                                items: [
+                                    { text: "Keycloak", link: "/getting-started/deployment/authentication-keycloak" },
+                                    { text: "Google Workspace", link: "/getting-started/deployment/authentication-google-workspace" },
+                                ],
+                            },
                             { text: "Rotate Secret Keys", link: "/getting-started/deployment/rotate-secret-keys" },
                         ],
                     },
