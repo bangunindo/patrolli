@@ -18,6 +18,13 @@ let content = fs.readFileSync(schemaPath, 'utf8')
 const original = content
 
 const patches = [
+	// Orval emits `= ;` for an empty-object default behind a $ref, which is a syntax error
+	...['csvTypeCastDefault', 'lookupTableFileFormatTypeCastDefault'].map((name) => ({
+		name,
+		unpatched: new RegExp(`(export const ${name} =)\\s*;`),
+		patched: new RegExp(`export const ${name} = \\{\\}`),
+		replacement: '$1 {};'
+	})),
 	{
 		name: 'bgpListenerEventsDefault',
 		// Keep narrow literal type for BgpEvents.default(bgpListenerEventsDefault)
