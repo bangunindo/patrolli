@@ -25,7 +25,7 @@ definePageMeta({
 const route = useRoute()
 const appStore = useAppStore()
 const authStore = useAuthStore()
-const { productName } = useBranding()
+const { productName, logoLightUrl } = useBranding()
 
 const safeRedirect = computed(() => sanitizeRedirectPath(route.query.redirect))
 
@@ -139,9 +139,9 @@ const loginWithOidc = async () => {
 	>
 		<div class="flex flex-col items-center mb-4">
 			<img
-				src="/logo-light.svg"
+				:src="logoLightUrl"
 				:alt="productName"
-				class="h-6 sm:h-7 w-auto select-none mb-3"
+				class="h-6 sm:h-7 w-auto max-w-[200px] object-contain select-none mb-3"
 			/>
 			<h1
 				class="text-2xl sm:text-[18px] font-bold leading-tight text-[#0F172A] tracking-tight"

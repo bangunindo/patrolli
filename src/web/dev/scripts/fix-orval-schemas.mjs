@@ -17,14 +17,15 @@ if (!fs.existsSync(schemaPath)) {
 let content = fs.readFileSync(schemaPath, 'utf8')
 const original = content
 
+// Orval emits nothing for a `{}` default on a $ref, which is a syntax error.
+content = content.replace(/^(export const \w+Default = );$/gm, '$1{};')
+
+// Orval can omit the zod import from the reusable schemas file.
+if (!/^import \* as zod from ['"]zod['"]/m.test(content)) {
+	content = content.replace(/^export /m, "import * as zod from 'zod';\n\nexport ")
+}
+
 const patches = [
-	// Orval emits `= ;` for an empty-object default behind a $ref, which is a syntax error
-	...['csvTypeCastDefault', 'lookupTableFileFormatTypeCastDefault'].map((name) => ({
-		name,
-		unpatched: new RegExp(`(export const ${name} =)\\s*;`),
-		patched: new RegExp(`export const ${name} = \\{\\}`),
-		replacement: '$1 {};'
-	})),
 	{
 		name: 'bgpListenerEventsDefault',
 		// Keep narrow literal type for BgpEvents.default(bgpListenerEventsDefault)

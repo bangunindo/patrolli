@@ -5,7 +5,6 @@
  * RESTful API for Patrolli monitoring system
  * OpenAPI spec version: 0.1.0-beta.19
  */
-
 import * as zod from 'zod'
 
 export const OtelValue = zod.union([
@@ -607,6 +606,26 @@ export const Batch = zod.object({
 
 export type Batch = zod.input<typeof Batch>
 export type BatchOutput = zod.output<typeof Batch>
+
+export const bgpMaxRowsMin = 0
+
+export const Bgp = zod
+	.object({
+		listener: zod.uuid().describe('the listener that writes this table'),
+		max_rows: zod
+			.int()
+			.min(bgpMaxRowsMin)
+			.optional()
+			.describe(
+				'hard cap on stored routes, across every router and VRF. once reached,\nnew prefixes are rejected; known ones are still updated.'
+			)
+	})
+	.describe(
+		"A route table written by one BGP\/BMP listener.\n\nThe columns and the key are fixed ([`bgp::COLUMNS`], [`Bgp::key`]): the\nlistener is the only writer, and it knows one row shape. Which routes it\nkeeps (VRFs, RIB views) is the listener's config, not the table's."
+	)
+
+export type Bgp = zod.input<typeof Bgp>
+export type BgpOutput = zod.output<typeof Bgp>
 
 export const OnFull = zod
 	.enum(['drop', 'wait'])
@@ -1213,6 +1232,7 @@ export type ClickhouseOutput = zod.output<typeof Clickhouse>
 export const ValueType = zod.enum(['bool', 'double', 'integer', 'string', 'ip'])
 
 export type ValueType = zod.input<typeof ValueType>
+export type ValueTypeOutput = zod.output<typeof ValueType>
 
 export const ColumnSpec = zod.object({
 	name: zod.string(),
@@ -1220,10 +1240,12 @@ export const ColumnSpec = zod.object({
 })
 
 export type ColumnSpec = zod.input<typeof ColumnSpec>
+export type ColumnSpecOutput = zod.output<typeof ColumnSpec>
 
 export const Compression = zod.enum(['none', 'gzip', 'zstd', 'lz4'])
 
 export type Compression = zod.input<typeof Compression>
+export type CompressionOutput = zod.output<typeof Compression>
 
 export const SnmpV1 = zod.object({
 	address: zod.string(),
@@ -2492,239 +2514,16 @@ export type CreateListenerResponse = zod.input<typeof CreateListenerResponse>
 export type CreateListenerResponseOutput = zod.output<typeof CreateListenerResponse>
 
 export const createPipelineRequestAdmStatusDefault = 1
-export const createPipelineRequestVisibilityDefault = 0
 
 export const CreatePipelineRequest = zod.object({
 	adm_status: zod.int().default(createPipelineRequestAdmStatusDefault),
 	host_ids: zod.array(zod.uuid()).optional().describe('Hosts whose items the canvas may use.'),
 	name: zod.string(),
-	sink_ids: zod.array(zod.uuid()).optional().describe('Sinks the canvas may use.'),
-	visibility: zod.int().default(createPipelineRequestVisibilityDefault)
+	sink_ids: zod.array(zod.uuid()).optional().describe('Sinks the canvas may use.')
 })
 
 export type CreatePipelineRequest = zod.input<typeof CreatePipelineRequest>
 export type CreatePipelineRequestOutput = zod.output<typeof CreatePipelineRequest>
-
-export const DropAttributes = zod.object({
-	keys: zod.record(zod.string(), zod.array(zod.string()))
-})
-
-export type DropAttributes = zod.input<typeof DropAttributes>
-export type DropAttributesOutput = zod.output<typeof DropAttributes>
-
-export const RenameAttributes = zod.object({
-	rename_map: zod.record(zod.string(), zod.record(zod.string(), zod.string()))
-})
-
-export type RenameAttributes = zod.input<typeof RenameAttributes>
-export type RenameAttributesOutput = zod.output<typeof RenameAttributes>
-
-export const Transform = zod
-	.object({
-		opl: zod
-			.string()
-			.describe(
-				'An OPL program: the signals it applies to (`logs`, `traces`, `metrics`,\n`signals`, or one metric type such as `gauges`) followed by\n`|`-separated operators (`where`, `drop`, `set`, `rename`, `remove`,\n`apply`, `if`\/`else`), e.g.\n`logs | where severity_number >= 17 | set attributes[\"critical\"] = true`.'
-			)
-	})
-	.describe(
-		'An OPL program: the signals it applies to (`logs`, `traces`, `metrics`,\n`signals`, or one metric type such as `gauges`) followed by\n`|`-separated operators (`where`, `drop`, `set`, `rename`, `remove`,\n`apply`, `if`\/`else`), e.g.\n`logs | where severity_number >= 17 | set attributes[\"critical\"] = true`.'
-	)
-	.describe(
-		'Transform telemetry with a program, keyed by its language (one key, e.g.\n`opl: ...`). OPL is the only language so far.\n\nBatches of a signal the program does not select pass through unchanged. A\nbatch the engine fails on is dropped and counted as errored. `route_to` is\nnot supported: route with processor inputs instead.'
-	)
-
-export type Transform = zod.input<typeof Transform>
-export type TransformOutput = zod.output<typeof Transform>
-
-export const DnsRecordType = zod.enum(['ptr']).describe('DNS record types a rule can ask for.')
-
-export type DnsRecordType = zod.input<typeof DnsRecordType>
-export type DnsRecordTypeOutput = zod.output<typeof DnsRecordType>
-
-export const DnsLookupRule = zod
-	.object({
-		input: AttributeLookupInput.describe(
-			'The attribute holding the address: one key, fallback keys tried in\norder, or a regex capture of the value. Always read as an IP (text, or\nthe bare-integer form), so `cast` may be left out; if set it must be\n`ip`. A record rule may read a resource attribute.'
-		),
-		output: zod
-			.string()
-			.describe('Destination attribute key; the answer is written as a string.'),
-		record: DnsRecordType.describe('What is asked about the input.'),
-		table: AttributeTable.describe(
-			'Destination attribute table and default location of the input\nattribute. `record` means log, span or metric attributes.'
-		),
-		when: zod
-			.union([
-				AttributeFilter.describe(
-					'Further record-selection predicate, ANDed with the top-level `when`.'
-				),
-				zod.null()
-			])
-			.optional()
-	})
-	.describe('One question per record and the attribute its answer is written to.')
-
-export type DnsLookupRule = zod.input<typeof DnsLookupRule>
-export type DnsLookupRuleOutput = zod.output<typeof DnsLookupRule>
-
-export const dnsLookupOverwriteDefault = false
-
-export const DnsLookup = zod
-	.object({
-		lookups: zod
-			.array(DnsLookupRule)
-			.describe(
-				'Independent lookups; must not be empty. Destination keys must not\noverlap within an attribute table.'
-			),
-		overwrite: zod
-			.boolean()
-			.default(dnsLookupOverwriteDefault)
-			.describe(
-				'Replace existing destination values. Defaults to insert-only: a key\nalready present for the destination parent is left unchanged.'
-			),
-		when: zod
-			.union([
-				AttributeFilter.describe(
-					"Record-selection predicate over incoming attributes, evaluated once for\nall rules and ANDed with each rule's own `when`. Omitted means every\nrecord is eligible; unselected records pass through unchanged.\n\nFor a resource or scope destination every predicate leaf must reference\nthat same table; a record destination may reference any table."
-				),
-				zod.null()
-			])
-			.optional()
-	})
-	.describe(
-		"Enrich attributes with DNS answers.\n\nA lookup never waits for DNS: it reads the node's DNS cache, and an address\nthat is not cached yet (or whose answer has expired) is queued for the\nresolver and left unenriched until a later record finds the answer. The\nfirst records of a new address therefore pass through unchanged.\n\nMissing inputs, values that are not addresses, cache misses and negative\nanswers leave the destination unchanged. Every rule reads the incoming\nattributes: another rule's output is not visible as an input."
-	)
-
-export type DnsLookup = zod.input<typeof DnsLookup>
-export type DnsLookupOutput = zod.output<typeof DnsLookup>
-
-export const MaskValue = zod.union([zod.string(), zod.int(), zod.number(), zod.null()])
-
-export type MaskValue = zod.input<typeof MaskValue>
-export type MaskValueOutput = zod.output<typeof MaskValue>
-
-export const MaskOperation = zod.union([
-	zod.object({
-		mask_with: MaskValue.describe(
-			'A literal, typed replacement; strings are never interpreted as templates.'
-		),
-		operation: zod.enum(['full'])
-	}),
-	zod.object({
-		mask_with: zod
-			.string()
-			.describe('A literal string replacement; capture groups are not expanded.'),
-		operation: zod.enum(['partial']),
-		value_regex: zod
-			.string()
-			.describe('Replace all capture groups, or the whole match when there are no groups.')
-	})
-])
-
-export type MaskOperation = zod.input<typeof MaskOperation>
-export type MaskOperationOutput = zod.output<typeof MaskOperation>
-
-export const MaskRule = MaskOperation.and(
-	zod.object({
-		attribute_key: zod.string(),
-		length: zod
-			.int()
-			.min(1)
-			.nullish()
-			.describe(
-				'Maximum matched Unicode characters to mask when preserve_length is enabled.\nOmit to mask the entire match; any remaining characters are kept.'
-			),
-		preserve_length: zod.boolean().optional(),
-		table: AttributeTable
-	})
-).describe('Mask one exact attribute key with its own replacement and length settings.')
-
-export type MaskRule = zod.input<typeof MaskRule>
-export type MaskRuleOutput = zod.output<typeof MaskRule>
-
-export const MaskAttributes = zod
-	.object({
-		masks: zod
-			.array(MaskRule)
-			.min(1)
-			.describe(
-				'Independent masking rules; must not be empty. Each table\/key pair may\noccur only once, and every rule reads the incoming values.'
-			)
-	})
-	.describe('Mask multiple attributes, rebuilding each affected attribute table once.')
-
-export type MaskAttributes = zod.input<typeof MaskAttributes>
-export type MaskAttributesOutput = zod.output<typeof MaskAttributes>
-
-export const ProcessorConfig = zod.union([
-	zod.object({
-		type: zod.enum(['null'])
-	}),
-	zod.object({
-		config: AttributeFilter,
-		type: zod.enum(['attribute_filter'])
-	}),
-	zod.object({
-		config: DropAttributes,
-		type: zod.enum(['drop_attributes'])
-	}),
-	zod.object({
-		config: AddAttributes,
-		type: zod.enum(['add_attributes'])
-	}),
-	zod.object({
-		config: RenameAttributes,
-		type: zod.enum(['rename_attributes'])
-	}),
-	zod.object({
-		config: AttributeLookup,
-		type: zod.enum(['attribute_lookup'])
-	}),
-	zod.object({
-		config: AttributeCollect,
-		type: zod.enum(['attribute_collect'])
-	}),
-	zod.object({
-		config: Transform,
-		type: zod.enum(['transform'])
-	}),
-	zod.object({
-		config: DnsLookup,
-		type: zod.enum(['dns_lookup'])
-	}),
-	zod.object({
-		config: MaskAttributes,
-		type: zod.enum(['mask_attributes'])
-	})
-])
-
-export type ProcessorConfig = zod.input<typeof ProcessorConfig>
-export type ProcessorConfigOutput = zod.output<typeof ProcessorConfig>
-
-export const createProcessorRequestAdmStatusDefault = 1
-
-export const CreateProcessorRequest = zod.object({
-	adm_status: zod.int().default(createProcessorRequestAdmStatusDefault),
-	config: ProcessorConfig,
-	name: zod.string()
-})
-
-export type CreateProcessorRequest = zod.input<typeof CreateProcessorRequest>
-export type CreateProcessorRequestOutput = zod.output<typeof CreateProcessorRequest>
-
-export const CreateProcessorResponse = zod.object({
-	adm_status: zod.int(),
-	config: ProcessorConfig,
-	input_items: zod.array(zod.uuid()),
-	input_processors: zod.array(zod.uuid()),
-	last_updated: zod.iso.datetime({ offset: true }),
-	name: zod.string(),
-	processor_id: zod.uuid()
-})
-
-export type CreateProcessorResponse = zod.input<typeof CreateProcessorResponse>
-export type CreateProcessorResponseOutput = zod.output<typeof CreateProcessorResponse>
 
 export const Format = zod.enum([
 	'json_otlp_batch',
@@ -3126,39 +2925,119 @@ export const HashMapStringValueType = zod.record(
 )
 
 export type HashMapStringValueType = zod.input<typeof HashMapStringValueType>
+export type HashMapStringValueTypeOutput = zod.output<typeof HashMapStringValueType>
 
-export const ItemsToProcessorEdgeKey = zod.object({
-	processor_id: zod.uuid()
+export const csvDelimiterDefault = `,`
+export const csvEscapeDefault = null
+export const csvHasHeadersDefault = null
+export const csvHeadersDefault = []
+export const csvNullValuesDefault = [``]
+export const csvQuoteDefault = `"`
+export const csvTypeCastDefault = {}
+
+export const Csv = zod.object({
+	delimiter: zod.string().default(csvDelimiterDefault),
+	escape: zod
+		.string()
+		.nullish()
+		.default(csvEscapeDefault)
+		.describe(
+			'escape character inside quoted fields, for dumps that write `\\\"` rather\nthan the RFC 4180 `\"\"`. Doubling stays understood either way, so this\nonly adds an alternative; unset means doubling is the only escape.'
+		),
+	has_headers: zod
+		.boolean()
+		.nullish()
+		.default(csvHasHeadersDefault)
+		.describe(
+			"whether the source files carry a header row to skip.\n\n`Option`, and required whenever `headers` is set: that overrides the\ncolumn \*names\* and says nothing about a header line, so defaulting to\n`false` silently fed the header row in as data. The `csv` crate's own\ndefault is the opposite, so neither guess is the obvious one."
+		),
+	headers: zod
+		.array(zod.string())
+		.default(csvHeadersDefault)
+		.describe(
+			'overrides the header row when set, and is required when `has_headers` is\nfalse'
+		),
+	null_values: zod
+		.array(zod.string())
+		.default(csvNullValuesDefault)
+		.describe(
+			'field values read as null rather than as data. Defaults to `[\"\"]`, so an\nempty field is null; set it to `[]` to make an empty field an empty\nstring, or list sentinels such as `[\"\", \"\\\\N\"]` for a MySQL-style dump.'
+		),
+	quote: zod.string().default(csvQuoteDefault),
+	type_cast: HashMapStringValueType.default(csvTypeCastDefault)
 })
 
-export type ItemsToProcessorEdgeKey = zod.input<typeof ItemsToProcessorEdgeKey>
-export type ItemsToProcessorEdgeKeyOutput = zod.output<typeof ItemsToProcessorEdgeKey>
+export type Csv = zod.input<typeof Csv>
+export type CsvOutput = zod.output<typeof Csv>
 
-export const itemsToProcessorEdgeEnabledCountMin = 0
+export const DnsRecordType = zod.enum(['ptr']).describe('DNS record types a rule can ask for.')
 
-export const itemsToProcessorEdgeItemCountMin = 0
+export type DnsRecordType = zod.input<typeof DnsRecordType>
+export type DnsRecordTypeOutput = zod.output<typeof DnsRecordType>
 
-export const ItemsToProcessorEdge = zod.object({
-	enabled_count: zod.int().min(itemsToProcessorEdgeEnabledCountMin),
-	item_count: zod.int().min(itemsToProcessorEdgeItemCountMin),
-	key: ItemsToProcessorEdgeKey
-})
-
-export type ItemsToProcessorEdge = zod.input<typeof ItemsToProcessorEdge>
-export type ItemsToProcessorEdgeOutput = zod.output<typeof ItemsToProcessorEdge>
-
-export const EdgeData = zod.union([
-	zod.object({
-		type: zod.enum(['none'])
-	}),
-	zod.object({
-		data: ItemsToProcessorEdge,
-		type: zod.enum(['items_to_processor'])
+export const DnsLookupRule = zod
+	.object({
+		input: AttributeLookupInput.describe(
+			'The attribute holding the address: one key, fallback keys tried in\norder, or a regex capture of the value. Always read as an IP (text, or\nthe bare-integer form), so `cast` may be left out; if set it must be\n`ip`. A record rule may read a resource attribute.'
+		),
+		output: zod
+			.string()
+			.describe('Destination attribute key; the answer is written as a string.'),
+		record: DnsRecordType.describe('What is asked about the input.'),
+		table: AttributeTable.describe(
+			'Destination attribute table and default location of the input\nattribute. `record` means log, span or metric attributes.'
+		),
+		when: zod
+			.union([
+				AttributeFilter.describe(
+					'Further record-selection predicate, ANDed with the top-level `when`.'
+				),
+				zod.null()
+			])
+			.optional()
 	})
-])
+	.describe('One question per record and the attribute its answer is written to.')
 
-export type EdgeData = zod.input<typeof EdgeData>
-export type EdgeDataOutput = zod.output<typeof EdgeData>
+export type DnsLookupRule = zod.input<typeof DnsLookupRule>
+export type DnsLookupRuleOutput = zod.output<typeof DnsLookupRule>
+
+export const dnsLookupOverwriteDefault = false
+
+export const DnsLookup = zod
+	.object({
+		lookups: zod
+			.array(DnsLookupRule)
+			.describe(
+				'Independent lookups; must not be empty. Destination keys must not\noverlap within an attribute table.'
+			),
+		overwrite: zod
+			.boolean()
+			.default(dnsLookupOverwriteDefault)
+			.describe(
+				'Replace existing destination values. Defaults to insert-only: a key\nalready present for the destination parent is left unchanged.'
+			),
+		when: zod
+			.union([
+				AttributeFilter.describe(
+					"Record-selection predicate over incoming attributes, evaluated once for\nall rules and ANDed with each rule's own `when`. Omitted means every\nrecord is eligible; unselected records pass through unchanged.\n\nFor a resource or scope destination every predicate leaf must reference\nthat same table; a record destination may reference any table."
+				),
+				zod.null()
+			])
+			.optional()
+	})
+	.describe(
+		"Enrich attributes with DNS answers.\n\nA lookup never waits for DNS: it reads the node's DNS cache, and an address\nthat is not cached yet (or whose answer has expired) is queued for the\nresolver and left unenriched until a later record finds the answer. The\nfirst records of a new address therefore pass through unchanged.\n\nMissing inputs, values that are not addresses, cache misses and negative\nanswers leave the destination unchanged. Every rule reads the incoming\nattributes: another rule's output is not visible as an input."
+	)
+
+export type DnsLookup = zod.input<typeof DnsLookup>
+export type DnsLookupOutput = zod.output<typeof DnsLookup>
+
+export const DropAttributes = zod.object({
+	keys: zod.record(zod.string(), zod.array(zod.string()))
+})
+
+export type DropAttributes = zod.input<typeof DropAttributes>
+export type DropAttributesOutput = zod.output<typeof DropAttributes>
 
 export const EndpointKind = zod
 	.enum(['snmp_v1', 'snmp_v2c', 'snmp_v3', 'http', 'icmp'])
@@ -3166,15 +3045,6 @@ export const EndpointKind = zod
 
 export type EndpointKind = zod.input<typeof EndpointKind>
 export type EndpointKindOutput = zod.output<typeof EndpointKind>
-
-export const EndpointNode = zod.object({
-	enabled: zod.boolean(),
-	endpoint_id: zod.uuid(),
-	name: zod.string()
-})
-
-export type EndpointNode = zod.input<typeof EndpointNode>
-export type EndpointNodeOutput = zod.output<typeof EndpointNode>
 
 export const EndpointOrderBy = zod.enum(['name', 'last_updated'])
 
@@ -3380,6 +3250,134 @@ export const GraphSourceContent = zod.object({
 export type GraphSourceContent = zod.input<typeof GraphSourceContent>
 export type GraphSourceContentOutput = zod.output<typeof GraphSourceContent>
 
+export const RenameAttributes = zod.object({
+	rename_map: zod.record(zod.string(), zod.record(zod.string(), zod.string()))
+})
+
+export type RenameAttributes = zod.input<typeof RenameAttributes>
+export type RenameAttributesOutput = zod.output<typeof RenameAttributes>
+
+export const Transform = zod
+	.object({
+		opl: zod
+			.string()
+			.describe(
+				'An OPL program: the signals it applies to (`logs`, `traces`, `metrics`,\n`signals`, or one metric type such as `gauges`) followed by\n`|`-separated operators (`where`, `drop`, `set`, `rename`, `remove`,\n`apply`, `if`\/`else`), e.g.\n`logs | where severity_number >= 17 | set attributes[\"critical\"] = true`.'
+			)
+	})
+	.describe(
+		'An OPL program: the signals it applies to (`logs`, `traces`, `metrics`,\n`signals`, or one metric type such as `gauges`) followed by\n`|`-separated operators (`where`, `drop`, `set`, `rename`, `remove`,\n`apply`, `if`\/`else`), e.g.\n`logs | where severity_number >= 17 | set attributes[\"critical\"] = true`.'
+	)
+	.describe(
+		'Transform telemetry with a program, keyed by its language (one key, e.g.\n`opl: ...`). OPL is the only language so far.\n\nBatches of a signal the program does not select pass through unchanged. A\nbatch the engine fails on is dropped and counted as errored. `route_to` is\nnot supported: route with processor inputs instead.'
+	)
+
+export type Transform = zod.input<typeof Transform>
+export type TransformOutput = zod.output<typeof Transform>
+
+export const MaskValue = zod.union([zod.string(), zod.int(), zod.number(), zod.null()])
+
+export type MaskValue = zod.input<typeof MaskValue>
+export type MaskValueOutput = zod.output<typeof MaskValue>
+
+export const MaskOperation = zod.union([
+	zod.object({
+		mask_with: MaskValue.describe(
+			'A literal, typed replacement; strings are never interpreted as templates.'
+		),
+		operation: zod.enum(['full'])
+	}),
+	zod.object({
+		mask_with: zod
+			.string()
+			.describe('A literal string replacement; capture groups are not expanded.'),
+		operation: zod.enum(['partial']),
+		value_regex: zod
+			.string()
+			.describe('Replace all capture groups, or the whole match when there are no groups.')
+	})
+])
+
+export type MaskOperation = zod.input<typeof MaskOperation>
+export type MaskOperationOutput = zod.output<typeof MaskOperation>
+
+export const MaskRule = MaskOperation.and(
+	zod.object({
+		attribute_key: zod.string(),
+		length: zod
+			.int()
+			.min(1)
+			.nullish()
+			.describe(
+				'Maximum matched Unicode characters to mask when preserve_length is enabled.\nOmit to mask the entire match; any remaining characters are kept.'
+			),
+		preserve_length: zod.boolean().optional(),
+		table: AttributeTable
+	})
+).describe('Mask one exact attribute key with its own replacement and length settings.')
+
+export type MaskRule = zod.input<typeof MaskRule>
+export type MaskRuleOutput = zod.output<typeof MaskRule>
+
+export const MaskAttributes = zod
+	.object({
+		masks: zod
+			.array(MaskRule)
+			.min(1)
+			.describe(
+				'Independent masking rules; must not be empty. Each table\/key pair may\noccur only once, and every rule reads the incoming values.'
+			)
+	})
+	.describe('Mask multiple attributes, rebuilding each affected attribute table once.')
+
+export type MaskAttributes = zod.input<typeof MaskAttributes>
+export type MaskAttributesOutput = zod.output<typeof MaskAttributes>
+
+export const ProcessorConfig = zod.union([
+	zod.object({
+		type: zod.enum(['null'])
+	}),
+	zod.object({
+		config: AttributeFilter,
+		type: zod.enum(['attribute_filter'])
+	}),
+	zod.object({
+		config: DropAttributes,
+		type: zod.enum(['drop_attributes'])
+	}),
+	zod.object({
+		config: AddAttributes,
+		type: zod.enum(['add_attributes'])
+	}),
+	zod.object({
+		config: RenameAttributes,
+		type: zod.enum(['rename_attributes'])
+	}),
+	zod.object({
+		config: AttributeLookup,
+		type: zod.enum(['attribute_lookup'])
+	}),
+	zod.object({
+		config: AttributeCollect,
+		type: zod.enum(['attribute_collect'])
+	}),
+	zod.object({
+		config: Transform,
+		type: zod.enum(['transform'])
+	}),
+	zod.object({
+		config: DnsLookup,
+		type: zod.enum(['dns_lookup'])
+	}),
+	zod.object({
+		config: MaskAttributes,
+		type: zod.enum(['mask_attributes'])
+	})
+])
+
+export type ProcessorConfig = zod.input<typeof ProcessorConfig>
+export type ProcessorConfigOutput = zod.output<typeof ProcessorConfig>
+
 export const GraphProcessor = zod.object({
 	adm_status: zod.int(),
 	config: ProcessorConfig,
@@ -3495,125 +3493,6 @@ export const GetUserResponse = UserResponse
 export type GetUserResponse = zod.input<typeof GetUserResponse>
 export type GetUserResponseOutput = zod.output<typeof GetUserResponse>
 
-export const HostNode = zod.object({
-	enabled: zod.boolean(),
-	host_id: zod.uuid(),
-	name: zod.string()
-})
-
-export type HostNode = zod.input<typeof HostNode>
-export type HostNodeOutput = zod.output<typeof HostNode>
-
-export const itemsNodeEnabledCountMin = 0
-
-export const itemsNodeItemCountMin = 0
-
-export const ItemsNode = zod.object({
-	enabled_count: zod.int().min(itemsNodeEnabledCountMin),
-	item_count: zod.int().min(itemsNodeItemCountMin),
-	name: zod.string()
-})
-
-export type ItemsNode = zod.input<typeof ItemsNode>
-export type ItemsNodeOutput = zod.output<typeof ItemsNode>
-
-export const ListenerNode = zod.object({
-	enabled: zod.boolean(),
-	listener_id: zod.uuid(),
-	name: zod.string()
-})
-
-export type ListenerNode = zod.input<typeof ListenerNode>
-export type ListenerNodeOutput = zod.output<typeof ListenerNode>
-
-export const ProcessorNode = zod.object({
-	enabled: zod.boolean(),
-	name: zod.string(),
-	processor_id: zod.uuid()
-})
-
-export type ProcessorNode = zod.input<typeof ProcessorNode>
-export type ProcessorNodeOutput = zod.output<typeof ProcessorNode>
-
-export const SinkNode = zod.object({
-	enabled: zod.boolean(),
-	name: zod.string(),
-	sink_id: zod.uuid()
-})
-
-export type SinkNode = zod.input<typeof SinkNode>
-export type SinkNodeOutput = zod.output<typeof SinkNode>
-
-export const NodeData = zod.union([
-	zod.object({
-		data: HostNode,
-		type: zod.enum(['host'])
-	}),
-	zod.object({
-		data: ItemsNode,
-		type: zod.enum(['items'])
-	}),
-	zod.object({
-		data: ListenerNode,
-		type: zod.enum(['listener'])
-	}),
-	zod.object({
-		data: EndpointNode,
-		type: zod.enum(['endpoint'])
-	}),
-	zod.object({
-		data: ProcessorNode,
-		type: zod.enum(['processor'])
-	}),
-	zod.object({
-		data: SinkNode,
-		type: zod.enum(['sink'])
-	})
-])
-
-export type NodeData = zod.input<typeof NodeData>
-export type NodeDataOutput = zod.output<typeof NodeData>
-
-export const nodeTwoIdMin = 0
-
-export const Node = NodeData.and(
-	zod.object({
-		id: zod.int().min(nodeTwoIdMin)
-	})
-)
-
-export type Node = zod.input<typeof Node>
-export type NodeOutput = zod.output<typeof Node>
-
-export const Graph = zod.object({
-	adj_list: zod.record(zod.string(), zod.record(zod.string(), EdgeData)),
-	nodes: zod.record(zod.string(), Node)
-})
-
-export type Graph = zod.input<typeof Graph>
-export type GraphOutput = zod.output<typeof Graph>
-
-export const graphEdgeDtoSourceMin = 0
-
-export const graphEdgeDtoTargetMin = 0
-
-export const GraphEdgeDto = zod.object({
-	data: EdgeData,
-	source: zod.int().min(graphEdgeDtoSourceMin),
-	target: zod.int().min(graphEdgeDtoTargetMin)
-})
-
-export type GraphEdgeDto = zod.input<typeof GraphEdgeDto>
-export type GraphEdgeDtoOutput = zod.output<typeof GraphEdgeDto>
-
-export const GraphDto = zod.object({
-	edges: zod.array(GraphEdgeDto),
-	nodes: zod.array(Node)
-})
-
-export type GraphDto = zod.input<typeof GraphDto>
-export type GraphDtoOutput = zod.output<typeof GraphDto>
-
 export const GraphSourceContentInput = zod.object({
 	add: zod
 		.array(zod.uuid())
@@ -3702,6 +3581,13 @@ export const GraphNodeInput = zod.object({
 export type GraphNodeInput = zod.input<typeof GraphNodeInput>
 export type GraphNodeInputOutput = zod.output<typeof GraphNodeInput>
 
+export const Hash = zod.object({
+	key_columns: zod.array(zod.string())
+})
+
+export type Hash = zod.input<typeof Hash>
+export type HashOutput = zod.output<typeof Hash>
+
 export const healthResponseUptimeSecondsMin = 0
 
 export const HealthResponse = zod.object({
@@ -3784,6 +3670,59 @@ export const ItemOrderBy = zod.enum(['item_id', 'name', 'last_updated'])
 
 export type ItemOrderBy = zod.input<typeof ItemOrderBy>
 export type ItemOrderByOutput = zod.output<typeof ItemOrderBy>
+
+export const itemSchemaAdmStatusDefault = 1
+
+export const ItemSchema = zod.object({
+	adm_status: zod.int().default(itemSchemaAdmStatusDefault),
+	config: zod.unknown().optional(),
+	config_embed: zod.unknown(),
+	endpoint_id: zod.uuid().nullish(),
+	endpoint_name: zod.string().nullish(),
+	flags: zod.int(),
+	host_id: zod.uuid().nullish(),
+	host_name: zod.string().nullish(),
+	host_template_id: zod.uuid(),
+	item_id: zod.uuid(),
+	labels: zod.unknown().optional(),
+	last_updated: zod.iso.datetime({ offset: true }),
+	listener_id: zod.uuid().nullish(),
+	listener_name: zod.string().nullish(),
+	monitored_by: zod.uuid().nullish(),
+	name: zod.string().nullish(),
+	outputs: zod.array(zod.uuid().nullable()),
+	resolved_adm_status: zod.int().nullish(),
+	resolved_config: zod.unknown().optional(),
+	resolved_config_embed: zod.unknown().optional(),
+	resolved_name: zod.string().nullish(),
+	resolved_outputs: zod.array(zod.uuid().nullable()).nullish(),
+	resolved_retry: zod
+		.union([
+			ItemRetry.describe('What applies after template inheritance; null is the defaults.'),
+			zod.null()
+		])
+		.optional(),
+	resolved_schedule: zod.string().nullish(),
+	resolved_timeout_ms: zod.int().nullish(),
+	retry: zod
+		.union([
+			ItemRetry.describe('What this item sets itself: null takes the defaults, or inherits.'),
+			zod.null()
+		])
+		.optional(),
+	root_item_id: zod.uuid(),
+	root_template_id: zod.uuid().nullish(),
+	root_template_name: zod.string().nullish(),
+	schedule: zod.string().nullish(),
+	template_id: zod.uuid().nullish(),
+	template_item_id: zod.uuid().nullish(),
+	template_name: zod.string().nullish(),
+	timeout_ms: zod.int().nullish(),
+	type: ItemKind
+})
+
+export type ItemSchema = zod.input<typeof ItemSchema>
+export type ItemSchemaOutput = zod.output<typeof ItemSchema>
 
 export const ItemState = zod
 	.enum(['unknown', 'never_ran', 'ok', 'ok_empty', 'retrying', 'failing', 'stale'])
@@ -3904,67 +3843,7 @@ export const Key = zod.union([
 ])
 
 export type Key = zod.input<typeof Key>
-
-export const itemSchemaAdmStatusDefault = 1
-
-export const ItemSchema = zod.object({
-	adm_status: zod.int().default(itemSchemaAdmStatusDefault),
-	config: zod.unknown().optional(),
-	config_embed: zod.unknown(),
-	endpoint_id: zod.uuid().nullish(),
-	endpoint_name: zod.string().nullish(),
-	flags: zod.int(),
-	host_id: zod.uuid().nullish(),
-	host_name: zod.string().nullish(),
-	host_template_id: zod.uuid(),
-	item_id: zod.uuid(),
-	labels: zod.unknown().optional(),
-	last_updated: zod.iso.datetime({ offset: true }),
-	listener_id: zod.uuid().nullish(),
-	listener_name: zod.string().nullish(),
-	monitored_by: zod.uuid().nullish(),
-	name: zod.string().nullish(),
-	outputs: zod.array(zod.uuid().nullable()),
-	resolved_adm_status: zod.int().nullish(),
-	resolved_config: zod.unknown().optional(),
-	resolved_config_embed: zod.unknown().optional(),
-	resolved_name: zod.string().nullish(),
-	resolved_outputs: zod.array(zod.uuid().nullable()).nullish(),
-	resolved_retry: zod
-		.union([
-			ItemRetry.describe('What applies after template inheritance; null is the defaults.'),
-			zod.null()
-		])
-		.optional(),
-	resolved_schedule: zod.string().nullish(),
-	resolved_timeout_ms: zod.int().nullish(),
-	retry: zod
-		.union([
-			ItemRetry.describe('What this item sets itself: null takes the defaults, or inherits.'),
-			zod.null()
-		])
-		.optional(),
-	root_item_id: zod.uuid(),
-	root_template_id: zod.uuid().nullish(),
-	root_template_name: zod.string().nullish(),
-	schedule: zod.string().nullish(),
-	stats: zod
-		.union([
-			ItemsStatsResponse.describe(
-				'Deprecated. Use `\/ws\/v1\/items\/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint.'
-			),
-			zod.null()
-		])
-		.optional(),
-	template_id: zod.uuid().nullish(),
-	template_item_id: zod.uuid().nullish(),
-	template_name: zod.string().nullish(),
-	timeout_ms: zod.int().nullish(),
-	type: ItemKind
-})
-
-export type ItemSchema = zod.input<typeof ItemSchema>
-export type ItemSchemaOutput = zod.output<typeof ItemSchema>
+export type KeyOutput = zod.output<typeof Key>
 
 export const kvPair1ItemSixBytesItemMin = 0
 
@@ -4332,14 +4211,6 @@ export const ListItemResponseInner = zod.object({
 	root_template_id: zod.uuid().nullish(),
 	root_template_name: zod.string().nullish(),
 	schedule: zod.string().nullish(),
-	stats: zod
-		.union([
-			ItemsStatsResponse.describe(
-				'Deprecated. Use `\/ws\/v1\/items\/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint.'
-			),
-			zod.null()
-		])
-		.optional(),
 	template_id: zod.uuid().nullish(),
 	template_item_id: zod.uuid().nullish(),
 	template_item_name: zod.string().nullish(),
@@ -4413,17 +4284,11 @@ export type ListListenerResponse = zod.input<typeof ListListenerResponse>
 export type ListListenerResponseOutput = zod.output<typeof ListListenerResponse>
 
 export const lookupTableFileFormatDelimiterDefault = `,`
-
 export const lookupTableFileFormatEscapeDefault = null
-
 export const lookupTableFileFormatHasHeadersDefault = null
-
 export const lookupTableFileFormatHeadersDefault = []
-
 export const lookupTableFileFormatNullValuesDefault = [``]
-
 export const lookupTableFileFormatQuoteDefault = `"`
-
 export const lookupTableFileFormatTypeCastDefault = {}
 
 export const LookupTableFileFormat = zod.object({
@@ -4460,12 +4325,14 @@ export const LookupTableFileFormat = zod.object({
 })
 
 export type LookupTableFileFormat = zod.input<typeof LookupTableFileFormat>
+export type LookupTableFileFormatOutput = zod.output<typeof LookupTableFileFormat>
 
 export const Location = zod.object({
 	type: zod.enum(['file_system'])
 })
 
 export type Location = zod.input<typeof Location>
+export type LocationOutput = zod.output<typeof Location>
 
 export const sourceOneReloadIntervalMin = 0
 
@@ -4530,6 +4397,7 @@ export const Source = zod.union([
 ])
 
 export type Source = zod.input<typeof Source>
+export type SourceOutput = zod.output<typeof Source>
 
 export const LookupTableResponse = zod.object({
 	adm_status: zod.int(),
@@ -4542,6 +4410,17 @@ export const LookupTableResponse = zod.object({
 })
 
 export type LookupTableResponse = zod.input<typeof LookupTableResponse>
+export type LookupTableResponseOutput = zod.output<typeof LookupTableResponse>
+
+export const listLookupTablesResponseTotalMin = 0
+
+export const ListLookupTablesResponse = zod.object({
+	lookup_tables: zod.array(LookupTableResponse),
+	total: zod.int().min(listLookupTablesResponseTotalMin)
+})
+
+export type ListLookupTablesResponse = zod.input<typeof ListLookupTablesResponse>
+export type ListLookupTablesResponseOutput = zod.output<typeof ListLookupTablesResponse>
 
 export const NodeMetadata = zod.object({
 	advertise_address: zod.string()
@@ -4578,6 +4457,30 @@ export const ListNodesResponse = zod.object({
 export type ListNodesResponse = zod.input<typeof ListNodesResponse>
 export type ListNodesResponseOutput = zod.output<typeof ListNodesResponse>
 
+export const PipelineRole = zod.enum(['editor', 'viewer'])
+
+export type PipelineRole = zod.input<typeof PipelineRole>
+export type PipelineRoleOutput = zod.output<typeof PipelineRole>
+
+export const PipelineInvitationEntry = zod.object({
+	display_name: zod.string().nullable(),
+	role: PipelineRole,
+	user_id: zod.uuid(),
+	username: zod.string()
+})
+
+export type PipelineInvitationEntry = zod.input<typeof PipelineInvitationEntry>
+export type PipelineInvitationEntryOutput = zod.output<typeof PipelineInvitationEntry>
+
+export const ListPipelineInvitationsResponse = zod.object({
+	invitations: zod.array(PipelineInvitationEntry)
+})
+
+export type ListPipelineInvitationsResponse = zod.input<typeof ListPipelineInvitationsResponse>
+export type ListPipelineInvitationsResponseOutput = zod.output<
+	typeof ListPipelineInvitationsResponse
+>
+
 export const ListPipelineResponseInner = zod.object({
 	adm_status: zod.int(),
 	created_at: zod.iso.datetime({ offset: true }),
@@ -4586,8 +4489,7 @@ export const ListPipelineResponseInner = zod.object({
 	name: zod.string(),
 	owner_user_id: zod.uuid().nullish(),
 	pipeline_id: zod.uuid(),
-	sink_count: zod.int(),
-	visibility: zod.int()
+	sink_count: zod.int()
 })
 
 export type ListPipelineResponseInner = zod.input<typeof ListPipelineResponseInner>
@@ -4736,6 +4638,27 @@ export const LogoutResponse = zod.object({
 export type LogoutResponse = zod.input<typeof LogoutResponse>
 export type LogoutResponseOutput = zod.output<typeof LogoutResponse>
 
+export const lookupTableFileReloadIntervalMin = 0
+
+export const LookupTableFile = zod.object({
+	compression: Compression.optional(),
+	format: LookupTableFileFormat,
+	location: Location.optional(),
+	paths: zod
+		.array(zod.string())
+		.describe('files are concatenated, they should have the same schema'),
+	reload_interval: zod
+		.int()
+		.min(lookupTableFileReloadIntervalMin)
+		.optional()
+		.describe(
+			"how often the source files are checked for changes. the table is only\nrebuilt when a file's modification time or size actually changed."
+		)
+})
+
+export type LookupTableFile = zod.input<typeof LookupTableFile>
+export type LookupTableFileOutput = zod.output<typeof LookupTableFile>
+
 export const LookupTableRequest = zod.object({
 	adm_status: zod.int(),
 	key: zod
@@ -4752,11 +4675,7 @@ export const LookupTableRequest = zod.object({
 })
 
 export type LookupTableRequest = zod.input<typeof LookupTableRequest>
-
-export const NodeKind = zod.enum(['host', 'items', 'listener', 'endpoint', 'processor', 'sink'])
-
-export type NodeKind = zod.input<typeof NodeKind>
-export type NodeKindOutput = zod.output<typeof NodeKind>
+export type LookupTableRequestOutput = zod.output<typeof LookupTableRequest>
 
 export const NodeLink = zod.object({
 	dst_address: zod.string(),
@@ -4778,6 +4697,25 @@ export const OrderByDirection = zod.enum(['asc', 'desc'])
 export type OrderByDirection = zod.input<typeof OrderByDirection>
 export type OrderByDirectionOutput = zod.output<typeof OrderByDirection>
 
+export const PipelineInvitationChange = zod.object({
+	role: PipelineRole,
+	user_id: zod.uuid()
+})
+
+export type PipelineInvitationChange = zod.input<typeof PipelineInvitationChange>
+export type PipelineInvitationChangeOutput = zod.output<typeof PipelineInvitationChange>
+
+export const PatchPipelineInvitationsRequest = zod.object({
+	add: zod.array(PipelineInvitationChange).optional(),
+	remove: zod.array(zod.uuid()).optional(),
+	update: zod.array(PipelineInvitationChange).optional()
+})
+
+export type PatchPipelineInvitationsRequest = zod.input<typeof PatchPipelineInvitationsRequest>
+export type PatchPipelineInvitationsRequestOutput = zod.output<
+	typeof PatchPipelineInvitationsRequest
+>
+
 export const PipelineCanvas = zod.object({
 	canvas_id: zod.uuid(),
 	last_updated: zod.iso.datetime({ offset: true })
@@ -4793,13 +4731,9 @@ export const PipelineDetail = zod.object({
 	host_ids: zod.array(zod.uuid()),
 	last_updated: zod.iso.datetime({ offset: true }),
 	name: zod.string(),
-	owner_user_id: zod
-		.uuid()
-		.nullish()
-		.describe('Null when the owner was deleted. Such a pipeline is always public.'),
+	owner_user_id: zod.uuid().nullish().describe('Null when the owner was deleted.'),
 	pipeline_id: zod.uuid(),
-	sink_ids: zod.array(zod.uuid()),
-	visibility: zod.int()
+	sink_ids: zod.array(zod.uuid())
 })
 
 export type PipelineDetail = zod.input<typeof PipelineDetail>
@@ -4838,6 +4772,54 @@ export const PipelineSubsetInUse = zod
 
 export type PipelineSubsetInUse = zod.input<typeof PipelineSubsetInUse>
 export type PipelineSubsetInUseOutput = zod.output<typeof PipelineSubsetInUse>
+
+export const Prefix = zod
+	.object({
+		partition_columns: zod
+			.array(zod.string())
+			.optional()
+			.describe(
+				'columns that split the table into independent prefix sets (a VRF, a BGP\npeer); a probe must name one'
+			),
+		prefix_column: zod
+			.string()
+			.describe(
+				'the column holding the prefix as CIDR text (`10.1.0.0\/16`,\n`2001:db8::\/32`); a bare address is a host route. A prefix with host\nbits set (`10.0.0.1\/8`) is rejected. Consumed by the index, not stored\nas a value column.'
+			)
+	})
+	.describe(
+		'A longest-prefix-match key: a probe address finds the narrowest stored\nprefix containing it.'
+	)
+
+export type Prefix = zod.input<typeof Prefix>
+export type PrefixOutput = zod.output<typeof Prefix>
+
+export const processorMaxRowsMin = 0
+
+export const processorTtlMin = 0
+
+export const Processor = zod
+	.object({
+		columns: zod.array(ColumnSpec),
+		max_rows: zod
+			.int()
+			.min(processorMaxRowsMin)
+			.optional()
+			.describe(
+				'hard cap on stored rows. once reached, writes that would introduce a new\nrow are rejected; existing rows can still be updated.'
+			),
+		ttl: zod
+			.int()
+			.min(processorTtlMin)
+			.optional()
+			.describe('rows untouched for this long are dropped. zero disables expiry.')
+	})
+	.describe(
+		'A table fed by the pipeline. It has no file to infer a schema from, so the\ncolumns are declared up front.'
+	)
+
+export type Processor = zod.input<typeof Processor>
+export type ProcessorOutput = zod.output<typeof Processor>
 
 export const ProcessorOrderBy = zod.enum(['name', 'last_updated'])
 
@@ -4975,33 +4957,6 @@ export type ResponseDataCreateListenerResponse = zod.input<
 >
 export type ResponseDataCreateListenerResponseOutput = zod.output<
 	typeof ResponseDataCreateListenerResponse
->
-
-export const responseDataCreateProcessorResponseStatusCodeMin = 0
-
-export const ResponseDataCreateProcessorResponse = zod
-	.object({
-		data: zod
-			.object({
-				adm_status: zod.int(),
-				config: ProcessorConfig,
-				input_items: zod.array(zod.uuid()),
-				input_processors: zod.array(zod.uuid()),
-				last_updated: zod.iso.datetime({ offset: true }),
-				name: zod.string(),
-				processor_id: zod.uuid()
-			})
-			.optional(),
-		status_code: zod.int().min(responseDataCreateProcessorResponseStatusCodeMin),
-		success: zod.boolean()
-	})
-	.describe('Successful response')
-
-export type ResponseDataCreateProcessorResponse = zod.input<
-	typeof ResponseDataCreateProcessorResponse
->
-export type ResponseDataCreateProcessorResponseOutput = zod.output<
-	typeof ResponseDataCreateProcessorResponse
 >
 
 export const responseDataCreateSinkResponseDataWorkerCountMin = 0
@@ -5248,24 +5203,6 @@ export const ResponseDataGetUserResponse = zod
 export type ResponseDataGetUserResponse = zod.input<typeof ResponseDataGetUserResponse>
 export type ResponseDataGetUserResponseOutput = zod.output<typeof ResponseDataGetUserResponse>
 
-export const responseDataGraphStatusCodeMin = 0
-
-export const ResponseDataGraph = zod
-	.object({
-		data: zod
-			.object({
-				adj_list: zod.record(zod.string(), zod.record(zod.string(), EdgeData)),
-				nodes: zod.record(zod.string(), Node)
-			})
-			.optional(),
-		status_code: zod.int().min(responseDataGraphStatusCodeMin),
-		success: zod.boolean()
-	})
-	.describe('Successful response')
-
-export type ResponseDataGraph = zod.input<typeof ResponseDataGraph>
-export type ResponseDataGraphOutput = zod.output<typeof ResponseDataGraph>
-
 export const responseDataHealthResponseDataUptimeSecondsMin = 0
 
 export const responseDataHealthResponseStatusCodeMin = 0
@@ -5391,14 +5328,6 @@ export const ResponseDataItemSchema = zod
 				root_template_id: zod.uuid().nullish(),
 				root_template_name: zod.string().nullish(),
 				schedule: zod.string().nullish(),
-				stats: zod
-					.union([
-						ItemsStatsResponse.describe(
-							'Deprecated. Use `\/ws\/v1\/items\/subscribe_stats` instead.\nThis field will be removed once Patrolli Web has migrated to the WebSocket endpoint.'
-						),
-						zod.null()
-					])
-					.optional(),
 				template_id: zod.uuid().nullish(),
 				template_item_id: zod.uuid().nullish(),
 				template_name: zod.string().nullish(),
@@ -5540,6 +5469,9 @@ export const ResponseDataListLookupTablesResponse = zod
 export type ResponseDataListLookupTablesResponse = zod.input<
 	typeof ResponseDataListLookupTablesResponse
 >
+export type ResponseDataListLookupTablesResponseOutput = zod.output<
+	typeof ResponseDataListLookupTablesResponse
+>
 
 export const responseDataListNodesResponseStatusCodeMin = 0
 
@@ -5557,6 +5489,27 @@ export const ResponseDataListNodesResponse = zod
 
 export type ResponseDataListNodesResponse = zod.input<typeof ResponseDataListNodesResponse>
 export type ResponseDataListNodesResponseOutput = zod.output<typeof ResponseDataListNodesResponse>
+
+export const responseDataListPipelineInvitationsResponseStatusCodeMin = 0
+
+export const ResponseDataListPipelineInvitationsResponse = zod
+	.object({
+		data: zod
+			.object({
+				invitations: zod.array(PipelineInvitationEntry)
+			})
+			.optional(),
+		status_code: zod.int().min(responseDataListPipelineInvitationsResponseStatusCodeMin),
+		success: zod.boolean()
+	})
+	.describe('Successful response')
+
+export type ResponseDataListPipelineInvitationsResponse = zod.input<
+	typeof ResponseDataListPipelineInvitationsResponse
+>
+export type ResponseDataListPipelineInvitationsResponseOutput = zod.output<
+	typeof ResponseDataListPipelineInvitationsResponse
+>
 
 export const responseDataListPipelineResponseDataTotalMin = 0
 
@@ -5702,6 +5655,9 @@ export const ResponseDataLookupTableResponse = zod
 	.describe('Successful response')
 
 export type ResponseDataLookupTableResponse = zod.input<typeof ResponseDataLookupTableResponse>
+export type ResponseDataLookupTableResponseOutput = zod.output<
+	typeof ResponseDataLookupTableResponse
+>
 
 export const responseDataPipelineDetailStatusCodeMin = 0
 
@@ -5715,13 +5671,9 @@ export const ResponseDataPipelineDetail = zod
 				host_ids: zod.array(zod.uuid()),
 				last_updated: zod.iso.datetime({ offset: true }),
 				name: zod.string(),
-				owner_user_id: zod
-					.uuid()
-					.nullish()
-					.describe('Null when the owner was deleted. Such a pipeline is always public.'),
+				owner_user_id: zod.uuid().nullish().describe('Null when the owner was deleted.'),
 				pipeline_id: zod.uuid(),
-				sink_ids: zod.array(zod.uuid()),
-				visibility: zod.int()
+				sink_ids: zod.array(zod.uuid())
 			})
 			.optional(),
 		status_code: zod.int().min(responseDataPipelineDetailStatusCodeMin),
@@ -5901,41 +5853,6 @@ export const ResponseDataUpdateHostResponse = zod
 
 export type ResponseDataUpdateHostResponse = zod.input<typeof ResponseDataUpdateHostResponse>
 export type ResponseDataUpdateHostResponseOutput = zod.output<typeof ResponseDataUpdateHostResponse>
-
-export const responseDataUpdateItemRequestDataAdmStatusDefault = 1
-export const responseDataUpdateItemRequestDataFlagsDefault = 0
-export const responseDataUpdateItemRequestStatusCodeMin = 0
-
-export const ResponseDataUpdateItemRequest = zod
-	.object({
-		data: zod
-			.object({
-				adm_status: zod.int().default(responseDataUpdateItemRequestDataAdmStatusDefault),
-				config: ItemConfig,
-				endpoint_id: zod.uuid().nullish(),
-				flags: zod.int().default(responseDataUpdateItemRequestDataFlagsDefault),
-				labels: zod.unknown(),
-				listener_id: zod.uuid().nullish(),
-				name: zod.string().nullish(),
-				retry: zod
-					.union([
-						ItemRetry.describe(
-							"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
-						),
-						zod.null()
-					])
-					.optional(),
-				schedule: zod.string().nullish(),
-				timeout_ms: zod.int().nullish()
-			})
-			.optional(),
-		status_code: zod.int().min(responseDataUpdateItemRequestStatusCodeMin),
-		success: zod.boolean()
-	})
-	.describe('Successful response')
-
-export type ResponseDataUpdateItemRequest = zod.input<typeof ResponseDataUpdateItemRequest>
-export type ResponseDataUpdateItemRequestOutput = zod.output<typeof ResponseDataUpdateItemRequest>
 
 export const responseDataUpdateListenerResponseDataWorkerCountMin = 0
 
@@ -6186,6 +6103,15 @@ export const TokenResponse = zod.object({
 export type TokenResponse = zod.input<typeof TokenResponse>
 export type TokenResponseOutput = zod.output<typeof TokenResponse>
 
+export const TransferPipelineOwnershipRequest = zod.object({
+	owner_user_id: zod.uuid()
+})
+
+export type TransferPipelineOwnershipRequest = zod.input<typeof TransferPipelineOwnershipRequest>
+export type TransferPipelineOwnershipRequestOutput = zod.output<
+	typeof TransferPipelineOwnershipRequest
+>
+
 export const TupleUnitDefault = null
 
 export const TupleUnit = zod.unknown().default(TupleUnitDefault)
@@ -6329,32 +6255,6 @@ export const UpdateHostResponse = zod.object({
 export type UpdateHostResponse = zod.input<typeof UpdateHostResponse>
 export type UpdateHostResponseOutput = zod.output<typeof UpdateHostResponse>
 
-export const updateItemRequestAdmStatusDefault = 1
-export const updateItemRequestFlagsDefault = 0
-
-export const UpdateItemRequest = zod.object({
-	adm_status: zod.int().default(updateItemRequestAdmStatusDefault),
-	config: ItemConfig,
-	endpoint_id: zod.uuid().nullish(),
-	flags: zod.int().default(updateItemRequestFlagsDefault),
-	labels: zod.unknown(),
-	listener_id: zod.uuid().nullish(),
-	name: zod.string().nullish(),
-	retry: zod
-		.union([
-			ItemRetry.describe(
-				"How a failed check is retried. Null takes the defaults, or, on an item\nderived from a template item, inherits the template item's."
-			),
-			zod.null()
-		])
-		.optional(),
-	schedule: zod.string().nullish(),
-	timeout_ms: zod.int().nullish()
-})
-
-export type UpdateItemRequest = zod.input<typeof UpdateItemRequest>
-export type UpdateItemRequestOutput = zod.output<typeof UpdateItemRequest>
-
 export const updateListenerRequestAdmStatusDefault = 1
 export const updateListenerRequestWorkerCountMin = 0
 
@@ -6422,8 +6322,7 @@ export const UpdatePipelineRequest = zod.object({
 		.datetime({ offset: true })
 		.describe('The `last_updated` of the pipeline when it was read.'),
 	name: zod.string(),
-	sink_ids: zod.array(zod.uuid()),
-	visibility: zod.int().describe('Only the owner can change it.')
+	sink_ids: zod.array(zod.uuid())
 })
 
 export type UpdatePipelineRequest = zod.input<typeof UpdatePipelineRequest>

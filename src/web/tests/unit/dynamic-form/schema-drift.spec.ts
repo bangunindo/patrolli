@@ -8,7 +8,7 @@ import {
 	CreateHostItemRequest,
 	CreateHostRequest,
 	CreateListenerRequest,
-	CreateProcessorRequest,
+	UpdateProcessorRequest,
 	CreateSinkRequest,
 	CreateTemplateItemRequest
 } from '@@/shared/generated/patrolliAPI.schemas.type'
@@ -35,7 +35,7 @@ describe('Automated CI Schema Drift Verification', () => {
 		{ name: 'Host', schema: CreateHostRequest, hints: hostHints },
 		{ name: 'Listener', schema: CreateListenerRequest, hints: listenerHints },
 		{ name: 'Lookup Table', schema: getLookupTableFormSchema(), hints: lookupTableHints },
-		{ name: 'Processor', schema: CreateProcessorRequest, hints: processorHints },
+		{ name: 'Processor', schema: UpdateProcessorRequest, hints: processorHints },
 		{ name: 'Sink', schema: CreateSinkRequest, hints: sinkHints },
 		{ name: 'Host Item', schema: CreateHostItemRequest, hints: itemHints },
 		{ name: 'Template Item', schema: CreateTemplateItemRequest, hints: itemHints }

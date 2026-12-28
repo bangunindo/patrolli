@@ -100,8 +100,8 @@ test.describe('Pipeline Visual DAG Builder Canvas', () => {
 			await pipelineBuilderPage.backButton.click()
 			await expect(pipelineBuilderPage.modalUnsaved).toBeVisible()
 			await pipelineBuilderPage.buttonDiscardLeave.click()
-			await pipelineBuilderPage.page.waitForURL(/\/pipeline(?!\/)/)
-			expect(pipelineBuilderPage.page.url()).toMatch(/\/pipeline$/)
+			// The app adds `?cluster=` to the URL right after this page opens.
+			await pipelineBuilderPage.page.waitForURL((url) => url.pathname === '/pipeline')
 		} finally {
 			// Cleanup isolated pipeline and seeded host
 			try {

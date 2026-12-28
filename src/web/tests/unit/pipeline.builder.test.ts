@@ -10,6 +10,13 @@ import pipelinesApi from '@/app/api/pipelines.api'
 import hostsApi from '@/app/api/hosts.api'
 import sinksApi from '@/app/api/sinks.api'
 
+beforeEach(() => {
+	vi.spyOn(pipelinesApi, 'getPipelineInvitations').mockResolvedValue({
+		success: true,
+		data: { invitations: [] }
+	} as any)
+})
+
 describe('Pipeline Builder Store & Canvas Integration', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())
@@ -84,7 +91,6 @@ describe('Pipeline Builder Store & Canvas Integration', () => {
 				pipeline_id: 'pipe-01',
 				name: 'Telemetry Pipeline',
 				adm_status: 1,
-				visibility: 1,
 				host_ids: ['host-1', 'host-2'],
 				sink_ids: [],
 				canvases: [{ canvas_id: 'canvas-01', last_updated: '2026-10-21T00:00:00Z' }]
@@ -124,7 +130,6 @@ describe('Pipeline Builder Store & Canvas Integration', () => {
 				pipeline_id: 'pipe-02',
 				name: 'Full Pipeline',
 				adm_status: 1,
-				visibility: 1,
 				host_ids: ['host-1'],
 				sink_ids: ['sink-1'],
 				canvases: [{ canvas_id: 'canvas-02', last_updated: '2026-10-21T00:00:00Z' }]
@@ -159,7 +164,6 @@ describe('Pipeline Builder Store & Canvas Integration', () => {
 				pipeline_id: 'pipe-02',
 				name: 'Full Pipeline',
 				adm_status: 1,
-				visibility: 1,
 				host_ids: ['host-1'],
 				sink_ids: ['sink-1'],
 				canvases: [{ canvas_id: 'canvas-02', last_updated: '2026-10-21T00:00:00Z' }]
@@ -357,7 +361,6 @@ describe('Pipeline Builder Store & Canvas Integration', () => {
 				pipeline_id: '01a15d16-7882-7d92-a821-29e595d65c6b',
 				name: 'Patrolli Pipeline',
 				adm_status: 1,
-				visibility: 1,
 				host_ids: ['host-1'],
 				sink_ids: [],
 				canvases: [

@@ -6,16 +6,20 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
+	getBrandingAssetPaths,
 	getBrandingConfig,
+	parseBrandingAssetPaths,
 	parseBrandingConfig,
-	rebrandErrorPayload
+	rebrandErrorPayload,
+	resetBrandingAssetWarnings,
+	resolveBrandingAsset
 } from '@@/server/services/branding.service'
 import { clearConfigFileCache } from '@@/server/services/config-file.service'
 import { renderOidcErrorHtml, renderOidcSuccessHtml } from '@@/server/utils/auth-html'
 import { DEFAULT_BRANDING } from '@@/shared/constants/branding.constant'
 import { FAILURE_KIND_META_MAP } from '@@/shared/constants/items.constant'
 import { brandFailureKindMeta, rebrandText, withProductName } from '@@/shared/utils/branding'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 describe('Branding config', () => {
 	const originalEnv = process.env
@@ -75,6 +79,119 @@ describe('Branding config', () => {
 	it('caps product names at 64 characters', () => {
 		const name = parseBrandingConfig({ branding: { product_name: 'x'.repeat(100) } })
 		expect(name.product_name).toHaveLength(64)
+	})
+})
+
+describe('Branding assets', () => {
+	const originalEnv = process.env
+	let tmpDir: string
+
+	function useConfig(yaml: string): void {
+		const file = path.join(tmpDir, `config-web-${Math.random().toString(36).slice(2)}.yaml`)
+		fs.writeFileSync(file, yaml)
+		process.env.CONFIG_FILE = file
+	}
+
+	function writeAsset(name: string, content: string | Buffer = '<svg/>'): string {
+		const file = path.join(tmpDir, name)
+		fs.writeFileSync(file, content)
+		return file.replace(/\\/g, '/')
+	}
+
+	beforeEach(() => {
+		process.env = { ...originalEnv }
+		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'branding-assets-'))
+		clearConfigFileCache()
+		resetBrandingAssetWarnings()
+	})
+
+	afterEach(() => {
+		process.env = originalEnv
+		clearConfigFileCache()
+		vi.restoreAllMocks()
+		fs.rmSync(tmpDir, { recursive: true, force: true })
+	})
+
+	it('reads nested logo and favicon paths and ignores empty values', () => {
+		const paths = parseBrandingAssetPaths({
+			branding: { logo: { light: ' /b/light.svg ', dark: '   ' }, favicon: 42 }
+		})
+		expect(paths).toEqual({ logo_light: '/b/light.svg' })
+	})
+
+	it('resolves relative paths from the working directory', () => {
+		const paths = parseBrandingAssetPaths({ branding: { favicon: 'branding/icon.png' } })
+		expect(paths.favicon).toBe(path.resolve(process.cwd(), 'branding/icon.png'))
+	})
+
+	it('returns no paths for a missing section, a malformed logo or a missing config', () => {
+		expect(parseBrandingAssetPaths({})).toEqual({})
+		expect(parseBrandingAssetPaths({ branding: { logo: 'oops' } })).toEqual({})
+		process.env.CONFIG_FILE = path.join(tmpDir, 'does-not-exist.yaml')
+		expect(getBrandingAssetPaths()).toEqual({})
+	})
+
+	it('keeps file paths out of the public branding config', () => {
+		const light = writeAsset('light.svg')
+		useConfig(`branding:\n    product_name: 'Acme'\n    logo:\n        light: '${light}'\n`)
+		expect(getBrandingConfig()).toEqual({ product_name: 'Acme' })
+	})
+
+	it('resolves configured files with their content type', () => {
+		const light = writeAsset('light.svg')
+		const icon = writeAsset('icon.png', Buffer.from([0x89, 0x50]))
+		useConfig(`branding:\n    logo:\n        light: '${light}'\n    favicon: '${icon}'\n`)
+		expect(resolveBrandingAsset('logo-light')).toMatchObject({
+			mime: 'image/svg+xml',
+			size: 6
+		})
+		expect(resolveBrandingAsset('favicon')).toMatchObject({ mime: 'image/png', size: 2 })
+	})
+
+	it('uses the light logo for the dark slot when no dark logo is set', () => {
+		const light = writeAsset('light.svg')
+		useConfig(`branding:\n    logo:\n        light: '${light}'\n`)
+		expect(resolveBrandingAsset('logo-dark')?.filePath).toBe(light)
+	})
+
+	it('returns null when nothing is configured', () => {
+		useConfig("branding:\n    product_name: 'Acme'\n")
+		expect(resolveBrandingAsset('logo-light')).toBeNull()
+		expect(resolveBrandingAsset('logo-dark')).toBeNull()
+		expect(resolveBrandingAsset('favicon')).toBeNull()
+	})
+
+	it('falls back with a single warning for missing, unsupported or oversized files', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		const gif = writeAsset('logo.gif')
+		const bigIcon = writeAsset('big.ico', Buffer.alloc(256 * 1024 + 1))
+		useConfig(
+			`branding:\n    logo:\n        light: '${tmpDir.replace(/\\/g, '/')}/missing.svg'\n        dark: '${gif}'\n    favicon: '${bigIcon}'\n`
+		)
+		expect(resolveBrandingAsset('logo-light')).toBeNull()
+		expect(resolveBrandingAsset('logo-light')).toBeNull()
+		expect(resolveBrandingAsset('logo-dark')).toBeNull()
+		expect(resolveBrandingAsset('favicon')).toBeNull()
+		expect(warn).toHaveBeenCalledTimes(3)
+		expect(warn.mock.calls.map((c) => c[0]).join('\n')).toMatch(/file not found/)
+		expect(warn.mock.calls.map((c) => c[0]).join('\n')).toMatch(/unsupported file type/)
+		expect(warn.mock.calls.map((c) => c[0]).join('\n')).toMatch(/larger than 256 KB/)
+	})
+
+	it('rejects a directory configured as a logo', () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {})
+		const dir = path.join(tmpDir, 'logo.svg')
+		fs.mkdirSync(dir)
+		useConfig(`branding:\n    logo:\n        light: '${dir.replace(/\\/g, '/')}'\n`)
+		expect(resolveBrandingAsset('logo-light')).toBeNull()
+	})
+
+	it('picks up a replaced logo file without restart', () => {
+		const light = writeAsset('light.svg', '<svg/>')
+		useConfig(`branding:\n    logo:\n        light: '${light}'\n`)
+		expect(resolveBrandingAsset('logo-light')?.size).toBe(6)
+		fs.writeFileSync(light, '<svg width="10"/>')
+		expect(resolveBrandingAsset('logo-light')?.size).toBe(17)
 	})
 })
 
@@ -144,6 +261,13 @@ describe('SSO HTML pages', () => {
 		expect(html).toContain('<title>Sign-in failed · Acme</title>')
 		expect(html).toContain('No Acme account exists for this login.')
 		expect(html).not.toMatch(/patrolli/i)
+	})
+
+	it('shows the branding logo and favicon on both pages', () => {
+		for (const html of [renderOidcSuccessHtml('/', 'Acme'), renderOidcErrorHtml('x', 'Acme')]) {
+			expect(html).toContain('<link rel="icon" href="/branding/favicon">')
+			expect(html).toContain('<img class="logo" src="/branding/logo-light" alt="Acme">')
+		}
 	})
 
 	it('escapes the product name', () => {

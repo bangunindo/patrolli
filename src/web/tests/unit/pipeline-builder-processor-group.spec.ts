@@ -33,6 +33,13 @@ const dropdownMenuStubs = {
 	UiDropdownMenuSeparator: { template: '<hr />' }
 }
 
+beforeEach(() => {
+	vi.spyOn(pipelinesApi, 'getPipelineInvitations').mockResolvedValue({
+		success: true,
+		data: { invitations: [] }
+	} as any)
+})
+
 describe('Pipeline Builder - Processor Group Feature', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())

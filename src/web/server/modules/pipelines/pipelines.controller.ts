@@ -52,7 +52,6 @@ export async function handleBulkUpdatePipelines(event: H3Event) {
 				body: {
 					name: fetched.name,
 					adm_status: item.adm_status,
-					visibility: fetched.visibility,
 					host_ids: Array.isArray(fetched.host_ids) ? fetched.host_ids : [],
 					sink_ids: Array.isArray(fetched.sink_ids) ? fetched.sink_ids : [],
 					last_updated: fetched.last_updated,
@@ -86,7 +85,8 @@ export async function handleBulkDeletePipelines(event: H3Event) {
 				path: `/api/v1/pipelines/${encodeURIComponent(id)}`
 			})
 
-			if (!isUpstreamSuccess(result)) {
+			// 404 means it is already gone or hidden, same as in a single delete.
+			if (!isUpstreamSuccess(result) && result.status !== 404) {
 				return {
 					ok: false,
 					unauthorized: result.status === 401,

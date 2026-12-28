@@ -131,7 +131,7 @@ function handleAddSink() {
 				</div>
 
 				<!-- 3-Dots Menu -->
-				<div ref="menuRef" class="relative shrink-0">
+				<div v-if="store.permissions.canEdit" ref="menuRef" class="relative shrink-0">
 					<button
 						type="button"
 						class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors shrink-0 p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -208,7 +208,10 @@ function handleAddSink() {
 		</div>
 
 		<!-- Bottom Action Buttons matching Figma #2778:139807 & 2778:139808 (+ Processor & + Sink) -->
-		<div class="flex flex-col items-center gap-1.5 mt-3 select-none">
+		<div
+			v-if="store.permissions.canEdit"
+			class="flex flex-col items-center gap-1.5 mt-3 select-none"
+		>
 			<button
 				type="button"
 				class="inline-flex items-center gap-1 text-[11px] font-medium text-[#0284C7] hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300 transition-colors cursor-pointer"

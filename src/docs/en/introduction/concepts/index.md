@@ -4,7 +4,7 @@ description: The building blocks of Patrolli and how they connect to each other.
 
 # Concepts
 
-Patrolli has six kinds of objects. You connect them to describe where data comes from, what happens to it, and where it goes. The YAML file and the web interface are both organized around these six objects.
+Patrolli pipelines have six building blocks. You connect them to describe where data comes from, what happens to it, and where it goes.
 
 ## The building blocks
 
@@ -12,7 +12,7 @@ Patrolli has six kinds of objects. You connect them to describe where data comes
 - An [endpoint](./endpoint) is an address on a host that Patrolli can connect to, together with the credentials it needs. An SNMP agent with its community string is an endpoint, and so is an HTTP URL.
 - A [listener](./listener) is a port that Patrolli opens to receive data that devices send on their own, such as syslog, NetFlow, or SNMP traps.
 - An [item](./item) is one thing to collect from a host. It either polls an endpoint on a schedule or selects the records for its host from a listener.
-- A [processor](./processor) changes data on its way through. It can filter records, add or rename attributes, or look up extra information in a table.
+- A [processor](./processor) changes data on its way through. It can filter records, add or rename attributes, or enrich records with reference data from a [lookup table](./lookup-table).
 - A [sink](./sink) is a destination for the data, such as a file, Kafka, ClickHouse, or an OpenTelemetry collector.
 
 ## How the objects connect
