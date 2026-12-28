@@ -85,6 +85,13 @@ const ownerIds = computed(() => new Set(store.owner ? [store.owner.user_id] : []
 const selectedMembers = computed(() =>
 	store.members.filter((m) => store.selectedIds.includes(m.user_id))
 )
+const ownerSubLabel = computed(() => {
+	const owner = store.owner
+	if (!owner) return ''
+	// The store uses the ID as the username when the owner lookup fails.
+	const username = owner.username !== owner.user_id ? `@${owner.username}` : ''
+	return [username, owner.email].filter(Boolean).join(' · ')
+})
 const allSelected = computed<boolean | 'indeterminate'>(() => {
 	if (store.selectedCount === 0) return false
 	return store.selectedCount === store.memberCount ? true : 'indeterminate'
@@ -510,10 +517,10 @@ function onToggleAll(value: boolean | 'indeterminate') {
 									{{ store.owner ? userLabel(store.owner) : 'No owner' }}
 								</span>
 								<span
-									v-if="store.owner?.email"
+									v-if="ownerSubLabel"
 									class="text-[10px] text-muted-foreground truncate"
 								>
-									{{ store.owner.email }}
+									{{ ownerSubLabel }}
 								</span>
 							</div>
 							<span class="w-[96px]">
@@ -566,6 +573,9 @@ function onToggleAll(value: boolean | 'indeterminate') {
 							<div class="flex-1 min-w-0 flex flex-col">
 								<span class="text-xs font-semibold text-foreground truncate">
 									{{ userLabel(member) }}
+								</span>
+								<span class="text-[10px] text-muted-foreground truncate">
+									@{{ member.username }}
 								</span>
 							</div>
 

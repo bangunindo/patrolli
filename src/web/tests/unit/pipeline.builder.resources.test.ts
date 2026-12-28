@@ -187,27 +187,134 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 		expect(store.isDirty).toBe(true)
 	})
 
-	it('ignores a refresh that finishes after a newer sink update', async () => {
+	it('runs a sink update after the refresh that is still loading', async () => {
 		const store = seedStore()
 		const before = { ...store.pipelineDetail }
 		const detail = deferred()
 		vi.spyOn(pipelinesApi, 'getPipelineById').mockReturnValueOnce(detail.promise as any)
-		vi.spyOn(pipelinesApi, 'updatePipeline').mockResolvedValueOnce(
+		const update = vi.spyOn(pipelinesApi, 'updatePipeline').mockResolvedValueOnce(
 			ok({
 				...before,
 				sink_ids: ['sink-1', 'sink-2'],
 				last_updated: '2026-11-03T00:00:00Z'
 			})
 		)
+		update.mockClear()
 
 		const refresh = store.refreshPipelineDetail()
-		expect(await store.applyPipelineSinks(['sink-1', 'sink-2'])).toBe(true)
-		detail.resolve(ok(before))
+		const applied = store.applyPipelineSinks(['sink-1', 'sink-2'])
+		expect(store.loadingResources.updatingSubset).toBe(true)
+		expect(update).not.toHaveBeenCalled()
+		detail.resolve(ok({ ...before, last_updated: '2026-11-02T00:00:00Z' }))
 		await refresh
 
+		expect(await applied).toBe(true)
+		expect(update.mock.calls[0]![1].last_updated).toBe('2026-11-02T00:00:00Z')
 		expect(store.pipelineDetail?.sink_ids).toEqual(['sink-1', 'sink-2'])
 		expect(store.pipelineDetail?.last_updated).toBe('2026-11-03T00:00:00Z')
+		expect(store.loadingResources.updatingSubset).toBe(false)
 	})
+
+	it.each([false, true])(
+		'removes items of a removed host when a sink update starts during the refresh (unsaved changes: %s)',
+		async (dirty) => {
+			const store = seedStore()
+			const before = { ...store.pipelineDetail }
+			store.canvasGraph = { graph: { nodes: [{ node_id: 'src-1' }], relations: [] } } as any
+			store.nodes = [
+				{ id: 'src-1', type: 'source', data: { items: ['item-1'] } },
+				{ id: 'proc-1', type: 'processor', data: {} }
+			] as any
+			store.edges = [
+				{
+					id: 'e1',
+					source: 'src-1',
+					target: 'proc-1',
+					data: { selectedItemIds: ['item-1'] }
+				}
+			] as any
+			store.isDirty = dirty
+			const refreshed = { host_ids: ['host-2'], last_updated: '2026-11-02T00:00:00Z' }
+			mockDetail(store, refreshed)
+			vi.spyOn(pipelinesApi, 'getPipelineNode').mockResolvedValue(
+				ok({ content: { type: 'source', items: [], total: 0 } })
+			)
+			const items = deferred()
+			const getItems = vi.spyOn(itemsApi, 'getItems').mockReturnValue(items.promise as any)
+			getItems.mockClear()
+			const update = vi
+				.spyOn(pipelinesApi, 'updatePipeline')
+				.mockResolvedValueOnce(
+					ok({ ...before, ...refreshed, sink_ids: ['sink-1', 'sink-2'] })
+				)
+			update.mockClear()
+
+			const refresh = store.refreshPipelineDetail()
+			await vi.waitFor(() => expect(getItems).toHaveBeenCalled())
+			const applied = store.applyPipelineSinks(['sink-1', 'sink-2'])
+			items.resolve(ok({ items: [], total: 0 }))
+			await refresh
+
+			expect(await applied).toBe(true)
+			expect(update.mock.calls[0]![1]).toMatchObject(refreshed)
+			expect((store.nodes[0] as any).data.items).toEqual([])
+			expect((store.edges[0] as any).data.selectedItemIds).toEqual([])
+		}
+	)
+
+	it('does not send a selection made before a refresh changed the same list', async () => {
+		const store = seedStore()
+		const detail = deferred()
+		vi.spyOn(pipelinesApi, 'getPipelineById').mockReturnValueOnce(detail.promise as any)
+		const update = vi.spyOn(pipelinesApi, 'updatePipeline')
+		update.mockClear()
+
+		const refresh = store.refreshPipelineDetail()
+		const applied = store.applyPipelineSinks(['sink-1', 'sink-2'])
+		detail.resolve(ok({ ...store.pipelineDetail, sink_ids: [] }))
+		await refresh
+
+		expect(await applied).toBe(false)
+		expect(update).not.toHaveBeenCalled()
+		expect(store.selectorError).toContain('another user')
+		expect(store.pipelineDetail?.sink_ids).toEqual([])
+		expect(store.loadingResources.updatingSubset).toBe(false)
+	})
+
+	it.each(['success', 'conflict'])(
+		'ignores a sink update that finishes after switching pipelines (%s)',
+		async (outcome) => {
+			const store = seedStore()
+			const before = { ...store.pipelineDetail }
+			const response = deferred()
+			vi.spyOn(pipelinesApi, 'updatePipeline').mockReturnValueOnce(
+				response.promise.then((res) => {
+					if (outcome === 'conflict') throw { status: 409 }
+					return res
+				}) as any
+			)
+			vi.spyOn(hostsApi, 'getHosts').mockResolvedValue(ok({ hosts: [], total: 0 }))
+			vi.spyOn(sinksApi, 'getSinks').mockResolvedValue(ok({ sinks: [], total: 0 }))
+			const getDetail = vi
+				.spyOn(pipelinesApi, 'getPipelineById')
+				.mockResolvedValueOnce(
+					ok({ ...before, pipeline_id: 'pipe-2', host_ids: [], sink_ids: [] })
+				)
+			getDetail.mockClear()
+
+			const applied = store.applyPipelineSinks(['sink-1', 'sink-2'])
+			await store.loadBuilder('pipe-2', 'default')
+			expect(store.loadingResources.updatingSubset).toBe(false)
+			store.sinkSelectorModalOpen = true
+			response.resolve(ok({ ...before, sink_ids: ['sink-1', 'sink-2'] }))
+
+			expect(await applied).toBe(false)
+			expect(getDetail).toHaveBeenCalledTimes(1)
+			expect(store.pipelineDetail?.pipeline_id).toBe('pipe-2')
+			expect(store.sinkSelectorModalOpen).toBe(true)
+			expect(store.selectorError).toBeNull()
+		}
+	)
 
 	it('ignores a refresh that finishes after the builder was reloaded', async () => {
 		const store = seedStore()

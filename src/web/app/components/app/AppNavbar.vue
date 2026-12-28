@@ -30,7 +30,7 @@ const { activeClusterURL } = storeToRefs(appStore)
 const { isClusterReadonly, user } = storeToRefs(authStore)
 const { buildRouteWithCluster, syncClusterFromRoute, onHeaderClusterChange } = useClusterUrlSync()
 
-const { productName } = useBranding()
+const { productName, logoLightUrl, logoDarkUrl } = useBranding()
 
 const isMobileMenuOpen = ref(false)
 
@@ -145,14 +145,14 @@ onUnmounted(() => {
 					class="flex items-center select-none"
 				>
 					<img
-						src="/logo-light.svg"
+						:src="logoLightUrl"
 						:alt="productName"
-						class="h-5 w-auto block dark:hidden"
+						class="h-5 w-auto max-w-[160px] object-contain block dark:hidden"
 					/>
 					<img
-						src="/logo-dark.svg"
+						:src="logoDarkUrl"
 						:alt="productName"
-						class="h-5 w-auto hidden dark:block"
+						class="h-5 w-auto max-w-[160px] object-contain hidden dark:block"
 					/>
 				</NuxtLink>
 
