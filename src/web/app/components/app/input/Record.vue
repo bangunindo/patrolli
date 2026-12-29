@@ -377,7 +377,7 @@ watch(
 
 <template>
 	<div
-		class="flex flex-col gap-2 p-1"
+		class="flex flex-col gap-2"
 		:data-invalid="!!props.error"
 		:class="{ 'has-error': !!props.error }"
 	>

@@ -8,7 +8,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useHostsStore } from '@/stores/hosts.store'
-import { useAuthStore } from '@/stores/auth.store'
 import { FormMode } from '@@/shared/types/app.type'
 import type { IHostForm, IHostFormTemplate } from '@@/shared/types/host.type'
 import { CreateHostRequest, UpdateHostRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
@@ -44,8 +43,6 @@ const props = withDefaults(
 )
 
 const store = useHostsStore()
-const authStore = useAuthStore()
-const { isClusterReadonly } = storeToRefs(authStore)
 const { hostFormMode, currentHost, loading, formNodesError } = storeToRefs(store)
 
 const dynamicFormRef = ref<InstanceType<typeof DynamicZodForm> | null>(null)
@@ -379,7 +376,7 @@ store.$onAction((context) => {
 				@submit="handleFormSubmit"
 			>
 				<template #field:name="{ error, updateModelValue }">
-					<div class="flex flex-col gap-2">
+					<div class="flex flex-col gap-4">
 						<AppInputText
 							v-model="form.name"
 							@update:model-value="(val: any) => updateModelValue?.(val)"
@@ -394,7 +391,7 @@ store.$onAction((context) => {
 							v-model="selectedCluster"
 							label="Cluster"
 							required
-							:disabled="hostFormMode === FormMode.UPDATE || isClusterReadonly"
+							disabled
 						/>
 					</div>
 				</template>
@@ -500,7 +497,7 @@ store.$onAction((context) => {
 				</template>
 
 				<template #field:labels="{ error, updateModelValue }">
-					<div class="flex flex-col gap-2">
+					<div class="flex flex-col gap-4">
 						<AppInputLabel
 							v-model="form.labels"
 							@update:model-value="(val: any) => updateModelValue?.(val)"

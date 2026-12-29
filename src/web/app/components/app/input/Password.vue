@@ -64,7 +64,7 @@ const { elRef, errorMessage, showMessages, resetFormSubmitState, handleAlertClos
 </script>
 
 <template>
-	<div ref="elRef" class="w-full space-y-1.5 p-1">
+	<div ref="elRef" class="w-full space-y-1.5">
 		<label
 			v-if="props.label"
 			class="text-sm font-semibold text-foreground flex items-center gap-1"

@@ -9,7 +9,6 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { toast } from 'vue-sonner'
 import { useTemplatesStore } from '@/stores/templates.store'
-import { useAuthStore } from '@/stores/auth.store'
 import { FormMode } from '@@/shared/types/app.type'
 import type { ITemplate, ITemplateForm } from '@@/shared/types/template.type'
 import { CreateTemplateRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
@@ -31,11 +30,9 @@ import ModalUnlinkTemplate from '@/components/configuration/templates/ModalUnlin
 import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue'
 
 const templatesStore = useTemplatesStore()
-const authStore = useAuthStore()
 
 const { templateModalShow, currentTemplate, templateFormMode, loading, templates } =
 	storeToRefs(templatesStore)
-const { isClusterReadonly } = storeToRefs(authStore)
 
 const dynamicFormRef = ref<InstanceType<typeof DynamicZodForm> | null>(null)
 const selectedCluster = ref(appHelper.getDefaultClusterValue())
@@ -324,7 +321,7 @@ onMounted(() => {
 				</div>
 			</UiDialogHeader>
 
-			<div class="flex-1 overflow-y-auto py-2">
+			<div class="-mx-1 flex-1 overflow-y-auto px-1 py-2">
 				<DynamicZodForm
 					ref="dynamicFormRef"
 					v-model="form"
@@ -336,7 +333,7 @@ onMounted(() => {
 					@submit="handleFormSubmit"
 				>
 					<template #field:name="{ error, updateModelValue }">
-						<div class="flex flex-col gap-2">
+						<div class="flex flex-col gap-4">
 							<AppInputText
 								v-model="form.name"
 								@update:model-value="(val: any) => updateModelValue?.(val)"
@@ -351,15 +348,13 @@ onMounted(() => {
 								v-model="selectedCluster"
 								label="Cluster"
 								required
-								:disabled="
-									templateFormMode === FormMode.UPDATE || isClusterReadonly
-								"
+								disabled
 							/>
 						</div>
 					</template>
 
 					<template #field:labels="{ error, updateModelValue }">
-						<div class="flex flex-col gap-2">
+						<div class="flex flex-col gap-4">
 							<AppInputLabel
 								v-model="form.labels"
 								@update:model-value="(val: any) => updateModelValue?.(val)"

@@ -24,7 +24,6 @@ const emit = defineEmits<{
 const usersStore = useUsersStore()
 const authStore = useAuthStore()
 const { modalFormShow, userFormMode, currentUser, loading } = storeToRefs(usersStore)
-const { isClusterReadonly } = storeToRefs(authStore)
 
 const dynamicFormRef = ref<InstanceType<typeof DynamicZodForm> | null>(null)
 const errorMessage = ref<string | null>(null)
@@ -38,7 +37,7 @@ const form = ref<Record<string, any>>({
 	adm_status: 1
 })
 
-const selectedCluster = ref<any>([])
+const selectedCluster = ref<string | undefined>()
 
 watch(
 	modalFormShow,
@@ -63,8 +62,7 @@ watch(
 					adm_status: currentUser.value.adm_status ?? 1
 				}
 			} else {
-				const activeUrl = appHelper.getDefaultClusterValue()
-				selectedCluster.value = activeUrl ? [activeUrl] : []
+				selectedCluster.value = appHelper.getDefaultClusterValue()
 
 				form.value = {
 					display_name: '',
@@ -92,27 +90,17 @@ const handleFormSubmit = async (validFormData: any) => {
 
 	try {
 		if (userFormMode.value === FormMode.ADD) {
-			const clusterURLs = Array.isArray(selectedCluster.value)
-				? selectedCluster.value
-				: selectedCluster.value
-					? [selectedCluster.value]
-					: []
-
-			if (clusterURLs.length === 0) {
+			if (!selectedCluster.value) {
 				errorMessage.value = 'Please select at least one target cluster.'
 				return
 			}
 
-			await usersStore.createUser(payload, clusterURLs)
+			await usersStore.createUser(payload, [selectedCluster.value])
 			usersStore.toggleModalForm(false)
 			emit('success', `User “${displayName}” has been created.`)
 		} else if (currentUser.value) {
 			const userId = currentUser.value.user_id
-			const targetCluster =
-				resolveRecordCluster(currentUser.value) ||
-				(typeof selectedCluster.value === 'string'
-					? selectedCluster.value
-					: selectedCluster.value?.[0])
+			const targetCluster = resolveRecordCluster(currentUser.value) || selectedCluster.value
 			const clusterURLs = targetCluster ? [targetCluster] : undefined
 
 			const prevAllowSso = Boolean(currentUser.value.allow_sso)
@@ -197,7 +185,7 @@ const closeModal = () => {
 				{{ errorMessage }}
 			</div>
 
-			<div class="flex flex-col gap-3 flex-1 overflow-y-auto">
+			<div class="-mx-1 flex flex-col gap-4 flex-1 overflow-y-auto p-1">
 				<DynamicZodForm
 					ref="dynamicFormRef"
 					v-model="form"
@@ -210,13 +198,7 @@ const closeModal = () => {
 					@submit="handleFormSubmit"
 				/>
 
-				<AppInputCluster
-					v-model="selectedCluster"
-					label="Cluster"
-					required
-					:multiple="userFormMode === FormMode.ADD"
-					:disabled="userFormMode === FormMode.UPDATE || isClusterReadonly"
-				/>
+				<AppInputCluster v-model="selectedCluster" label="Cluster" required disabled />
 			</div>
 
 			<UiDialogFooter class="flex items-center justify-end gap-2 pt-3 border-t">

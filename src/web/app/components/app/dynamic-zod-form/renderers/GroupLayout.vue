@@ -20,7 +20,7 @@ defineProps<{
 	<div
 		:class="[
 			variant === 'section' || hideBorder
-				? 'flex flex-col gap-1.5'
+				? 'flex flex-col gap-4'
 				: 'border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-white dark:bg-[#1e1e1e] shadow-sm flex flex-col gap-3'
 		]"
 	>

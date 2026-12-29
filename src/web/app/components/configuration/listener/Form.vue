@@ -15,7 +15,6 @@ import {
 	isEditOrCloneMode,
 	stripSensitiveValues
 } from '@/app/helpers/clone.helper'
-import { useAuthStore } from '@/stores/auth.store'
 import { useListenerStore } from '@/stores/listeners.store'
 import { FormMode } from '@@/shared/types/app.type'
 import { CreateListenerRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
@@ -43,9 +42,7 @@ const props = withDefaults(
 )
 
 const listenerStore = useListenerStore()
-const authStore = useAuthStore()
 const { loading, listenerFormMode, currentListener } = storeToRefs(listenerStore)
-const { isClusterReadonly } = storeToRefs(authStore)
 
 const dynamicFormRef = ref<InstanceType<typeof DynamicZodForm> | null>(null)
 const selectedCluster = ref(appHelper.getDefaultClusterValue())
@@ -215,7 +212,7 @@ watch(
 				@submit="handleFormSubmit"
 			>
 				<template #field:name="{ error, updateModelValue }">
-					<div class="flex flex-col gap-2">
+					<div class="flex flex-col gap-4">
 						<AppInputText
 							type="text"
 							v-model="form.name"
@@ -231,7 +228,7 @@ watch(
 							v-model="selectedCluster"
 							label="Cluster"
 							required
-							:disabled="listenerFormMode === FormMode.UPDATE || isClusterReadonly"
+							disabled
 						/>
 					</div>
 				</template>
