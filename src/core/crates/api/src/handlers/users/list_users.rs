@@ -4,6 +4,7 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::handlers::list_filters::search_pattern;
 use crate::handlers::users::{
     USER_COLUMNS, User, UserResponse, require_users_view, row_to_user, user_authorization,
     user_responses,
@@ -31,6 +32,12 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub struct ListUserRequest {
     pub user_ids: Option<Vec<Uuid>>,
+    /// Repeat to include users with any of these roles.
+    pub role_ids: Option<Vec<Uuid>>,
+    /// Repeat to exclude users with any of these roles, even if also included.
+    pub exclude_role_ids: Option<Vec<Uuid>>,
+    /// Case-insensitive substring of the username or display name. Never searches email.
+    pub search: Option<String>,
     pub username: Option<String>,
     #[serde(default = "default_list_user_limit")]
     pub limit: u64,
@@ -113,12 +120,29 @@ pub async fn list_users(
     let mut query = DbQuery::select();
     query.columns(USER_COLUMNS).from(Users::Table);
 
+    if let Some(search) = &params.search {
+        let pattern = search_pattern(search);
+        query.and_where(
+            Expr::col(Users::Username)
+                .ilike(pattern.clone())
+                .or(Expr::col(Users::DisplayName).ilike(pattern)),
+        );
+    }
+
     if let Some(username) = &params.username {
         query.and_where(Expr::col(Users::Username).ilike(format!("%{}%", username)));
     }
 
     if let Some(user_ids) = &params.user_ids {
         query.and_where(Expr::col(Users::UserId).is_in(user_ids.clone()));
+    }
+
+    if let Some(role_ids) = params.role_ids {
+        query.and_where(Expr::col(Users::RoleId).is_in(role_ids));
+    }
+
+    if let Some(role_ids) = params.exclude_role_ids {
+        query.and_where(Expr::col(Users::RoleId).is_not_in(role_ids));
     }
 
     let total_query = generate_count_query(&query);

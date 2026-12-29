@@ -30,7 +30,8 @@ pub struct CreateUserRequest {
     pub password: Option<String>,
     pub display_name: Option<String>,
     pub email: Option<String>,
-    /// Omission selects the builtin Member role.
+    /// Defaults to builtin Member. Other roles also require `users:assign_role`.
+    /// The creator must cover the initial role's grants, including Member's.
     pub role_id: Option<Uuid>,
     #[serde(default)]
     pub allow_sso: bool,

@@ -54,6 +54,8 @@ pub struct UpdateUserResponse(pub UserResponse);
 ///
 /// Only supplied fields change. Password resets require users:reset_password,
 /// even for the caller; self-service uses the change-password endpoint.
+/// Changing the password, username or allow_sso also requires the caller's role
+/// to cover every permission in the target's role.
 #[utoipa::path(
     patch,
     path = "/users/{user_id}",
@@ -230,7 +232,8 @@ impl UpdateUserRequest {
         snapshot: &AuthorizationSnapshot,
         target: &User,
     ) -> Result<(), ResponseError> {
-        let resource = Resource::User(target.target(snapshot)?);
+        let target = target.target(snapshot)?;
+        let resource = Resource::User(target);
         let actor = snapshot.actor();
         if (self.display_name.is_some() || self.email.is_some())
             && !actor.allows(Action::UsersEditSelf, resource)
@@ -241,12 +244,14 @@ impl UpdateUserRequest {
         for (supplied, action) in [
             (self.username.is_some(), Action::UsersEdit),
             (self.password.is_some(), Action::UsersResetPassword),
-            (self.adm_status.is_some(), Action::UsersSetStatus),
             (self.allow_sso.is_some(), Action::UsersManageSso),
         ] {
-            if supplied {
-                require(actor, action, resource)?;
+            if supplied && !actor.can_change_sign_in(action, target) {
+                return Err(forbidden());
             }
+        }
+        if self.adm_status.is_some() {
+            require(actor, Action::UsersSetStatus, resource)?;
         }
         Ok(())
     }

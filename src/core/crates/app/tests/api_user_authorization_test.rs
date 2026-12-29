@@ -4,7 +4,10 @@
 
 mod setup;
 
+use patrolli::db::schema::RolePermissions;
 use reqwest::{Method, StatusCode};
+use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
+use sea_query_postgres::PostgresBinder;
 use serde_json::Value;
 use setup::api::{Harness, send};
 
@@ -380,7 +383,7 @@ async fn custom_grants_not_role_labels_control_creation_and_fields() {
     assign_fixture_role(&h, &caller, role_id).await;
     let (status, body) = patch(&h, &caller, &target, json!({"display_name":"allowed"})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    for action in ["users:create", "users:assign_role", "roles:delegate"] {
+    for action in ["users:create", "config:view"] {
         let client = h.pool.get().await.unwrap();
         client
             .execute(
@@ -666,6 +669,73 @@ async fn put_role(
 }
 
 #[tokio::test]
+async fn member_creation_without_assignment_checks_the_live_builtin_grants() {
+    use serde_json::json;
+    let h = Harness::start().await;
+    let caller = h.user("creator").await;
+    let target = h.user("existing").await;
+    let member = role_id(&h, "member").await;
+    let equivalent = custom_role(&h, "member", "Member copy").await;
+    let creator = custom_role(&h, "member", "Account creator").await;
+    assign_fixture_role(&h, &caller, creator).await;
+    let client = h.pool.get().await.unwrap();
+    let (sql, values) = DbQuery::insert()
+        .into_table(RolePermissions::Table)
+        .columns([
+            RolePermissions::RoleId,
+            RolePermissions::Action,
+            RolePermissions::Scope,
+        ])
+        .values([
+            creator.into(),
+            "users:create".into(),
+            json!({"kind":"all"}).into(),
+        ])
+        .unwrap()
+        .build_postgres(PostgresQueryBuilder);
+    client
+        .execute(sql.as_str(), &values.as_params())
+        .await
+        .unwrap();
+    let create = |payload: Value| {
+        send(
+            h.request(Method::POST, "/api/v1/users", &caller)
+                .json(&payload),
+        )
+    };
+    for payload in [
+        json!({"username":"default"}),
+        json!({"username":"explicit","role_id":member}),
+    ] {
+        let (status, body) = create(payload).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["data"]["role_id"], member.to_string());
+    }
+    let (status, body) = create(json!({"username":"copy","role_id":equivalent})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = put_role(&h, &caller, &target, member).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (sql, values) = DbQuery::update()
+        .table(RolePermissions::Table)
+        .value(RolePermissions::Scope, json!({"kind":"all"}))
+        .and_where(Expr::col(RolePermissions::RoleId).eq(member))
+        .and_where(Expr::col(RolePermissions::Action).eq("users:view_email"))
+        .build_postgres(PostgresQueryBuilder);
+    client
+        .execute(sql.as_str(), &values.as_params())
+        .await
+        .unwrap();
+    for payload in [
+        json!({"username":"denied"}),
+        json!({"username":"also-denied","role_id":member}),
+    ] {
+        let (status, body) = create(payload).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+}
+
+#[tokio::test]
 async fn role_assignment_checks_current_protection_destination_and_delegation() {
     use serde_json::json;
     let h = Harness::start().await;
@@ -729,7 +799,7 @@ async fn role_assignment_checks_current_protection_destination_and_delegation() 
     }
     let custom_actor = custom_role(&h, "admin", "assignment-action-is-insufficient").await;
     assign_fixture_role(&h, &admin, custom_actor).await;
-    for action in ["roles:delegate", "users:assign_role"] {
+    for action in ["config:edit", "users:assign_role"] {
         let client = h.pool.get().await.unwrap();
         client
             .execute(
@@ -853,12 +923,12 @@ async fn role_assignment_reloads_authority_after_guard_wait() {
             .await
             .unwrap();
         } else {
-            tx.execute(
-                "DELETE FROM role_permissions WHERE role_id = $1 AND action = 'roles:delegate'",
-                &[&actor_role],
-            )
-            .await
-            .unwrap();
+            let (sql, values) = DbQuery::delete()
+                .from_table(RolePermissions::Table)
+                .and_where(Expr::col(RolePermissions::RoleId).eq(actor_role))
+                .and_where(Expr::col(RolePermissions::Action).eq("users:assign_role"))
+                .build_postgres(PostgresQueryBuilder);
+            tx.execute(sql.as_str(), &values.as_params()).await.unwrap();
         }
         tx.commit().await.unwrap();
         let (status, body) = pending.await.unwrap();

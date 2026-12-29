@@ -7,6 +7,15 @@ use sea_query::{Expr, ExprTrait};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
+pub(super) fn search_pattern(search: &str) -> String {
+    let literal = search
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{literal}%")
+}
+
 #[derive(Clone, Debug)]
 pub struct LabelFilter(Map<String, Value>);
 

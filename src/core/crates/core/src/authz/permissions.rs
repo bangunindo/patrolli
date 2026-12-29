@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use super::scope::Scope;
 
 macro_rules! actions {
-    ($($variant:ident => $name:literal),+ $(,)?) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+    // Forward the bare string token so utoipa sees the same rename as serde.
+    ($($variant:ident => $name:tt),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
         pub enum Action {
             $(#[serde(rename = $name)] $variant),+
         }
@@ -54,7 +55,7 @@ actions! {
     UsersAssignRole => "users:assign_role",
     RolesView => "roles:view",
     RolesCreate => "roles:create",
-    RolesDelegate => "roles:delegate",
+    RolesEditMetadata => "roles:edit_metadata",
     RolesEdit => "roles:edit",
     RolesDelete => "roles:delete",
 }
@@ -66,6 +67,17 @@ pub(super) enum TargetKind {
     Role,
     Pipeline,
     Assignment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScopeKind {
+    All,
+    #[serde(rename = "self")]
+    SelfOnly,
+    BelowActor,
+    AtOrBelowActor,
+    RoleAssignment,
 }
 
 impl Action {
@@ -82,7 +94,7 @@ impl Action {
             | UsersSetStatus
             | UsersManageSso
             | UsersDelete => TargetKind::User,
-            RolesCreate | RolesEdit | RolesDelete => TargetKind::Role,
+            RolesCreate | RolesEditMetadata | RolesEdit | RolesDelete => TargetKind::Role,
             UsersAssignRole => TargetKind::Assignment,
             PipelinesView
             | PipelinesEdit
@@ -95,21 +107,32 @@ impl Action {
             | PipelinesPreviewDraft
             | PipelinesCapture => TargetKind::Pipeline,
             ConfigView | ConfigCreate | ConfigEdit | ConfigDelete | ConfigCapture
-            | PipelinesCreate | UsersCreate | RolesView | RolesDelegate => TargetKind::Global,
+            | PipelinesCreate | UsersCreate | RolesView => TargetKind::Global,
         }
     }
 
     pub(super) fn accepts(self, scope: &Scope) -> bool {
+        let kind = match scope {
+            Scope::All => ScopeKind::All,
+            Scope::SelfOnly => ScopeKind::SelfOnly,
+            Scope::BelowActor => ScopeKind::BelowActor,
+            Scope::AtOrBelowActor => ScopeKind::AtOrBelowActor,
+            Scope::RoleAssignment { .. } => ScopeKind::RoleAssignment,
+        };
+        self.scope_kinds().contains(&kind)
+    }
+
+    pub fn scope_kinds(self) -> &'static [ScopeKind] {
         use Action::*;
-        use Scope::*;
+        use ScopeKind::*;
         match self {
-            UsersEditSelf | UsersChangeOwnPassword => matches!(scope, SelfOnly),
-            UsersViewEmail | UsersViewSso => matches!(scope, All | SelfOnly),
+            UsersEditSelf | UsersChangeOwnPassword => &[SelfOnly],
+            UsersViewEmail | UsersViewSso => &[All, SelfOnly],
             UsersEdit | UsersResetPassword | UsersSetStatus | UsersManageSso | UsersDelete
-            | RolesCreate | RolesEdit | RolesDelete => {
-                matches!(scope, All | BelowActor | AtOrBelowActor)
+            | RolesCreate | RolesEditMetadata | RolesEdit | RolesDelete => {
+                &[All, BelowActor, AtOrBelowActor]
             }
-            UsersAssignRole => matches!(scope, All | RoleAssignment { .. }),
+            UsersAssignRole => &[All, RoleAssignment],
             ConfigView
             | ConfigCreate
             | ConfigEdit
@@ -128,8 +151,7 @@ impl Action {
             | PipelinesCapture
             | UsersView
             | UsersCreate
-            | RolesView
-            | RolesDelegate => matches!(scope, All),
+            | RolesView => &[All],
         }
     }
 
