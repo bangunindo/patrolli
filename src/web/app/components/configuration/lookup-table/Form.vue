@@ -157,6 +157,7 @@ async function handleFormSubmit(payload: ILookupTableForm) {
 							label="Cluster"
 							required
 							disabled
+							show-switch-hint
 							@update:model-value="onClusterChange"
 						/>
 					</div>

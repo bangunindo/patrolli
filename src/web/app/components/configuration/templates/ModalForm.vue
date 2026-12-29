@@ -349,6 +349,7 @@ onMounted(() => {
 								label="Cluster"
 								required
 								disabled
+								show-switch-hint
 							/>
 						</div>
 					</template>

@@ -198,7 +198,13 @@ const closeModal = () => {
 					@submit="handleFormSubmit"
 				/>
 
-				<AppInputCluster v-model="selectedCluster" label="Cluster" required disabled />
+				<AppInputCluster
+					v-model="selectedCluster"
+					label="Cluster"
+					required
+					disabled
+					show-switch-hint
+				/>
 			</div>
 
 			<UiDialogFooter class="flex items-center justify-end gap-2 pt-3 border-t">

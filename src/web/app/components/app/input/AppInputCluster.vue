@@ -6,8 +6,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import appHelper from '@/app/helpers/app.helper'
+import { isClusterSelectionLocked } from '@/app/helpers/cluster.helper'
 import { computed, watch } from 'vue'
 import AppInputSelect from '@/components/app/input/AppInputSelect.vue'
+import { useAuthStore } from '@/stores/auth.store'
 
 interface Props {
 	label?: string
@@ -18,6 +20,7 @@ interface Props {
 	disabled?: boolean
 	error?: string | string[]
 	rules?: string[]
+	showSwitchHint?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -28,7 +31,8 @@ const props = withDefaults(defineProps<Props>(), {
 	required: false,
 	disabled: false,
 	error: '',
-	rules: () => []
+	rules: () => [],
+	showSwitchHint: false
 })
 
 const emits = defineEmits<{
@@ -38,7 +42,16 @@ const emits = defineEmits<{
 
 const modelValue = defineModel<any>()
 
+const authStore = useAuthStore()
+
 const options = computed(() => appHelper.getBaseURLs())
+
+// No hint when the top bar selector is locked too
+const helper = computed(() =>
+	props.showSwitchHint && !isClusterSelectionLocked(options.value, authStore.isClusterReadonly)
+		? 'To use another cluster, switch it from the top bar.'
+		: ''
+)
 
 watch(
 	options,
@@ -74,6 +87,7 @@ watch(
 		:disabled="props.disabled"
 		:error="props.error"
 		:rules="props.rules"
+		:helper="helper"
 		label-key="label"
 		value-key="value"
 		@close="emits('close')"

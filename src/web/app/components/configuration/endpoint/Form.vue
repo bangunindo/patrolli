@@ -184,6 +184,7 @@ watch(selectedCluster, (newVal, oldVal) => {
 							label="Cluster"
 							required
 							disabled
+							show-switch-hint
 						/>
 						<AppInputHost
 							v-model="form.host_id"

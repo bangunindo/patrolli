@@ -392,6 +392,7 @@ store.$onAction((context) => {
 							label="Cluster"
 							required
 							disabled
+							show-switch-hint
 						/>
 					</div>
 				</template>

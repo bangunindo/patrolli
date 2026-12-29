@@ -223,6 +223,7 @@ async function handleCreate() {
 						placeholder="Select Cluster"
 						required
 						disabled
+						show-switch-hint
 					/>
 				</div>
 
