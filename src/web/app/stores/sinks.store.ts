@@ -52,6 +52,7 @@ export const useSinksStore = defineStore(
 			form: false
 		})
 		const error = ref<string | null>(null)
+		const tableError = ref<string | null>(null)
 		const selection = reactive<{
 			types?: any[]
 			compressions?: any[]
@@ -87,6 +88,9 @@ export const useSinksStore = defineStore(
 			filter.offset = 0
 			pagination.rows = 10
 			pagination.currentPage = 1
+			pagination.totalRecords = 0
+			sinks.value = []
+			tableError.value = null
 			loading.table = false
 		}
 
@@ -95,6 +99,7 @@ export const useSinksStore = defineStore(
 			activeClusterURLs = clusterURLs ? [...clusterURLs] : undefined
 			loading.table = true
 			error.value = null
+			tableError.value = null
 
 			try {
 				const response = await sinksApi.getSinks(filter, clusterURLs)
@@ -102,10 +107,14 @@ export const useSinksStore = defineStore(
 				if (response?.success) {
 					sinks.value = response.data.sinks
 					pagination.totalRecords = response.data.total ?? 0
+				} else {
+					tableError.value = 'Failed to fetch sinks'
+					error.value = tableError.value
 				}
 			} catch (err: any) {
 				if (requestId !== tableRequestId) return
-				error.value = err.message || 'Failed to fetch sinks'
+				tableError.value = err.message || 'Failed to fetch sinks'
+				error.value = tableError.value
 			} finally {
 				if (requestId === tableRequestId) {
 					loading.table = false
@@ -305,6 +314,7 @@ export const useSinksStore = defineStore(
 			currentSink,
 			loading,
 			error,
+			tableError,
 
 			selection,
 			resetFilter,

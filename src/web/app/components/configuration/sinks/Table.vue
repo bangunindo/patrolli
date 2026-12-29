@@ -96,7 +96,7 @@ const {
 	deleteItems: (targets, onProgress) => sinksStore.bulkDeleteSinks(targets, onProgress),
 	paginationClamp: {
 		fetchPage: () => sinksStore.fetchSinks(getClusterUrls()),
-		hasError: () => Boolean(sinksStore.error),
+		hasError: () => Boolean(sinksStore.tableError),
 		pagination: sinksStore.pagination,
 		setOffset: (offset) => {
 			sinksStore.filter.offset = offset
@@ -379,7 +379,7 @@ sinksStore.$onAction((context) => {
 					:columns="headerTable"
 					:data="sinksStore.sinks"
 					:loading="sinksStore.loading.table"
-					:has-error="Boolean(sinksStore.error)"
+					:has-error="Boolean(sinksStore.tableError)"
 					:pagination="sinksStore.pagination"
 					:selected="selectedSinks"
 					:selection-key="getSinkKey"

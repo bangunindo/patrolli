@@ -60,6 +60,7 @@ export const useTemplatesStore = defineStore(
 			form: false
 		})
 		const error = ref<string | null>(null)
+		const tableError = ref<string | null>(null)
 
 		let tableRequestId = 0
 
@@ -72,6 +73,9 @@ export const useTemplatesStore = defineStore(
 			filter.offset = 0
 			pagination.rows = 10
 			pagination.currentPage = 1
+			pagination.totalRecords = 0
+			templates.value = []
+			tableError.value = null
 			loading.table = false
 		}
 
@@ -79,6 +83,7 @@ export const useTemplatesStore = defineStore(
 			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
+			tableError.value = null
 
 			try {
 				const response = await templatesApi.getTemplates(filter, clusterURLs)
@@ -86,10 +91,14 @@ export const useTemplatesStore = defineStore(
 				if (response?.success) {
 					templates.value = response.data.templates
 					pagination.totalRecords = response.data.total ?? 0
+				} else {
+					tableError.value = 'Failed to fetch templates'
+					error.value = tableError.value
 				}
 			} catch (err: any) {
 				if (requestId !== tableRequestId) return
-				error.value = err.message || 'Failed to fetch templates'
+				tableError.value = err.message || 'Failed to fetch templates'
+				error.value = tableError.value
 			} finally {
 				if (requestId === tableRequestId) {
 					loading.table = false
@@ -492,6 +501,7 @@ export const useTemplatesStore = defineStore(
 			currentTemplate,
 			loading,
 			error,
+			tableError,
 			resetFilter,
 			fetchTemplates,
 			fetchAllMatchingTemplates,

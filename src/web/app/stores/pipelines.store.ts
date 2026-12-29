@@ -59,6 +59,7 @@ export const usePipelineStore = defineStore(
 		})
 
 		const error = ref<string | null>(null)
+		const tableError = ref<string | null>(null)
 
 		const pipelines = ref<IPipelineItem[]>([])
 		const currentPipeline = ref<IPipelineItem | null>(null)
@@ -164,6 +165,9 @@ export const usePipelineStore = defineStore(
 			filter.offset = 0
 			pagination.rows = 10
 			pagination.currentPage = 1
+			pagination.totalRecords = 0
+			pipelines.value = []
+			tableError.value = null
 			loading.table = false
 		}
 
@@ -195,6 +199,7 @@ export const usePipelineStore = defineStore(
 			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
+			tableError.value = null
 			try {
 				const response = await pipelinesApi.getPipelines(filter, clusterURLs)
 				if (requestId !== tableRequestId) return
@@ -202,10 +207,14 @@ export const usePipelineStore = defineStore(
 					const items = response.data.pipelines ?? []
 					pipelines.value = items.map(mapPipelineItem)
 					pagination.totalRecords = response.data.total ?? 0
+				} else {
+					tableError.value = 'Failed to fetch pipelines'
+					error.value = tableError.value
 				}
 			} catch (err: any) {
 				if (requestId !== tableRequestId) return
-				error.value = err.message || 'Failed to fetch pipelines'
+				tableError.value = err.message || 'Failed to fetch pipelines'
+				error.value = tableError.value
 			} finally {
 				if (requestId === tableRequestId) {
 					loading.table = false
@@ -533,6 +542,7 @@ export const usePipelineStore = defineStore(
 			currentPipeline,
 			loading,
 			error,
+			tableError,
 			availableHosts,
 			availableHostsTotal,
 			hostsSearchQuery,

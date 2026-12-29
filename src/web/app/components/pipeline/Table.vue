@@ -98,7 +98,7 @@ const {
 	deleteItems: (targets, onProgress) => pipelineStore.bulkDeletePipelines(targets, onProgress),
 	paginationClamp: {
 		fetchPage: () => pipelineStore.fetchPipelines(getClusterUrls()),
-		hasError: () => Boolean(pipelineStore.error),
+		hasError: () => Boolean(pipelineStore.tableError),
 		pagination: pipelineStore.pagination,
 		setOffset: (offset) => {
 			pipelineStore.filter.offset = offset
@@ -381,7 +381,7 @@ function promptDeleteSingle(pipeline: IPipelineItem) {
 				columns: headerTable,
 				data: pipelineStore.pipelines,
 				loading: pipelineStore.loading.table,
-				hasError: Boolean(pipelineStore.error),
+				hasError: Boolean(pipelineStore.tableError),
 				pagination: pipelineStore.pagination
 			}"
 			:selected="selectedPipelines"

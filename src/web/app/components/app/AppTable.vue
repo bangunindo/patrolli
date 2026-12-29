@@ -454,7 +454,11 @@ watch(
 										class="flex flex-col items-center justify-center text-slate-400 dark:text-slate-500 gap-1.5"
 									>
 										<div class="text-sm font-medium">
-											Sorry! Data not found.
+											{{
+												hasError
+													? 'Failed to load data.'
+													: 'Sorry! Data not found.'
+											}}
 										</div>
 									</div>
 								</slot>

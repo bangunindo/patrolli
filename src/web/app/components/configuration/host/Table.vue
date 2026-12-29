@@ -117,7 +117,7 @@ const {
 	deleteItems: (targets, onProgress) => hostsStore.bulkDeleteHosts(targets, onProgress),
 	paginationClamp: {
 		fetchPage: () => hostsStore.fetchHosts(getClusterUrls()),
-		hasError: () => Boolean(hostsStore.error),
+		hasError: () => Boolean(hostsStore.tableError),
 		pagination: hostsStore.pagination,
 		setOffset: (offset) => {
 			hostsStore.filter.offset = offset
@@ -466,7 +466,7 @@ async function onBulkTemplatesPartialRefresh(failedHosts?: IHost[]) {
 						columns: headerTable,
 						data: hostsStore.hosts,
 						loading: hostsStore.loading.table,
-						hasError: Boolean(hostsStore.error),
+						hasError: Boolean(hostsStore.tableError),
 						pagination: hostsStore.pagination
 					}"
 					:selected="selectedHosts"
