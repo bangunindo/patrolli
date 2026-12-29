@@ -175,7 +175,7 @@ pub struct UserResponse {
     pub last_updated: DateTime<Utc>,
 }
 
-fn require_users_view(actor: &Actor) -> Result<(), ResponseError> {
+pub(crate) fn require_users_view(actor: &Actor) -> Result<(), ResponseError> {
     require(
         actor,
         Action::UsersView,
@@ -276,6 +276,7 @@ async fn user_responses(
 pub(crate) enum AccountWriteLock {
     Ordinary,
     Removal,
+    RoleDefinition,
 }
 
 /// First transaction SQL. Never upgrade the table mode. All account and future
@@ -288,7 +289,9 @@ pub(crate) async fn lock_account_write(
 ) -> Result<(), ResponseError> {
     tx.batch_execute(match mode {
         AccountWriteLock::Ordinary => "LOCK TABLE users IN ROW EXCLUSIVE MODE",
-        AccountWriteLock::Removal => "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE",
+        AccountWriteLock::Removal | AccountWriteLock::RoleDefinition => {
+            "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"
+        }
     })
     .await
     .ctx("lock account table")?;
@@ -302,7 +305,10 @@ pub(crate) async fn lock_account_write(
     tx.query(&sql, &values.as_params())
         .await
         .ctx("lock account rows")?;
-    tx.batch_execute("LOCK TABLE administration_levels IN SHARE MODE; LOCK TABLE roles IN SHARE MODE; LOCK TABLE role_permissions IN SHARE MODE")
+    tx.batch_execute(match mode {
+        AccountWriteLock::RoleDefinition => "LOCK TABLE administration_levels IN SHARE MODE; LOCK TABLE roles, role_permissions IN SHARE ROW EXCLUSIVE MODE",
+        _ => "LOCK TABLE administration_levels IN SHARE MODE; LOCK TABLE roles, role_permissions IN SHARE MODE",
+    })
         .await.ctx("lock authorization definitions")?;
     Ok(())
 }

@@ -2,12 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::require;
 use crate::error::ApiResultExt;
 use crate::handlers::users::update_user::UpdateUserResponse;
 use crate::handlers::users::{
-    AccountWriteLock, USER_COLUMNS, account_write_authorization, lock_account_write, not_found,
-    read_user, row_to_user, user_responses,
+    AccountWriteLock, USER_COLUMNS, account_write_authorization, forbidden, lock_account_write,
+    not_found, read_user, row_to_user, user_responses,
 };
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
@@ -18,7 +17,7 @@ use axum::{
     http::StatusCode,
 };
 use chrono::Utc;
-use patrolli::authz::{Action, Resource};
+use patrolli::authz::Action;
 use patrolli::db::schema::Users;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -29,6 +28,8 @@ use uuid::Uuid;
 ///
 /// The next SSO login that matches the username links again, so this also fixes a
 /// user whose identity provider account was recreated. `allow_sso` is not changed.
+/// Requires users:manage_sso, and the caller's role must cover every permission in
+/// the target's role.
 #[utoipa::path(
     post,
     path = "/users/{user_id}/unlink-sso",
@@ -64,11 +65,12 @@ pub async fn unlink_sso(
     lock_account_write(&tx, session.user_id, user_id, AccountWriteLock::Ordinary).await?;
     let target = read_user(&*tx, user_id).await?;
     let snapshot = account_write_authorization(&tx, &session, &[target.role_id]).await?;
-    require(
-        snapshot.actor(),
-        Action::UsersManageSso,
-        Resource::User(target.target(&snapshot)?),
-    )?;
+    if !snapshot
+        .actor()
+        .can_change_sign_in(Action::UsersManageSso, target.target(&snapshot)?)
+    {
+        return Err(forbidden());
+    }
     let row = tx
         .query_opt(sql.as_str(), &values.as_params())
         .await
