@@ -8,7 +8,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSinksStore } from '@/stores/sinks.store'
-import { useAuthStore } from '@/stores/auth.store'
 import { FormMode } from '@@/shared/types/app.type'
 import { CreateSinkRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { sinkHints } from '@/app/services/forms/ui-hints/sink.hints'
@@ -43,10 +42,8 @@ const props = withDefaults(
 )
 
 const sinksStore = useSinksStore()
-const authStore = useAuthStore()
 
 const { loading, sinkFormMode, currentSink } = storeToRefs(sinksStore)
-const { isClusterReadonly } = storeToRefs(authStore)
 
 const dynamicFormRef = ref<InstanceType<typeof DynamicZodForm> | null>(null)
 const selectedCluster = ref(appHelper.getDefaultClusterValue())
@@ -290,7 +287,8 @@ watch(
 							v-model="selectedCluster"
 							label="Cluster"
 							required
-							:disabled="sinkFormMode === FormMode.UPDATE || isClusterReadonly"
+							disabled
+							show-switch-hint
 						/>
 					</div>
 				</template>

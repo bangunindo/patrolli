@@ -109,7 +109,7 @@ const {
 	deleteItems: (targets, onProgress) => templateItemsStore.bulkDeleteItems(targets, onProgress),
 	paginationClamp: {
 		fetchPage: () => fetchItems(),
-		hasError: () => Boolean(templateItemsStore.error),
+		hasError: () => Boolean(templateItemsStore.tableError),
 		pagination: templateItemsStore.pagination,
 		setOffset: (offset) => {
 			templateItemsStore.filter.offset = offset
@@ -397,7 +397,7 @@ templateItemsStore.$onAction((context) => {
 						columns: headerTable,
 						data: templateItemsStore.items,
 						loading: templateItemsStore.loading.table,
-						hasError: Boolean(templateItemsStore.error),
+						hasError: Boolean(templateItemsStore.tableError),
 						pagination: templateItemsStore.pagination
 					}"
 					:selected="selectedItems"

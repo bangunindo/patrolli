@@ -202,7 +202,7 @@ const onDelete = (user: IUserRecord) => {
 async function refetchUsersAndClampPage() {
 	await usersStore.fetchUsers(getClusterUrls())
 	if (
-		!usersStore.error &&
+		!usersStore.tableError &&
 		usersStore.users.length === 0 &&
 		usersStore.pagination.currentPage > 1
 	) {
@@ -254,7 +254,7 @@ defineExpose({
 			:columns="columns"
 			:data="filteredUsers"
 			:loading="loading.table"
-			:has-error="Boolean(usersStore.error)"
+			:has-error="Boolean(usersStore.tableError)"
 			:selected="selectedUsers"
 			:selection-key="getUserKey"
 			:use-selection="true"

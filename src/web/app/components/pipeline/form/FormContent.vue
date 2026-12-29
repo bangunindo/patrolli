@@ -222,7 +222,8 @@ async function handleCreate() {
 						v-model="pipelineStore.form.cluster_url"
 						placeholder="Select Cluster"
 						required
-						:disabled="pipelineStore.pipelineFormMode === FormMode.UPDATE"
+						disabled
+						show-switch-hint
 					/>
 				</div>
 

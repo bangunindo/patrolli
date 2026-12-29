@@ -97,7 +97,7 @@ const {
 	deleteItems: (targets, onProgress) => endpointsStore.bulkDeleteEndpoints(targets, onProgress),
 	paginationClamp: {
 		fetchPage: () => endpointsStore.fetchEndpoints(getClusterUrls()),
-		hasError: () => Boolean(endpointsStore.error),
+		hasError: () => Boolean(endpointsStore.tableError),
 		pagination: endpointsStore.pagination,
 		setOffset: (offset) => {
 			endpointsStore.filter.offset = offset
@@ -382,7 +382,7 @@ endpointsStore.$onAction((context) => {
 						columns: headerTable,
 						data: endpoints,
 						loading: endpointsStore.loading.table,
-						hasError: Boolean(endpointsStore.error),
+						hasError: Boolean(endpointsStore.tableError),
 						pagination: endpointsStore.pagination
 					}"
 					:selected="selectedEndpoints"

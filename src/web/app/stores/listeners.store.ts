@@ -51,6 +51,7 @@ export const useListenerStore = defineStore(
 			form: false
 		})
 		const error = ref<any>({})
+		const tableError = ref<string | null>(null)
 		const selection = reactive<{ hosts: IHostSelect[]; types: any[] }>({
 			hosts: [],
 			types: Object.entries(ListenerType).map(([key, value]) => ({
@@ -75,6 +76,9 @@ export const useListenerStore = defineStore(
 			filter.offset = 0
 			pagination.rows = 10
 			pagination.currentPage = 1
+			pagination.totalRecords = 0
+			listeners.value = []
+			tableError.value = null
 			loading.table = false
 		}
 
@@ -83,6 +87,7 @@ export const useListenerStore = defineStore(
 			activeClusterURLs = clusterURLs ? [...clusterURLs] : undefined
 			loading.table = true
 			error.value = null
+			tableError.value = null
 
 			try {
 				const response = await listenersApi.getListeners(filter, clusterURLs)
@@ -90,10 +95,14 @@ export const useListenerStore = defineStore(
 				if (response?.success) {
 					listeners.value = response.data.listeners
 					pagination.totalRecords = response.data.total ?? 0
+				} else {
+					tableError.value = 'Failed to fetch listeners'
+					error.value = tableError.value
 				}
 			} catch (err: any) {
 				if (requestId !== tableRequestId) return
-				error.value = err.message || 'Failed to fetch listeners'
+				tableError.value = err.message || 'Failed to fetch listeners'
+				error.value = tableError.value
 			} finally {
 				if (requestId === tableRequestId) {
 					loading.table = false
@@ -318,6 +327,7 @@ export const useListenerStore = defineStore(
 			currentListener,
 			loading,
 			error,
+			tableError,
 			selection,
 			resetFilter,
 			fetchListeners,

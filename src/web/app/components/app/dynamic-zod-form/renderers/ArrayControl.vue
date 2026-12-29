@@ -172,7 +172,7 @@ const removeObjectItem = (idx: number) => {
 		<CustomSlotRenderer v-if="customSlot" :render-fn="customSlot" :slot-props="slotProps" />
 
 		<!-- Primitive Array Mode -->
-		<div v-else-if="isPrimitive" class="flex flex-col gap-2 p-1">
+		<div v-else-if="isPrimitive" class="flex flex-col gap-2">
 			<label v-if="fieldLabel" class="font-semibold block text-sm">
 				{{ fieldLabel }}
 				<span v-if="required" class="text-destructive">*</span>

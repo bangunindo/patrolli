@@ -113,7 +113,7 @@ const {
 		lookupTableStore.bulkDeleteLookupTables(targets, onProgress),
 	paginationClamp: {
 		fetchPage: fetchTable,
-		hasError: () => Boolean(lookupTableStore.error),
+		hasError: () => Boolean(lookupTableStore.tableError),
 		pagination: lookupTableStore.pagination,
 		setOffset: (offset) => {
 			lookupTableStore.filter.offset = offset
@@ -271,7 +271,7 @@ lookupTableStore.$onAction((context) => {
 			:columns="headerTable"
 			:data="lookupTableStore.lookupTables"
 			:loading="lookupTableStore.loading.table"
-			:has-error="Boolean(lookupTableStore.error)"
+			:has-error="Boolean(lookupTableStore.tableError)"
 			:pagination="lookupTableStore.pagination"
 			:selected="selectedLookupTables"
 			:selection-key="getLookupTableKey"

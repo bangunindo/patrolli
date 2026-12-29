@@ -82,6 +82,7 @@ export const useItemsStore = defineStore(
 			ipStats: false
 		})
 		const error = ref<string | null>(null)
+		const tableError = ref<string | null>(null)
 		const selection = reactive<{
 			nodes: IClusterNodeSelect[]
 			hosts?: IHostSelect[]
@@ -131,11 +132,14 @@ export const useItemsStore = defineStore(
 			filter.offset = 0
 			pagination.rows = 10
 			pagination.currentPage = 1
+			pagination.totalRecords = 0
+			items.value = []
 			selection.nodes = []
 			selection.filterTemplates = []
 			selection.hosts = undefined
 			selection.endpoints = undefined
 			selection.listeners = undefined
+			tableError.value = null
 			loading.table = false
 			loading.nodes = false
 			loading.filterTemplates = false
@@ -231,6 +235,7 @@ export const useItemsStore = defineStore(
 			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
+			tableError.value = null
 
 			try {
 				const { states, ...listParams } = filter
@@ -241,10 +246,14 @@ export const useItemsStore = defineStore(
 				if (response?.success) {
 					items.value = response.data.items
 					pagination.totalRecords = response.data.total ?? 0
+				} else {
+					tableError.value = 'Failed to fetch items'
+					error.value = tableError.value
 				}
 			} catch (err: any) {
 				if (requestId !== tableRequestId) return
-				error.value = err.message || 'Failed to fetch items'
+				tableError.value = err.message || 'Failed to fetch items'
+				error.value = tableError.value
 			} finally {
 				if (requestId === tableRequestId) {
 					loading.table = false
@@ -836,6 +845,7 @@ export const useItemsStore = defineStore(
 			currentItem,
 			loading,
 			error,
+			tableError,
 			selection,
 			itemIpStats,
 			itemIpStatsModalShow,

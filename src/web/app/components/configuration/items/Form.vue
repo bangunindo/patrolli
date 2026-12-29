@@ -6,7 +6,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { storeToRefs } from 'pinia'
 import { isCreateLikeMode } from '@/app/helpers/clone.helper'
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
 import AppInputEndpoint from '@/components/app/input/AppInputEndpoint.vue'
@@ -20,10 +19,6 @@ import AppInputJson from '@/components/app/input/Json.vue'
 import { Dummy } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { ItemCategory } from '@@/shared/types/item.type'
 import { useItemForm } from '@/composables/useItemForm'
-import { useAuthStore } from '@/stores/auth.store'
-
-const authStore = useAuthStore()
-const { isClusterReadonly } = storeToRefs(authStore)
 
 const emits = defineEmits(['after:submit'])
 const props = withDefaults(
@@ -200,7 +195,8 @@ defineExpose({
 								v-model="selectedCluster"
 								label="Cluster"
 								required
-								:disabled="itemsFormMode === FormMode.UPDATE || isClusterReadonly"
+								disabled
+								show-switch-hint
 							/>
 						</div>
 
@@ -312,13 +308,13 @@ defineExpose({
 
 				<!-- Status Switch Slot -->
 				<template #field:adm_status="{ updateModelValue }">
-					<div class="space-y-1.5 mb-1">
+					<div class="space-y-1.5">
 						<label
 							class="text-xs font-semibold text-foreground flex items-center gap-1"
 						>
 							Status <span class="text-destructive">*</span>
 						</label>
-						<div class="flex items-center gap-2 pt-1">
+						<div class="flex items-center gap-2">
 							<UiSwitch
 								:checked="form.adm_status === 1"
 								@update:checked="
