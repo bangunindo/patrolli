@@ -83,6 +83,18 @@ describe('auto-adapter', () => {
 		})
 	})
 
+	it('keeps empty strings only in arrays that ask for them', () => {
+		const schema = z.object({ kept: z.array(z.string()), dropped: z.array(z.string()) })
+
+		const result = AutoFormAdapter.toRequest(
+			schema,
+			{ kept: ['', 'NULL'], dropped: ['', 'a'] },
+			{ kept: { emptyPolicy: 'empty-string' } }
+		)
+
+		expect(result.data).toEqual({ kept: ['', 'NULL'], dropped: ['a'] })
+	})
+
 	describe('toDraft', () => {
 		it('should populate default values from Zod schema when initial draft is empty', () => {
 			const draft = AutoFormAdapter.toDraft(testSchema)

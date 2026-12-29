@@ -1150,7 +1150,10 @@ export class AutoFormAdapter {
 				.map((item, idx) =>
 					this.deepSanitize(item, elemSchema, [...currentPath, String(idx)], hints, root)
 				)
-				.filter((item) => item !== undefined && item !== '')
+				.filter(
+					(item) =>
+						item !== undefined && (item !== '' || hint.emptyPolicy === 'empty-string')
+				)
 		}
 
 		// 6. Recurse into Records

@@ -78,6 +78,11 @@ export default {
 			to: '/configuration/listener'
 		},
 		{
+			key: 'lookup-table',
+			label: 'Lookup Tables',
+			to: '/configuration/lookup-table'
+		},
+		{
 			key: 'item',
 			label: 'Items',
 			to: '/configuration/item'
