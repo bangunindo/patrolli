@@ -74,7 +74,8 @@ export const lookupTableHints: Record<string, UiHint> = {
 		order: 7,
 		label: 'Column Types',
 		keyLabel: 'Column',
-		keyPlaceholder: 'Column name'
+		keyPlaceholder: 'Column name',
+		valueDefault: 'string'
 	},
 
 	// BGP

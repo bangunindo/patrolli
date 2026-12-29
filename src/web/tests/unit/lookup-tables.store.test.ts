@@ -77,6 +77,22 @@ describe('Lookup Tables Store', () => {
 			expect(store.loading.table).toBe(false)
 		})
 
+		it('sends the name without surrounding spaces', async () => {
+			const store = useLookupTableStore()
+			vi.mocked(httpService.get).mockResolvedValue(listResponse([]))
+			const sentNames = () =>
+				vi.mocked(httpService.get).mock.calls.map((call) => call[1]?.params.name)
+
+			store.filter.name = 'routers '
+			await store.fetchLookupTables()
+			await store.fetchAllMatchingLookupTables()
+			store.filter.name = '  '
+			await store.fetchLookupTables()
+
+			expect(sentNames()).toEqual(['routers', 'routers', undefined])
+			expect(store.filter.name).toBe('  ')
+		})
+
 		it('ignores a slow response that a newer request has replaced', async () => {
 			const store = useLookupTableStore()
 			let resolveSlow!: (value: unknown) => void

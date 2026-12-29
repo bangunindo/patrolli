@@ -4,7 +4,7 @@
 
 import '@/prototypes/array.prototype'
 import '@/prototypes/string.prototype'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -14,11 +14,16 @@ vi.mock('@/app/services/http.service', () => ({
 
 import { formatClusterOptions } from '@/app/api/clusters.api'
 import { httpService } from '@/app/services/http.service'
+import { introspectZodSchema } from '@/app/services/forms/zod-introspector'
+import Record from '@/components/app/input/Record.vue'
 import LookupTableForm from '@/components/configuration/lookup-table/Form.vue'
+import ModalForm from '@/components/configuration/lookup-table/ModalForm.vue'
+import LookupTablePage from '@/pages/configuration/lookup-table/index.vue'
 import { useAppStore } from '@/stores/app.store'
 import { useLookupTableStore } from '@/stores/lookup-tables.store'
 import { FormMode } from '@@/shared/types/app.type'
 import type { ILookupTable } from '@@/shared/types/lookup-table.type'
+import { z } from 'zod'
 
 const cluster1 = '/patrolli-cluster-01'
 const cluster2 = '/patrolli-cluster-02'
@@ -62,6 +67,11 @@ const bgpTable = {
 } as ILookupTable
 
 const button = { template: '<button type="button"><slot /></button>' }
+const input = {
+	props: ['modelValue'],
+	emits: ['update:modelValue'],
+	template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />`
+}
 
 describe('Lookup table form', () => {
 	let pinia: ReturnType<typeof createPinia>
@@ -81,7 +91,11 @@ describe('Lookup table form', () => {
 		vi.mocked(httpService.put).mockResolvedValue({ success: true })
 	})
 
-	const mountForm = async (mode = FormMode.ADD, table: ILookupTable | null = null) => {
+	const mountForm = async (
+		mode = FormMode.ADD,
+		table: ILookupTable | null = null,
+		stubs: { [name: string]: any } = {}
+	) => {
 		const store = useLookupTableStore()
 		store.toggleLookupTableModalForm(true, mode, table)
 		const wrapper = mount(LookupTableForm, {
@@ -97,7 +111,8 @@ describe('Lookup table form', () => {
 					AppInputSelect: true,
 					AppInputText: true,
 					AppInputLabel: true,
-					AppInputRecord: true
+					AppInputRecord: true,
+					...stubs
 				}
 			}
 		})
@@ -288,5 +303,118 @@ describe('Lookup table form', () => {
 
 		expect(store.lookupTableModalShow).toBe(true)
 		expect(vm.form.name).toBe('Routers')
+	})
+
+	it('does not close another form when a save finishes late', async () => {
+		let finishSave!: (value: unknown) => void
+		vi.mocked(httpService.put).mockImplementationOnce(
+			() => new Promise((resolve) => (finishSave = resolve))
+		)
+		const { save, store, wrapper } = await mountForm(FormMode.UPDATE, fileTable)
+		await save()
+		wrapper.unmount()
+		store.toggleLookupTableModalForm(true, FormMode.UPDATE, bgpTable)
+
+		finishSave({ success: true })
+		await flushPromises()
+
+		expect(store.lookupTableModalShow).toBe(true)
+		expect(store.currentLookupTable).toEqual(bgpTable)
+	})
+
+	it('cannot be dismissed while saving', async () => {
+		const store = useLookupTableStore()
+		store.toggleLookupTableModalForm(true)
+		const dialog = { name: 'UiDialog', emits: ['update:open'], template: '<div><slot /></div>' }
+		const content = {
+			name: 'UiDialogContent',
+			emits: ['escapeKeyDown', 'pointerDownOutside', 'interactOutside'],
+			template: '<div><slot /></div>'
+		}
+		const wrapper = mount(ModalForm, {
+			global: {
+				plugins: [pinia],
+				stubs: { UiDialog: dialog, UiDialogContent: content, LookupTableForm: true }
+			}
+		})
+		const pressEscape = () => {
+			const event = new Event('keydown', { cancelable: true })
+			wrapper.findComponent({ name: 'UiDialogContent' }).vm.$emit('escapeKeyDown', event)
+			return event
+		}
+		const requestClose = () =>
+			wrapper.findComponent({ name: 'UiDialog' }).vm.$emit('update:open', false)
+
+		store.loading.form = true
+		requestClose()
+		expect(pressEscape().defaultPrevented).toBe(true)
+		expect(store.lookupTableModalShow).toBe(true)
+
+		store.loading.form = false
+		expect(pressEscape().defaultPrevented).toBe(false)
+		requestClose()
+		expect(store.lookupTableModalShow).toBe(false)
+	})
+
+	it('closes the form when leaving the page', () => {
+		vi.stubGlobal('definePageMeta', vi.fn())
+		const store = useLookupTableStore()
+		const wrapper = shallowMount(LookupTablePage, { global: { plugins: [pinia] } })
+		store.toggleLookupTableModalForm(true, FormMode.UPDATE, fileTable)
+
+		wrapper.unmount()
+		vi.unstubAllGlobals()
+
+		expect(store.lookupTableModalShow).toBe(false)
+		expect(store.lookupTableFormMode).toBe(FormMode.ADD)
+		expect(store.currentLookupTable).toBeNull()
+	})
+
+	it('offers the column types of core as a dropdown', async () => {
+		const { save, wrapper } = await mountForm(FormMode.UPDATE, fileTable, {
+			AppInputRecord: false,
+			UiInput: input
+		})
+		const record = wrapper.findComponent(Record)
+		const selects = () => record.findAllComponents({ name: 'AppInputSelect' })
+
+		expect(selects()[0]!.props('modelValue')).toBe('integer')
+		expect(
+			selects()[0]!
+				.props('options')
+				.map((o: any) => o.value)
+		).toEqual(['bool', 'double', 'integer', 'string', 'ip'])
+
+		await record
+			.findAll('button')
+			.find((el) => el.text().includes('Add Column Types'))!
+			.trigger('click')
+		const newKey = record.findAll('input').at(-1)!
+		expect(newKey.attributes('placeholder')).toBe('Column name')
+		expect(selects()[1]!.props('modelValue')).toBe('string')
+
+		await newKey.setValue('address')
+		selects()[1]!.vm.$emit('update:modelValue', 'ip')
+		await flushPromises()
+		await save()
+
+		const payload = vi.mocked(httpService.put).mock.calls[0]![1] as any
+		expect(payload.source.format.type_cast).toEqual({ site: 'integer', address: 'ip' })
+	})
+
+	it('keeps free text for records without a fixed list of values', () => {
+		const [descriptor] = introspectZodSchema(
+			z.object({ tags: z.record(z.string(), z.string()) })
+		)
+		const wrapper = mount(Record, {
+			props: { descriptor: descriptor!, modelValue: { env: 'prod' } },
+			global: { stubs: { UiInput: input, UiButton: button, UiIcon: true } }
+		})
+
+		expect(wrapper.findAll('input').map((el) => el.attributes('placeholder'))).toEqual([
+			'Key',
+			'Value'
+		])
+		expect(wrapper.findComponent({ name: 'AppInputSelect' }).exists()).toBe(false)
 	})
 })

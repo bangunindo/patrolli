@@ -18,7 +18,7 @@ const lookupTableStore = useLookupTableStore()
 
 onUnmounted(() => {
 	lookupTableStore.resetFilter()
-	lookupTableStore.currentLookupTable = null
+	lookupTableStore.toggleLookupTableModalForm(false)
 })
 </script>
 

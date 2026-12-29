@@ -82,6 +82,9 @@ export interface UiHint {
 	/** Custom placeholder for values in record widgets */
 	valuePlaceholder?: string
 
+	/** Initial value of a new entry in record widgets */
+	valueDefault?: any
+
 	/** Policy when input is cleared ('undefined' | 'null' | 'empty-string') */
 	emptyPolicy?: EmptyPolicy
 

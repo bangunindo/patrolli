@@ -59,6 +59,12 @@ export const useLookupTableStore = defineStore(
 			loading.table = false
 		}
 
+		// Core matches the name as is, so a stray space would find nothing
+		const getListParams = (): ILookupTableListParams => ({
+			...filter,
+			name: filter.name?.trim() || undefined
+		})
+
 		const fetchLookupTables = async (clusterURLs?: string[]) => {
 			const requestId = ++tableRequestId
 			activeClusterURLs = clusterURLs ? [...clusterURLs] : undefined
@@ -66,7 +72,7 @@ export const useLookupTableStore = defineStore(
 			error.value = null
 
 			try {
-				const response = await lookupTablesApi.getLookupTables(filter, clusterURLs)
+				const response = await lookupTablesApi.getLookupTables(getListParams(), clusterURLs)
 				if (requestId !== tableRequestId) return
 				if (response?.success) {
 					lookupTables.value = response.data.lookup_tables
@@ -93,7 +99,7 @@ export const useLookupTableStore = defineStore(
 				getClusterUrl: (t) => t.cluster_url,
 				fetchPage: async (offset, limit) => {
 					const response = await lookupTablesApi.getLookupTables(
-						{ ...filter, limit, offset },
+						{ ...getListParams(), limit, offset },
 						clusterURLs,
 						{ suppressErrorToast: true, rethrowErrors: true }
 					)

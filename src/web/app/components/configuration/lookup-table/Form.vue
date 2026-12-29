@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import appHelper from '@/app/helpers/app.helper'
@@ -97,6 +97,11 @@ function closeFormModal() {
 	lookupTableStore.toggleLookupTableModalForm(false)
 }
 
+let isUnmounted = false
+onUnmounted(() => {
+	isUnmounted = true
+})
+
 async function handleFormSubmit(payload: ILookupTableForm) {
 	const clusterURLs = selectedCluster.value ? [selectedCluster.value] : undefined
 	try {
@@ -107,7 +112,8 @@ async function handleFormSubmit(payload: ILookupTableForm) {
 					payload,
 					clusterURLs
 				)
-		if (response) closeFormModal()
+		// After leaving the page, the open modal may belong to another form
+		if (response && !isUnmounted) closeFormModal()
 	} catch {
 		// The HTTP layer already shows the error; the modal stays open to correct it
 	}
