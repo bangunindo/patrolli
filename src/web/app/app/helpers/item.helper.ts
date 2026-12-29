@@ -70,6 +70,12 @@ export function getItemCategory(
 	}
 }
 
+export function isItemActive(
+	item: { resolved_adm_status?: number | null; adm_status?: number | null } | null | undefined
+): boolean {
+	return Number(item?.resolved_adm_status ?? item?.adm_status) === 1
+}
+
 export function getItemExecuteDisabledReason(
 	item:
 		| {

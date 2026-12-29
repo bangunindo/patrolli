@@ -14,16 +14,11 @@ import {
 import { Badge as UiBadge } from '@/components/ui/badge'
 import { Button as UiButton } from '@/components/ui/button'
 import { Card as UiCard, CardContent as UiCardContent } from '@/components/ui/card'
-import {
-	Collapsible as UiCollapsible,
-	CollapsibleContent as UiCollapsibleContent,
-	CollapsibleTrigger as UiCollapsibleTrigger
-} from '@/components/ui/collapsible'
 import UiIcon from '@/components/ui/icon/Icon.vue'
-import { ScrollArea as UiScrollArea } from '@/components/ui/scroll-area'
 import { Separator as UiSeparator } from '@/components/ui/separator'
 import AppInputText from '@/components/app/input/AppInputText.vue'
 import AppInputSink from '@/components/app/input/AppInputSink.vue'
+import SourceNodePanel from '@/components/pipeline/builder/SourceNodePanel.vue'
 import sinksApi from '@/app/api/sinks.api'
 import type { ISink } from '@@/shared/types/sink.type'
 import { formatUtcDate } from '@/app/helpers/date.helper'
@@ -89,10 +84,6 @@ async function fetchActiveSinkDetails(sinkId?: string) {
 	}
 }
 
-const isHostsOpen = ref(true)
-const isItemsOpen = ref(true)
-const itemSearchQuery = ref('')
-
 watch(
 	() =>
 		[
@@ -123,33 +114,6 @@ watch(
 	},
 	{ immediate: true }
 )
-
-const pipelineHosts = computed(() => {
-	const hostIds = store.pipelineDetail?.host_ids
-	if (!hostIds || hostIds.length === 0) return []
-	const lookup = store.hostById
-	return hostIds.map((id) => lookup.get(id) || { host_id: id, name: id })
-})
-
-function getItemHostName(item: any): string {
-	return (
-		item?.host_name ||
-		(item?.host_id && store.hostById.get(item.host_id)?.name) ||
-		item?.host_id ||
-		''
-	)
-}
-
-const filteredAssociatedItems = computed(() => {
-	const list = store.pipelineItems || []
-	const q = itemSearchQuery.value.trim().toLowerCase()
-	if (!q) return list
-	return list.filter((i) => {
-		const name = (i.name || i.resolved_name || '').toLowerCase()
-		const hName = getItemHostName(i).toLowerCase()
-		return name.includes(q) || hName.includes(q)
-	})
-})
 
 const pipelineSinkIds = computed(() => {
 	return store.pipelineDetail?.sink_ids || []
@@ -247,7 +211,7 @@ function handleDeleteNode() {
 				</div>
 			</div>
 
-			<div v-if="currentNode?.type === 'source'" class="flex flex-col gap-4">
+			<div v-if="currentNode?.type === 'source'" class="flex-1 flex flex-col gap-4">
 				<UiSeparator />
 
 				<div class="flex items-center gap-1.5">
@@ -257,120 +221,7 @@ function handleDeleteNode() {
 					</span>
 				</div>
 
-				<UiCollapsible
-					v-model:open="isHostsOpen"
-					class="border border-border rounded-lg overflow-hidden"
-				>
-					<UiCollapsibleTrigger as-child>
-						<UiButton
-							variant="ghost"
-							class="w-full px-3 py-2 h-auto rounded-none bg-muted/50 hover:bg-muted flex items-center justify-between text-xs font-semibold text-foreground"
-						>
-							<span class="flex items-center gap-2">
-								<UiIcon name="server-network" size="14px" class="text-sky-600" />
-								Selected Hosts ({{ pipelineHosts.length }})
-							</span>
-							<UiIcon
-								:name="isHostsOpen ? 'chevron-up' : 'chevron-down'"
-								size="14px"
-								class="text-muted-foreground"
-							/>
-						</UiButton>
-					</UiCollapsibleTrigger>
-
-					<UiCollapsibleContent class="p-3 bg-card flex flex-col gap-2">
-						<div
-							v-if="pipelineHosts.length === 0"
-							class="text-xs text-muted-foreground text-center py-2 italic"
-						>
-							No hosts assigned to this pipeline yet.
-						</div>
-						<div
-							v-for="host in pipelineHosts"
-							:key="host.host_id"
-							class="flex items-center justify-between p-2 rounded bg-muted/40 border border-border"
-						>
-							<div class="flex items-center gap-2 min-w-0">
-								<span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-								<div class="flex flex-col min-w-0">
-									<span class="text-xs font-medium text-foreground truncate">
-										{{ host.name || host.host_id }}
-									</span>
-									<span class="text-[10px] text-muted-foreground truncate">
-										{{ host.endpoint || host.host_id }}
-									</span>
-								</div>
-							</div>
-							<UiBadge
-								variant="secondary"
-								class="text-[10px] font-medium px-1.5 py-0.5 bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 shrink-0"
-							>
-								Host
-							</UiBadge>
-						</div>
-					</UiCollapsibleContent>
-				</UiCollapsible>
-
-				<UiCollapsible
-					v-model:open="isItemsOpen"
-					class="border border-border rounded-lg overflow-hidden"
-				>
-					<UiCollapsibleTrigger as-child>
-						<UiButton
-							variant="ghost"
-							class="w-full px-3 py-2 h-auto rounded-none bg-muted/50 hover:bg-muted flex items-center justify-between text-xs font-semibold text-foreground"
-						>
-							<span class="flex items-center gap-2">
-								<UiIcon name="layers-outline" size="14px" class="text-sky-600" />
-								Associated Items ({{ filteredAssociatedItems.length }})
-							</span>
-							<UiIcon
-								:name="isItemsOpen ? 'chevron-up' : 'chevron-down'"
-								size="14px"
-								class="text-muted-foreground"
-							/>
-						</UiButton>
-					</UiCollapsibleTrigger>
-
-					<UiCollapsibleContent class="p-3 bg-card flex flex-col gap-2.5">
-						<AppInputText
-							v-model="itemSearchQuery"
-							placeholder="Search items by name..."
-						/>
-
-						<UiScrollArea class="h-52">
-							<div class="divide-y divide-border pr-2">
-								<div
-									v-if="filteredAssociatedItems.length === 0"
-									class="text-xs text-muted-foreground text-center py-4 italic"
-								>
-									No associated items found.
-								</div>
-								<div
-									v-for="item in filteredAssociatedItems"
-									:key="item.item_id"
-									class="py-1.5 flex items-center justify-between gap-2"
-								>
-									<div class="flex flex-col min-w-0">
-										<span class="text-xs font-medium text-foreground truncate">
-											{{ item.name || item.resolved_name || item.item_id }}
-										</span>
-										<span class="text-[10px] text-muted-foreground truncate">
-											{{ getItemHostName(item) }}
-										</span>
-									</div>
-									<UiBadge
-										v-if="item.type"
-										variant="secondary"
-										class="px-1.5 py-0.5 text-[10px] font-normal shrink-0"
-									>
-										{{ item.type }}
-									</UiBadge>
-								</div>
-							</div>
-						</UiScrollArea>
-					</UiCollapsibleContent>
-				</UiCollapsible>
+				<SourceNodePanel :key="currentNode.id" />
 			</div>
 
 			<div v-else-if="currentNode?.type === 'sink'" class="flex flex-col gap-4">

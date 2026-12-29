@@ -11,12 +11,12 @@ import { Badge as UiBadge } from '@/components/ui/badge'
 import { Button as UiButton } from '@/components/ui/button'
 import UiIcon from '@/components/ui/icon/Icon.vue'
 import { Separator as UiSeparator } from '@/components/ui/separator'
-import HostSelectorPopover from '@/components/pipeline/HostSelectorPopover.vue'
 import PipelineAccessModal from '@/components/pipeline/access/PipelineAccessModal.vue'
+import UpdateHostListModal from '@/components/pipeline/builder/modals/UpdateHostListModal.vue'
 import SinkSelectorPopover from '@/components/pipeline/SinkSelectorPopover.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
-import type { IHostSelectorItem, ISinkSelectorItem } from '@@/shared/types/pipeline.type'
+import type { ISinkSelectorItem } from '@@/shared/types/pipeline.type'
 
 const router = useRouter()
 const store = usePipelineBuildStore()
@@ -74,15 +74,6 @@ const nodeCounts = computed(() => {
 })
 const isResourceActionDisabled = computed(() => !store.pipelineDetail || store.loading.canvas)
 
-const mappedHosts = computed<IHostSelectorItem[]>(() =>
-	(store.availableHosts || []).map((h: any) => ({
-		id: h.host_id,
-		name: h.name || h.host_id,
-		ip: h.ip || h.endpoint || h.host_id,
-		environment: (h.environment as any) || 'prod'
-	}))
-)
-
 const mappedSinks = computed<ISinkSelectorItem[]>(() =>
 	(store.availableSinks || []).map((s: any) => ({
 		id: s.sink_id,
@@ -91,7 +82,6 @@ const mappedSinks = computed<ISinkSelectorItem[]>(() =>
 	}))
 )
 
-const selectedHostIds = computed(() => store.pipelineDetail?.host_ids || [])
 const selectedSinkIds = computed(() => store.pipelineDetail?.sink_ids || [])
 
 const accessModalOpen = ref(false)
@@ -183,12 +173,12 @@ function goBack() {
 					v-if="store.permissions.canManageHostsSinks"
 					size="xs"
 					class="gap-1 text-[10px]"
-					title="Select hosts for this pipeline"
+					title="View, add or remove the hosts of this pipeline"
 					:disabled="isResourceActionDisabled"
 					@click="store.openHostSelectorModal()"
 				>
-					<UiIcon name="plus" size="14px" />
-					<span>Select Hosts</span>
+					<UiIcon name="server-network" size="14px" />
+					<span>Update Host List</span>
 				</UiButton>
 
 				<UiButton
@@ -238,25 +228,7 @@ function goBack() {
 		@closed="onAccessModalClosed"
 	/>
 
-	<HostSelectorPopover
-		:model-value="store.hostSelectorModalOpen"
-		:suspended="store.subsetConfirmation.isOpen"
-		:hosts="mappedHosts"
-		:total-count="store.availableHostsTotal"
-		:selected-ids="selectedHostIds"
-		:loading="store.loadingResources.hosts"
-		:loading-more="store.loadingResources.hostsMore"
-		:saving="store.loadingResources.updatingSubset"
-		:min-selection="1"
-		:error-message="store.selectorError"
-		:on-search="store.searchSelectorHosts"
-		:on-load-more="store.loadMoreSelectorHosts"
-		:on-resolve-all-ids="store.resolveAllSelectorHostIds"
-		@apply="store.applyPipelineHosts"
-		@clear-error="store.clearSelectorError"
-		@close="store.closeHostSelectorModal"
-		@update:model-value="(val) => !val && store.closeHostSelectorModal()"
-	/>
+	<UpdateHostListModal />
 	<SinkSelectorPopover
 		:model-value="store.sinkSelectorModalOpen"
 		:suspended="store.subsetConfirmation.isOpen"

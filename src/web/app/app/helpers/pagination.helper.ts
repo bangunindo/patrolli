@@ -97,6 +97,7 @@ export function createPaginatedResource<TRaw, TItem = TRaw>(
 	const items = ref<TItem[]>([]) as Ref<TItem[]>
 	const total = ref(0)
 	const searchQuery = ref('')
+	const filters = ref<Record<string, any>>({})
 	const loading = ref(false)
 	const loadingMore = ref(false)
 	const cache = ref<Record<string, TItem>>({}) as Ref<Record<string, TItem>>
@@ -117,21 +118,35 @@ export function createPaginatedResource<TRaw, TItem = TRaw>(
 		cache.value = next
 	}
 
-	function buildQuery(limit: number, offset: number, search: string): Record<string, any> {
-		const query: Record<string, any> = offset > 0 ? { limit, offset } : { limit }
+	function buildQuery(
+		limit: number,
+		offset: number,
+		search: string,
+		extra: Record<string, any>
+	): Record<string, any> {
+		const query: Record<string, any> =
+			offset > 0 ? { ...extra, limit, offset } : { ...extra, limit }
 		if (search) query.name = search
 		return query
 	}
 
-	async function fetchFirst(clusterURLs?: string[], search = '') {
+	async function fetchFirst(
+		clusterURLs?: string[],
+		search = '',
+		nextFilters: Record<string, any> = {}
+	) {
 		const seq = ++requestSeq
 		const trimmed = search.trim()
 		searchQuery.value = trimmed
+		filters.value = nextFilters
 		loading.value = true
 		loadingMore.value = false
 		notifyLoading()
 		try {
-			const res = await config.fetchPage(buildQuery(pageSize, 0, trimmed), clusterURLs)
+			const res = await config.fetchPage(
+				buildQuery(pageSize, 0, trimmed, nextFilters),
+				clusterURLs
+			)
 			if (seq !== requestSeq) return
 			const mapped = res.items.map(config.mapItem)
 			items.value = mapped
@@ -162,7 +177,7 @@ export function createPaginatedResource<TRaw, TItem = TRaw>(
 		notifyLoading()
 		try {
 			const res = await config.fetchPage(
-				buildQuery(pageSize, items.value.length, searchQuery.value),
+				buildQuery(pageSize, items.value.length, searchQuery.value, filters.value),
 				clusterURLs
 			)
 			if (seq !== requestSeq) return
@@ -194,11 +209,15 @@ export function createPaginatedResource<TRaw, TItem = TRaw>(
 		}
 	}
 
-	async function resolveAllIds(clusterURLs?: string[], search = ''): Promise<string[]> {
+	async function resolveAllIds(
+		clusterURLs?: string[],
+		search = '',
+		extraFilters: Record<string, any> = {}
+	): Promise<string[]> {
 		const seq = requestSeq
 		const trimmed = search.trim()
 		const rawItems = await fetchAllPages(async (limit, offset) => {
-			return config.fetchPage(buildQuery(limit, offset, trimmed), clusterURLs)
+			return config.fetchPage(buildQuery(limit, offset, trimmed, extraFilters), clusterURLs)
 		})
 		const mapped = rawItems.map(config.mapItem)
 		if (seq === requestSeq) {
@@ -260,6 +279,7 @@ export function createPaginatedResource<TRaw, TItem = TRaw>(
 		items.value = []
 		total.value = 0
 		searchQuery.value = ''
+		filters.value = {}
 		cache.value = {}
 		loading.value = false
 		loadingMore.value = false
@@ -270,6 +290,7 @@ export function createPaginatedResource<TRaw, TItem = TRaw>(
 		items,
 		total,
 		searchQuery,
+		filters,
 		loading,
 		loadingMore,
 		cache,
