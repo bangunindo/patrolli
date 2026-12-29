@@ -204,6 +204,26 @@ fn delegation_compares_resolved_authority_not_just_relative_scope_names() {
 }
 
 #[test]
+fn creation_eligibility_does_not_authorize_a_proposal() {
+    let creator = admin();
+    let low = role(STANDARD, []);
+    assert!(creator.can_start_role_creation());
+    assert!(creator.can_create_role(&low));
+    assert!(!creator.can_create_role(&role(HIGHER, [])));
+    assert!(!creator.can_create_role(&role(STANDARD, [(Action::ConfigEdit, Scope::All)])));
+    assert!(!creator.allows(Action::RolesCreate, Resource::Role(&low)));
+
+    let unprivileged = actor(role(ADMIN, []));
+    assert!(!unprivileged.can_start_role_creation());
+    assert!(!unprivileged.can_create_role(&low));
+    assert!(!unprivileged.can_start_user_creation());
+    let mut member = definition(STANDARD, []);
+    member.builtin_key = Some(BuiltinRole::Member);
+    let member = Role::validate(member, &levels()).unwrap();
+    assert!(!unprivileged.can_create_user(&member));
+}
+
+#[test]
 fn assignment_checks_current_target_destination_and_delegation_independently() {
     let admin = admin();
     let member = role(STANDARD, []);
@@ -212,15 +232,15 @@ fn assignment_checks_current_target_destination_and_delegation_independently() {
         user_id: OTHER,
         role: &member,
     };
+    assert!(admin.can_start_role_assignment(target));
     assert!(admin.can_assign_role(target, equivalent));
     assert!(admin.can_create_user(equivalent));
-    assert!(!admin.can_assign_role(
-        UserTarget {
-            user_id: OTHER,
-            role: equivalent
-        },
-        &member
-    ));
+    let peer = UserTarget {
+        user_id: OTHER,
+        role: equivalent,
+    };
+    assert!(!admin.can_start_role_assignment(peer));
+    assert!(!admin.can_assign_role(peer, &member));
     assert!(!admin.can_assign_role(target, &role(HIGHER, [])));
     assert!(!admin.can_assign_role(target, &role(ADMIN, [(Action::UsersEdit, Scope::All)])));
     assert!(!actor(role(ADMIN, [(Action::UsersCreate, Scope::All)])).can_create_user(&member));
@@ -236,6 +256,8 @@ fn only_initial_builtin_member_skips_assignment_and_never_the_ceiling() {
             (Action::UsersViewEmail, Scope::SelfOnly),
         ],
     ));
+    assert!(creator.can_start_user_creation());
+    assert!(!creator.allows(Action::UsersCreate, Resource::Global));
     let mut member = definition(STANDARD, [(Action::UsersViewEmail, Scope::SelfOnly)]);
     assert!(!creator.can_create_user(&Role::validate(member.clone(), &levels()).unwrap()));
     member.builtin_key = Some(BuiltinRole::Member);
@@ -269,6 +291,8 @@ fn renaming_does_not_require_the_grants_needed_to_revoke_or_delete() {
     let stripped = Role::validate(stripped, &levels()).unwrap();
     assert!(manager.allows(Action::RolesEditMetadata, Resource::Role(&powerful)));
     assert!(!manager.allows(Action::RolesEditMetadata, Resource::Role(manager.role())));
+    assert!(!manager.can_start_role_edit(&powerful));
+    assert!(manager.can_start_role_edit(&stripped));
     assert!(!manager.can_edit_role(&powerful, &stripped));
     assert!(!manager.can_edit_role(&stripped, &powerful));
     assert!(!manager.allows(Action::RolesDelete, Resource::Role(&powerful)));
@@ -277,6 +301,7 @@ fn renaming_does_not_require_the_grants_needed_to_revoke_or_delete() {
         user_id: OTHER,
         role: &powerful,
     };
+    assert!(manager.can_start_role_assignment(target));
     assert!(manager.can_assign_role(target, &stripped));
     assert!(!manager.can_assign_role(target, &powerful));
 }
@@ -310,6 +335,7 @@ fn role_edits_check_current_and_proposed_levels_and_permission_expansion() {
     let mut builtin = definition(ADMIN, []);
     builtin.builtin_key = Some(BuiltinRole::Superadmin);
     let builtin = Role::validate(builtin, &levels()).unwrap();
+    assert!(!unrestricted.can_start_role_edit(&builtin));
     assert!(!unrestricted.can_edit_role(&builtin, &builtin));
     assert!(!unrestricted.allows(Action::RolesDelete, Resource::Role(&builtin)));
     let different_levels = AdministrationLevels::new([
@@ -412,14 +438,19 @@ fn private_fields_and_management_have_separate_scopes() {
         ],
     );
     let member = actor(member_role.clone());
-    let own = Resource::User(UserTarget {
+    let own = UserTarget {
         user_id: CALLER,
         role: &member_role,
-    });
-    let other = Resource::User(UserTarget {
+    };
+    let other = UserTarget {
         user_id: OTHER,
         role: &member_role,
-    });
+    };
+    assert!(member.can_edit_profile(own));
+    assert!(!member.can_edit_profile(other));
+    assert!(admin().can_edit_profile(other));
+    let own = Resource::User(own);
+    let other = Resource::User(other);
     assert!(member.allows(Action::UsersViewEmail, own));
     assert!(!member.allows(Action::UsersViewEmail, other));
     assert!(member.allows(Action::UsersViewSso, own));

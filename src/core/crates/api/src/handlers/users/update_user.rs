@@ -233,11 +233,8 @@ impl UpdateUserRequest {
         target: &User,
     ) -> Result<(), ResponseError> {
         let target = target.target(snapshot)?;
-        let resource = Resource::User(target);
         let actor = snapshot.actor();
-        if (self.display_name.is_some() || self.email.is_some())
-            && !actor.allows(Action::UsersEditSelf, resource)
-            && !actor.allows(Action::UsersEdit, resource)
+        if (self.display_name.is_some() || self.email.is_some()) && !actor.can_edit_profile(target)
         {
             return Err(forbidden());
         }
@@ -251,7 +248,7 @@ impl UpdateUserRequest {
             }
         }
         if self.adm_status.is_some() {
-            require(actor, Action::UsersSetStatus, resource)?;
+            require(actor, Action::UsersSetStatus, Resource::User(target))?;
         }
         Ok(())
     }
