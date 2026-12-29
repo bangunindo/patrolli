@@ -304,6 +304,11 @@ interface GenericEntry {
 
 const genericEntries = ref<GenericEntry[]>([])
 
+// Set when the record only accepts a fixed list of values
+const valueOptions = computed(() =>
+	valueDescriptor.value?.widget === 'select' ? valueDescriptor.value.options : undefined
+)
+
 const initGenericState = () => {
 	const map = props.modelValue || {}
 	if (typeof map !== 'object' || Array.isArray(map)) {
@@ -335,7 +340,7 @@ const addGenericEntry = () => {
 	genericEntries.value.push({
 		id: generateId(),
 		key: '',
-		value: ''
+		value: props.descriptor.hints?.valueDefault ?? ''
 	})
 	emitGenericUpdate()
 }
@@ -592,14 +597,28 @@ watch(
 			>
 				<UiInput
 					v-model="entry.key"
-					placeholder="Key"
+					:placeholder="
+						props.descriptor.hints?.keyPlaceholder ||
+						props.descriptor.hints?.keyLabel ||
+						'Key'
+					"
 					class="h-8 text-xs flex-1"
 					:disabled="props.disabled"
 					@input="emitGenericUpdate"
 				/>
-				<UiInput
+				<AppInputSelect
+					v-if="valueOptions"
 					v-model="entry.value"
-					placeholder="Value"
+					:options="valueOptions"
+					:placeholder="props.descriptor.hints?.valuePlaceholder || 'Select value'"
+					class="flex-1"
+					:disabled="props.disabled"
+					@update:model-value="emitGenericUpdate"
+				/>
+				<UiInput
+					v-else
+					v-model="entry.value"
+					:placeholder="props.descriptor.hints?.valuePlaceholder || 'Value'"
 					class="h-8 text-xs flex-1"
 					:disabled="props.disabled"
 					@input="emitGenericUpdate"

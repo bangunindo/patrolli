@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import listenersApi from '@/app/api/listeners.api'
-import type { IListener, IListenerListParams } from '@@/shared/types/listener.type'
+import type { IListener, IListenerListParams, ListenerType } from '@@/shared/types/listener.type'
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import AppInputSelectTable from '@/components/app/input/AppInputSelectTable.vue'
 
@@ -18,6 +18,7 @@ const props = withDefaults(
 		label?: string
 		showLabel?: boolean
 		clusterUrl?: string
+		types?: ListenerType[]
 		error?: string | string[]
 		rules?: string[]
 	}>(),
@@ -26,6 +27,7 @@ const props = withDefaults(
 		multiple: true,
 		error: '',
 		rules: () => [],
+		types: undefined,
 		headers: () => {
 			return [
 				{
@@ -62,6 +64,7 @@ const pagination = reactive({
 
 const filter = reactive<IListenerListParams>({
 	name: undefined,
+	types: props.types,
 	order_by: undefined,
 	order_dir: undefined,
 	limit: pagination.rows,
