@@ -226,13 +226,18 @@ export const useTemplateItemsStore = defineStore(
 			return { succeeded, failed }
 		}
 
+		// Keeps a slow detail response from replacing the item of a newer detail or form
+		let itemRequestId = 0
 		const fetchItemById = async (itemId: string, clusterURLs?: string[]) => {
+			const requestId = ++itemRequestId
 			loading.form = true
 			error.value = null
 			try {
 				const response = await itemsApi.getItemById(itemId, clusterURLs)
 				if (response?.success) {
-					currentItem.value = response.data ?? null
+					if (requestId === itemRequestId) {
+						currentItem.value = response.data ?? null
+					}
 					return response.data
 				}
 			} catch (err: any) {
@@ -266,6 +271,7 @@ export const useTemplateItemsStore = defineStore(
 			formMode: FormMode = FormMode.ADD,
 			item: IItem | null = null
 		) => {
+			itemRequestId++
 			itemsModalShow.value = value
 			itemsFormMode.value = formMode
 			currentItem.value = item

@@ -23,6 +23,7 @@ import ListenerFilterSidebar, {
 import ModalDetail from '@/components/configuration/listener/ModalDetail.vue'
 import ModalListenerForm from '@/components/configuration/listener/ModalForm.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useEditConfirm } from '@/composables/useEditConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
@@ -34,6 +35,7 @@ import { watchDebounced } from '@vueuse/core'
 const route = useRoute()
 const listenersStore = useListenerStore()
 const { confirm } = useConfirm()
+const { confirmEdit } = useEditConfirm('Listener')
 
 const listenerUrlSync = useUrlFilterSync(
 	{
@@ -156,7 +158,13 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 
 function toggleModalDetail(listener: IListener | null = null) {
 	listenersStore.currentListener = listener
-	showModalDetail.value = !showModalDetail.value
+	showModalDetail.value = Boolean(listener)
+}
+
+async function onEditFromDetail(listener: IListener) {
+	if (!(await confirmEdit(listener.name))) return
+	showModalDetail.value = false
+	listenersStore.toggleListenerModalForm(true, FormMode.UPDATE, listener)
 }
 
 function toggleModalDelete(listener: IListener | null = null) {
@@ -378,6 +386,8 @@ listenersStore.$onAction((context) => {
 					:selected="selectedListeners"
 					:selection-key="getListenerKey"
 					use-selection
+					row-clickable
+					@row-click="toggleModalDetail"
 					:sort-key="listenersStore.filter.order_by ?? null"
 					:sort-order="listenersStore.filter.order_dir ?? null"
 					@update:selected="onUpdateSelected"
@@ -489,7 +499,9 @@ listenersStore.$onAction((context) => {
 		v-if="showModalDetail"
 		:show-modal="showModalDetail"
 		:listener="listenersStore.currentListener ?? null"
+		show-edit
 		@dismiss="toggleModalDetail(null)"
+		@edit="onEditFromDetail"
 	/>
 
 	<AppModalBulkStatus

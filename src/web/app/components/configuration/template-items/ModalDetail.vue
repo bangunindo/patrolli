@@ -14,9 +14,10 @@ import { computed, ref, watch } from 'vue'
 const props = defineProps<{
 	showModal: boolean
 	item: IItem | null
+	showEdit?: boolean
 }>()
 
-const emit = defineEmits(['dismiss'])
+const emit = defineEmits(['dismiss', 'edit'])
 
 const templateItemsStore = useTemplateItemsStore()
 
@@ -199,8 +200,18 @@ watch(isModalShow, (value) => {
 				</div>
 			</div>
 
-			<UiDialogFooter class="flex items-center justify-end pt-3 border-t">
+			<UiDialogFooter class="flex flex-row items-center justify-end gap-2 pt-3 border-t">
 				<UiButton variant="outline" size="sm" @click="emit('dismiss')"> Close </UiButton>
+				<UiButton
+					v-if="showEdit"
+					size="sm"
+					class="gap-1.5"
+					:disabled="!item"
+					@click="emit('edit', item)"
+				>
+					<UiIcon name="pencil-outline" size="16px" />
+					<span>Edit</span>
+				</UiButton>
 			</UiDialogFooter>
 		</UiDialogContent>
 	</UiDialog>

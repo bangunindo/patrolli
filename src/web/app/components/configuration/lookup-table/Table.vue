@@ -18,6 +18,7 @@ import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalDetail from '@/components/configuration/lookup-table/ModalDetail.vue'
 import ModalLookupTableForm from '@/components/configuration/lookup-table/ModalForm.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useEditConfirm } from '@/composables/useEditConfirm'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { useLookupTableStore } from '@/stores/lookup-tables.store'
@@ -28,6 +29,7 @@ import { watchDebounced } from '@vueuse/core'
 const route = useRoute()
 const lookupTableStore = useLookupTableStore()
 const { confirm } = useConfirm()
+const { confirmEdit } = useEditConfirm('Lookup Table')
 
 // Core always orders lookup tables by name
 const lookupTableUrlSync = useUrlFilterSync({ name: { type: 'string' } }, { enableSort: false })
@@ -141,6 +143,12 @@ const showModalDetail = ref<boolean>(false)
 function toggleModalDetail(lookupTable: ILookupTable | null = null) {
 	lookupTableStore.currentLookupTable = lookupTable
 	showModalDetail.value = Boolean(lookupTable)
+}
+
+async function onEditFromDetail(lookupTable: ILookupTable) {
+	if (!(await confirmEdit(lookupTable.name))) return
+	showModalDetail.value = false
+	lookupTableStore.toggleLookupTableModalForm(true, FormMode.UPDATE, lookupTable)
 }
 
 function confirmDelete(lookupTable: ILookupTable) {
@@ -276,6 +284,8 @@ lookupTableStore.$onAction((context) => {
 			:selected="selectedLookupTables"
 			:selection-key="getLookupTableKey"
 			use-selection
+			row-clickable
+			@row-click="toggleModalDetail"
 			@update:selected="onUpdateSelected"
 			@update:page="onChangePage"
 		>
@@ -387,7 +397,9 @@ lookupTableStore.$onAction((context) => {
 		v-if="showModalDetail"
 		:show-modal="showModalDetail"
 		:lookup-table="lookupTableStore.currentLookupTable"
+		show-edit
 		@dismiss="toggleModalDetail(null)"
+		@edit="onEditFromDetail"
 	/>
 
 	<AppModalBulkStatus

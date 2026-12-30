@@ -24,7 +24,7 @@ interface ITableColumn {
 
 const selected = defineModel<any[]>('selected', { default: () => [] })
 
-const emits = defineEmits(['update:page', 'update:sort'])
+const emits = defineEmits(['update:page', 'update:sort', 'row-click'])
 
 const props = withDefaults(
 	defineProps<{
@@ -45,6 +45,7 @@ const props = withDefaults(
 		hidePageSizeSelector?: boolean
 		sortKey?: string | null
 		sortOrder?: TSortOrder
+		rowClickable?: boolean
 	}>(),
 	{
 		columns: () => [
@@ -65,7 +66,8 @@ const props = withDefaults(
 		pageSizeOptions: () => [10, 25, 50, 100],
 		hidePageSizeSelector: false,
 		sortKey: undefined,
-		sortOrder: undefined
+		sortOrder: undefined,
+		rowClickable: false
 	}
 )
 
@@ -243,6 +245,26 @@ const onToggleRow = (dt: any, checked: boolean | 'indeterminate') => {
 	}
 }
 
+const ROW_CLICK_IGNORE_SELECTOR =
+	'button, a, input, select, textarea, label, [role="button"], [role="checkbox"], [data-row-click-ignore]'
+
+const onRowClick = (row: any, event: MouseEvent) => {
+	if (!props.rowClickable || event.defaultPrevented) return
+
+	const rowElement = event.currentTarget as HTMLElement
+	if ((event.target as Element | null)?.closest?.(ROW_CLICK_IGNORE_SELECTOR)) return
+
+	// Dragging to select text in the row also ends in a click
+	const selection = window.getSelection()
+	if (selection?.type === 'Range' && rowElement.contains(selection.anchorNode)) return
+
+	emits('row-click', row)
+}
+
+const onRowEnter = (row: any) => {
+	if (props.rowClickable) emits('row-click', row)
+}
+
 // Pagination information calculations
 const totalRecords = computed(() => {
 	if (props.pagination?.totalRecords !== undefined) {
@@ -412,14 +434,22 @@ watch(
 							:key="getRowSelectionKey(dt) ?? index"
 						>
 							<tr
-								class="hover:bg-slate-50/70 dark:hover:bg-muted/40 transition-colors"
-								:class="{
-									'is-selected bg-sky-50/40 dark:bg-sky-950/20': isRowSelected(dt)
-								}"
+								class="transition-colors"
+								:class="[
+									isRowSelected(dt)
+										? 'is-selected bg-sky-100/50 hover:bg-sky-100/60 dark:bg-sky-900/40 dark:hover:bg-sky-900/60'
+										: 'hover:bg-sky-100/40 dark:hover:bg-sky-950/40',
+									rowClickable &&
+										'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
+								]"
+								:tabindex="rowClickable ? 0 : undefined"
+								@click="onRowClick(dt, $event)"
+								@keydown.enter.self.prevent="onRowEnter(dt)"
 							>
 								<td
 									v-if="useSelection"
-									class="w-12 px-4 py-3.5 text-center align-middle"
+									data-row-click-ignore
+									class="w-12 px-4 py-3.5 text-center align-middle cursor-default"
 								>
 									<div class="flex items-center justify-center">
 										<UiCheckbox
@@ -439,7 +469,11 @@ watch(
 									</td>
 								</template>
 
-								<td v-if="useAction" class="px-4 py-3.5 align-middle text-right">
+								<td
+									v-if="useAction"
+									data-row-click-ignore
+									class="px-4 py-3.5 align-middle text-right cursor-default"
+								>
 									<slot name="col.action" :data="dt">
 										<div class="text-right">Action</div>
 									</slot>

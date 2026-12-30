@@ -12,9 +12,10 @@ import { ref, watch } from 'vue'
 const props = defineProps<{
 	showModal: boolean
 	endpoint: IEndpoint | null
+	showEdit?: boolean
 }>()
 
-const emit = defineEmits(['dismiss'])
+const emit = defineEmits(['dismiss', 'edit'])
 
 const isModalShow = ref<boolean>(props.showModal)
 
@@ -124,8 +125,18 @@ watch(isModalShow, (value) => {
 				</div>
 			</div>
 
-			<UiDialogFooter class="flex items-center justify-end pt-3 border-t">
+			<UiDialogFooter class="flex flex-row items-center justify-end gap-2 pt-3 border-t">
 				<UiButton variant="outline" size="sm" @click="emit('dismiss')"> Close </UiButton>
+				<UiButton
+					v-if="showEdit"
+					size="sm"
+					class="gap-1.5"
+					:disabled="!endpoint"
+					@click="emit('edit', endpoint)"
+				>
+					<UiIcon name="pencil-outline" size="16px" />
+					<span>Edit</span>
+				</UiButton>
 			</UiDialogFooter>
 		</UiDialogContent>
 	</UiDialog>

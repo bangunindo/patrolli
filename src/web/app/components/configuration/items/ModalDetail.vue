@@ -16,6 +16,7 @@ const props = withDefaults(
 	defineProps<{
 		showModal: boolean
 		item: IItem | null
+		showEdit?: boolean
 		preventClose?: boolean
 	}>(),
 	{
@@ -23,7 +24,7 @@ const props = withDefaults(
 	}
 )
 
-const emit = defineEmits(['dismiss', 'execute'])
+const emit = defineEmits(['dismiss', 'edit', 'execute'])
 
 const itemsStore = useItemsStore()
 
@@ -280,6 +281,16 @@ function preventDismissIfLocked(event: Event) {
 					@click="onOpenChange(false)"
 				>
 					Close
+				</UiButton>
+				<UiButton
+					v-if="showEdit"
+					size="sm"
+					class="gap-1.5"
+					:disabled="!item || preventClose"
+					@click="emit('edit', item)"
+				>
+					<UiIcon name="pencil-outline" size="16px" />
+					<span>Edit</span>
 				</UiButton>
 			</UiDialogFooter>
 		</UiDialogContent>
