@@ -45,7 +45,9 @@ fn admin() -> Actor {
         ADMIN,
         [
             (Action::RolesEditMetadata, Scope::BelowActor),
-            (Action::RolesCreate, Scope::AtOrBelowActor),
+            (Action::RolesCreate, Scope::BelowActor),
+            (Action::RolesEdit, Scope::BelowActor),
+            (Action::RolesDelete, Scope::BelowActor),
             (Action::UsersCreate, Scope::All),
             (Action::UsersEdit, Scope::BelowActor),
             (
@@ -166,12 +168,11 @@ fn the_same_relative_permission_follows_each_holders_level() {
 #[test]
 fn delegation_compares_resolved_authority_not_just_relative_scope_names() {
     let admin = admin();
-    assert!(admin.can_create_role(admin.role()));
-    for level in [STANDARD, ADMIN] {
-        let mut proposed = admin.role().definition().clone();
-        proposed.administration_level_id = level;
-        assert!(admin.can_create_role(&Role::validate(proposed, &levels()).unwrap()));
-    }
+    assert!(admin.covers_permissions(admin.role()));
+    assert!(!admin.can_create_role(admin.role()));
+    let mut proposed = admin.role().definition().clone();
+    proposed.administration_level_id = STANDARD;
+    assert!(admin.can_create_role(&Role::validate(proposed, &levels()).unwrap()));
     assert!(!admin.covers_permissions(&role(HIGHER, [(Action::UsersEdit, Scope::BelowActor)])));
     assert!(!admin.covers_permissions(&role(ADMIN, [(Action::UsersEdit, Scope::AtOrBelowActor)])));
     assert!(!admin.covers_permissions(&role(ADMIN, [(Action::UsersEdit, Scope::All)])));
