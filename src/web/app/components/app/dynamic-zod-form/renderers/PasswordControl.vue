@@ -98,7 +98,7 @@ const passwordRules = computed(() => {
 		<CustomSlotRenderer v-if="customSlot" :render-fn="customSlot" :slot-props="slotProps" />
 
 		<!-- Mode 1: Configured on server -->
-		<div v-else-if="mode === 'configured'" class="w-full space-y-1.5 p-1">
+		<div v-else-if="mode === 'configured'" class="w-full space-y-1.5">
 			<label
 				v-if="label"
 				class="text-sm font-semibold text-foreground flex items-center gap-1"
@@ -148,7 +148,7 @@ const passwordRules = computed(() => {
 		</div>
 
 		<!-- Mode 2: Removed optional secret -->
-		<div v-else-if="mode === 'removed'" class="w-full space-y-1.5 p-1">
+		<div v-else-if="mode === 'removed'" class="w-full space-y-1.5">
 			<label
 				v-if="label"
 				class="text-sm font-semibold text-foreground flex items-center gap-1"

@@ -54,12 +54,12 @@ const onToggle = (val: boolean) => {
 	<div :data-invalid="!!error" :class="{ 'has-error': !!error }">
 		<CustomSlotRenderer v-if="customSlot" :render-fn="customSlot" :slot-props="slotProps" />
 
-		<div v-else class="flex flex-col gap-1 p-1">
+		<div v-else class="flex flex-col gap-1.5">
 			<label class="font-semibold block text-sm text-foreground">
 				{{ label }}
 				<span v-if="required" class="text-destructive">*</span>
 			</label>
-			<div class="flex items-center gap-2 pt-1">
+			<div class="flex items-center gap-2">
 				<UiSwitch :checked="isChecked" :disabled="disabled" @update:checked="onToggle" />
 				<span class="text-sm font-normal text-muted-foreground">
 					{{ statusLabel }}

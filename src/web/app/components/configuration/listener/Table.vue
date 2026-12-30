@@ -99,7 +99,7 @@ const {
 	deleteItems: (targets, onProgress) => listenersStore.bulkDeleteListeners(targets, onProgress),
 	paginationClamp: {
 		fetchPage: () => listenersStore.fetchListeners(getClusterUrls()),
-		hasError: () => Boolean(listenersStore.error),
+		hasError: () => Boolean(listenersStore.tableError),
 		pagination: listenersStore.pagination,
 		setOffset: (offset) => {
 			listenersStore.filter.offset = offset
@@ -373,7 +373,7 @@ listenersStore.$onAction((context) => {
 					:columns="headerTable"
 					:data="listenersStore.listeners"
 					:loading="listenersStore.loading.table"
-					:has-error="Boolean(listenersStore.error)"
+					:has-error="Boolean(listenersStore.tableError)"
 					:pagination="listenersStore.pagination"
 					:selected="selectedListeners"
 					:selection-key="getListenerKey"

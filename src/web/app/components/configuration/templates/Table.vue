@@ -108,7 +108,7 @@ const {
 	deleteItems: (targets, onProgress) => templatesStore.bulkDeleteTemplates(targets, onProgress),
 	paginationClamp: {
 		fetchPage: () => templatesStore.fetchTemplates(),
-		hasError: () => Boolean(templatesStore.error),
+		hasError: () => Boolean(templatesStore.tableError),
 		pagination: templatesStore.pagination,
 		setOffset: (offset) => {
 			templatesStore.filter.offset = offset
@@ -291,7 +291,7 @@ templatesStore.$onAction((context) => {
 				columns: headerTable,
 				data: templates,
 				loading: templatesStore.loading.table,
-				hasError: Boolean(templatesStore.error),
+				hasError: Boolean(templatesStore.tableError),
 				pagination: templatesStore.pagination
 			}"
 			:selected="selectedTemplates"

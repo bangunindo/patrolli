@@ -195,7 +195,7 @@ const {
 	deleteItems: (targets, onProgress) => itemsStore.bulkDeleteItems(targets, onProgress),
 	paginationClamp: {
 		fetchPage: () => itemsStore.fetchItems(getClusterUrls()),
-		hasError: () => Boolean(itemsStore.error),
+		hasError: () => Boolean(itemsStore.tableError),
 		pagination: itemsStore.pagination,
 		setOffset: (offset) => {
 			itemsStore.filter.offset = offset
@@ -665,7 +665,7 @@ itemsStore.$onAction((context) => {
 						columns: headerTable,
 						data: itemsStore.items,
 						loading: itemsStore.loading.table,
-						hasError: Boolean(itemsStore.error),
+						hasError: Boolean(itemsStore.tableError),
 						pagination: itemsStore.pagination
 					}"
 					:selected="selectedItems"

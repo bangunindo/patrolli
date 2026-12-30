@@ -126,7 +126,6 @@ onUnmounted(() => {
 	isUnmounted = true
 	clearAllExecuteRefreshTimers()
 	itemsStore.resetFilter()
-	itemsStore.items = []
 	itemsStore.currentItem = null
 	itemsStore.closeExecuteModal(true)
 	configurationStore.drawerShow = false

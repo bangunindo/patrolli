@@ -53,6 +53,7 @@ export const useEndpointsStore = defineStore(
 			hosts: false
 		})
 		const error = ref<any>({})
+		const tableError = ref<string | null>(null)
 		const selection = reactive<{ hosts: IHostSelect[]; types: any[] }>({
 			hosts: [],
 			types: Object.entries(EndpointType).map(([key, value]) => ({
@@ -79,7 +80,10 @@ export const useEndpointsStore = defineStore(
 			filter.offset = 0
 			pagination.rows = 10
 			pagination.currentPage = 1
+			pagination.totalRecords = 0
+			endpoints.value = []
 			selection.hosts = []
+			tableError.value = null
 			loading.table = false
 			loading.hosts = false
 		}
@@ -89,6 +93,7 @@ export const useEndpointsStore = defineStore(
 			activeClusterURLs = clusterURLs ? [...clusterURLs] : undefined
 			loading.table = true
 			error.value = null
+			tableError.value = null
 
 			try {
 				const response = await endpointsApi.getEndpoints(filter, clusterURLs)
@@ -96,10 +101,14 @@ export const useEndpointsStore = defineStore(
 				if (response?.success) {
 					endpoints.value = response.data.endpoints
 					pagination.totalRecords = response.data.total ?? 0
+				} else {
+					tableError.value = 'Failed to fetch endpoints'
+					error.value = tableError.value
 				}
 			} catch (err: any) {
 				if (requestId !== tableRequestId) return
-				error.value = err.message || 'Failed to fetch endpoints'
+				tableError.value = err.message || 'Failed to fetch endpoints'
+				error.value = tableError.value
 			} finally {
 				if (requestId === tableRequestId) {
 					loading.table = false
@@ -339,6 +348,7 @@ export const useEndpointsStore = defineStore(
 			currentEndpoint,
 			loading,
 			error,
+			tableError,
 			selection,
 			resetFilter,
 			fetchEndpoints,

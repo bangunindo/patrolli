@@ -19,16 +19,13 @@ import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue
 import AppInputCluster from '@/components/app/input/AppInputCluster.vue'
 import AppInputListener from '@/components/app/input/AppInputListener.vue'
 import AppInputText from '@/components/app/input/AppInputText.vue'
-import { useAuthStore } from '@/stores/auth.store'
 import { useLookupTableStore } from '@/stores/lookup-tables.store'
 import { FormMode } from '@@/shared/types/app.type'
 import { getLookupTableFormSchema, type ILookupTableForm } from '@@/shared/types/lookup-table.type'
 
 const lookupTableStore = useLookupTableStore()
 const { loading, lookupTableFormMode, currentLookupTable } = storeToRefs(lookupTableStore)
-const { isClusterReadonly } = storeToRefs(useAuthStore())
 
-const isEditMode = computed(() => lookupTableFormMode.value === FormMode.UPDATE)
 const isCloneMode = computed(() => lookupTableFormMode.value === FormMode.CLONE)
 const formTitle = computed(() => getFormTitle(lookupTableFormMode.value, 'Lookup Table'))
 
@@ -143,7 +140,7 @@ async function handleFormSubmit(payload: ILookupTableForm) {
 				@submit="handleFormSubmit"
 			>
 				<template #field:name="{ modelValue, error, updateModelValue }">
-					<div class="flex flex-col gap-2">
+					<div class="flex flex-col gap-4">
 						<AppInputText
 							type="text"
 							:model-value="modelValue"
@@ -159,7 +156,8 @@ async function handleFormSubmit(payload: ILookupTableForm) {
 							:model-value="selectedCluster"
 							label="Cluster"
 							required
-							:disabled="isEditMode || isClusterReadonly"
+							disabled
+							show-switch-hint
 							@update:model-value="onClusterChange"
 						/>
 					</div>

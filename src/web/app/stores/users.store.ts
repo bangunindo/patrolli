@@ -39,6 +39,7 @@ export const useUsersStore = defineStore('users', () => {
 		form: false
 	})
 	const error = ref<string | null>(null)
+	const tableError = ref<string | null>(null)
 
 	const pagination = reactive({
 		rows: 10,
@@ -132,9 +133,13 @@ export const useUsersStore = defineStore('users', () => {
 		}
 	}
 
+	let summaryRequestId = 0
+
 	const fetchUserSummary = async (clusterURLs?: string[]) => {
+		const requestId = ++summaryRequestId
 		try {
 			const response = await usersApi.getUserSummary(clusterURLs)
+			if (requestId !== summaryRequestId) return
 			if (response?.success && response.data) {
 				userSummary.value = response.data
 			}
@@ -157,6 +162,7 @@ export const useUsersStore = defineStore('users', () => {
 		const requestId = ++tableRequestId
 		loading.table = true
 		error.value = null
+		tableError.value = null
 		try {
 			filter.limit = pagination.rows
 			filter.offset = (pagination.currentPage - 1) * pagination.rows
@@ -169,11 +175,15 @@ export const useUsersStore = defineStore('users', () => {
 			if (response?.success) {
 				users.value = (response.data?.users ?? []).map(mapUserRecord)
 				pagination.totalRecords = response.data?.total ?? 0
+			} else {
+				tableError.value = 'Failed to fetch users'
+				error.value = tableError.value
 			}
 			return response
 		} catch (err: any) {
 			if (requestId !== tableRequestId) return
-			error.value = err.message || 'Failed to fetch users'
+			tableError.value = err.message || 'Failed to fetch users'
+			error.value = tableError.value
 			throw err
 		} finally {
 			if (requestId === tableRequestId) {
@@ -396,6 +406,7 @@ export const useUsersStore = defineStore('users', () => {
 
 	const resetFilter = () => {
 		tableRequestId++
+		summaryRequestId++
 		filter.username = undefined
 		filter.limit = 10
 		filter.offset = 0
@@ -403,6 +414,10 @@ export const useUsersStore = defineStore('users', () => {
 		filter.order_dir = undefined
 		pagination.rows = 10
 		pagination.currentPage = 1
+		pagination.totalRecords = 0
+		users.value = []
+		userSummary.value = null
+		tableError.value = null
 		loading.table = false
 	}
 
@@ -416,6 +431,7 @@ export const useUsersStore = defineStore('users', () => {
 		modalDeleteActionType,
 		loading,
 		error,
+		tableError,
 		pagination,
 		filter,
 		filteredUsers,

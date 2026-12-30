@@ -130,7 +130,7 @@ const onBooleanToggle = (checked: boolean) => {
 	<div :data-invalid="!!error" :class="{ 'has-error': !!error, contents: !!customSlot }">
 		<CustomSlotRenderer v-if="customSlot" :render-fn="customSlot" :slot-props="slotProps" />
 
-		<div v-else class="flex flex-col gap-1.5 p-1">
+		<div v-else class="flex flex-col gap-1.5">
 			<label class="font-semibold block text-sm text-foreground">
 				{{ label }}
 				<span v-if="required" class="text-destructive">*</span>

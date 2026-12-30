@@ -20,7 +20,6 @@ import AppInputHost from '@/components/app/input/AppInputHost.vue'
 import DynamicZodForm from '@/components/app/dynamic-zod-form/DynamicZodForm.vue'
 import CloneWarningBanner from '@/components/configuration/CloneWarningBanner.vue'
 import { useEndpointsStore } from '@/stores/endpoints.store'
-import { useAuthStore } from '@/stores/auth.store'
 import { FormMode } from '@@/shared/types/app.type'
 import { CreateEndpointRequest } from '@@/shared/generated/patrolliAPI.schemas.type'
 import { endpointHints } from '@/app/services/forms/ui-hints/endpoint.hints'
@@ -41,9 +40,7 @@ const props = withDefaults(
 )
 
 const endpointsStore = useEndpointsStore()
-const authStore = useAuthStore()
 const { loading, endpointFormMode, currentEndpoint } = storeToRefs(endpointsStore)
-const { isClusterReadonly } = storeToRefs(authStore)
 
 const dynamicFormRef = ref<InstanceType<typeof DynamicZodForm> | null>(null)
 const selectedCluster = ref(appHelper.getDefaultClusterValue())
@@ -181,12 +178,13 @@ watch(selectedCluster, (newVal, oldVal) => {
 				@submit="handleFormSubmit"
 			>
 				<template #field:host_id="{ updateModelValue }">
-					<div class="flex flex-col gap-2">
+					<div class="flex flex-col gap-4">
 						<AppInputCluster
 							v-model="selectedCluster"
 							label="Cluster"
 							required
-							:disabled="endpointFormMode === FormMode.UPDATE || isClusterReadonly"
+							disabled
+							show-switch-hint
 						/>
 						<AppInputHost
 							v-model="form.host_id"

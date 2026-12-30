@@ -43,6 +43,7 @@ export const useLookupTableStore = defineStore(
 			form: false
 		})
 		const error = ref<string | null>(null)
+		const tableError = ref<string | null>(null)
 
 		// Only the latest list request may write to the state
 		let tableRequestId = 0
@@ -56,6 +57,9 @@ export const useLookupTableStore = defineStore(
 			filter.offset = 0
 			pagination.rows = 10
 			pagination.currentPage = 1
+			pagination.totalRecords = 0
+			lookupTables.value = []
+			tableError.value = null
 			loading.table = false
 		}
 
@@ -70,6 +74,7 @@ export const useLookupTableStore = defineStore(
 			activeClusterURLs = clusterURLs ? [...clusterURLs] : undefined
 			loading.table = true
 			error.value = null
+			tableError.value = null
 
 			try {
 				const response = await lookupTablesApi.getLookupTables(getListParams(), clusterURLs)
@@ -77,10 +82,14 @@ export const useLookupTableStore = defineStore(
 				if (response?.success) {
 					lookupTables.value = response.data.lookup_tables
 					pagination.totalRecords = response.data.total ?? 0
+				} else {
+					tableError.value = 'Failed to fetch lookup tables'
+					error.value = tableError.value
 				}
 			} catch (err) {
 				if (requestId !== tableRequestId) return
-				error.value = extractApiErrorMessage(err, 'Failed to fetch lookup tables')
+				tableError.value = extractApiErrorMessage(err, 'Failed to fetch lookup tables')
+				error.value = tableError.value
 			} finally {
 				if (requestId === tableRequestId) {
 					loading.table = false
@@ -284,6 +293,7 @@ export const useLookupTableStore = defineStore(
 			currentLookupTable,
 			loading,
 			error,
+			tableError,
 			resetFilter,
 			fetchLookupTables,
 			fetchAllMatchingLookupTables,

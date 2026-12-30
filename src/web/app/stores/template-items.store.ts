@@ -53,6 +53,7 @@ export const useTemplateItemsStore = defineStore(
 			template: false
 		})
 		const error = ref<string | null>(null)
+		const tableError = ref<string | null>(null)
 		const selection = reactive<{
 			types?: any[]
 		}>({
@@ -96,6 +97,7 @@ export const useTemplateItemsStore = defineStore(
 			const requestId = ++tableRequestId
 			loading.table = true
 			error.value = null
+			tableError.value = null
 
 			try {
 				const response = await itemsApi.getItems(filter, clusterURLs)
@@ -103,10 +105,14 @@ export const useTemplateItemsStore = defineStore(
 				if (response?.success) {
 					items.value = response.data.items
 					pagination.totalRecords = response.data.total ?? 0
+				} else {
+					tableError.value = 'Failed to fetch items'
+					error.value = tableError.value
 				}
 			} catch (err: any) {
 				if (requestId !== tableRequestId) return
-				error.value = err.message || 'Failed to fetch items'
+				tableError.value = err.message || 'Failed to fetch items'
+				error.value = tableError.value
 			} finally {
 				if (requestId === tableRequestId) {
 					loading.table = false
@@ -284,6 +290,7 @@ export const useTemplateItemsStore = defineStore(
 			filter.template_ids = undefined
 			filter.limit = 10
 			filter.offset = 0
+			tableError.value = null
 			loading.table = false
 			loading.template = false
 			error.value = null
@@ -298,6 +305,7 @@ export const useTemplateItemsStore = defineStore(
 			currentItem,
 			loading,
 			error,
+			tableError,
 			selection,
 			setTemplateId,
 			fetchTemplate,
