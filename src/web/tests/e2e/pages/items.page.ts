@@ -202,7 +202,7 @@ export class ItemsPage extends BasePage {
 		await checkbox.scrollIntoViewIfNeeded()
 		await checkbox.click()
 		await expect(checkbox).toHaveAttribute('data-state', 'checked', { timeout: 5_000 })
-		await expect(hostRow).toHaveClass(/bg-primary/, { timeout: 5_000 })
+		await expect(hostRow).toHaveClass(/is-selected/, { timeout: 5_000 })
 
 		await this.selectHostApplyButton.click()
 		await this.selectHostDialog.waitFor({ state: 'hidden', timeout: 10_000 })
@@ -248,7 +248,7 @@ export class ItemsPage extends BasePage {
 		await checkbox.scrollIntoViewIfNeeded()
 		await checkbox.click()
 		await expect(checkbox).toHaveAttribute('data-state', 'checked', { timeout: 5_000 })
-		await expect(epRow).toHaveClass(/bg-primary/, { timeout: 5_000 })
+		await expect(epRow).toHaveClass(/is-selected/, { timeout: 5_000 })
 
 		await this.selectEndpointApplyButton.click()
 		await this.selectEndpointDialog.waitFor({ state: 'hidden', timeout: 10_000 })

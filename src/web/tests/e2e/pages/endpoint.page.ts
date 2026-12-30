@@ -155,7 +155,7 @@ export class EndpointPage extends BasePage {
 		await checkbox.scrollIntoViewIfNeeded()
 		await checkbox.click()
 		await expect(checkbox).toHaveAttribute('data-state', 'checked', { timeout: 5_000 })
-		await expect(hostRow).toHaveClass(/bg-primary/, { timeout: 5_000 })
+		await expect(hostRow).toHaveClass(/is-selected/, { timeout: 5_000 })
 
 		// Click Apply
 		await this.selectHostApplyButton.click()
