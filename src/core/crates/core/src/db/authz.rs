@@ -27,6 +27,7 @@ pub enum AccountAuthorization {
 #[derive(Debug)]
 pub struct AuthorizationSnapshot {
     pub username: String,
+    pub has_local_password: bool,
     pub allow_sso: bool,
     pub oidc_subject: Option<String>,
     actor: Actor,
@@ -61,6 +62,7 @@ pub async fn load_authorization(
         .query_typed_opt(
             r#"
             SELECT u.username, u.adm_status, u.allow_sso, u.oidc_subject, u.role_id,
+                   u.password_hash IS NOT NULL AS has_local_password,
                    (SELECT jsonb_agg(jsonb_build_object(
                        'level_id', level_id, 'sort_order', sort_order
                    )) FROM administration_levels) AS levels,
@@ -110,6 +112,9 @@ pub async fn load_authorization(
     Ok(AccountAuthorization::Enabled(Box::new(
         AuthorizationSnapshot {
             username: row.try_get("username").context("read current username")?,
+            has_local_password: row
+                .try_get("has_local_password")
+                .context("read password presence")?,
             allow_sso: row.try_get("allow_sso").context("read sso eligibility")?,
             oidc_subject: row.try_get("oidc_subject").context("read sso subject")?,
             actor,

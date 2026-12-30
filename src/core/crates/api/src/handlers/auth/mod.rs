@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+pub mod capabilities;
 pub mod change_password;
 pub mod login;
 pub mod logout;
 pub mod refresh;
 
+pub use capabilities::capabilities;
 pub use change_password::change_password;
 pub use login::login;
 pub use logout::logout;
@@ -28,6 +30,7 @@ pub struct TokenResponse {
 #[derive(OpenApi)]
 #[openapi(
     paths(
+        capabilities::capabilities,
         login::login,
         logout::logout,
         refresh::refresh,
@@ -35,6 +38,10 @@ pub struct TokenResponse {
     ),
     components(schemas(
         TokenResponse,
+        capabilities::CapabilitiesResponse,
+        capabilities::AccountCapabilities,
+        capabilities::UsersCapabilities,
+        capabilities::RolesCapabilities,
         login::LoginRequest,
         logout::LogoutRequest,
         logout::LogoutResponse,

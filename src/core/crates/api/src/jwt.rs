@@ -125,6 +125,7 @@ pub enum VerifiedToken {
 #[derive(Debug, Clone)]
 pub(crate) struct VerifiedSession {
     pub user_id: Uuid,
+    pub has_local_password: bool,
     pub expires_at: u64,
     pub oidc_subject: Option<String>,
 }
@@ -555,7 +556,7 @@ pub async fn require_auth(
         }
     };
 
-    let (user, actor) =
+    let snapshot =
         match load_request_authorization(&state.db_pool, user_id, oidc_subject.as_deref()).await {
             Ok(authorization) => authorization,
             Err(err) => return err.into_response(),
@@ -563,14 +564,18 @@ pub async fn require_auth(
 
     // Fills the `user` field left empty by the request span, so every log line emitted
     // downstream of here is attributable.
-    tracing::Span::current().record("user", tracing::field::display(&user.username));
+    tracing::Span::current().record("user", tracing::field::display(&snapshot.username));
     request.extensions_mut().insert(VerifiedSession {
         user_id,
+        has_local_password: snapshot.has_local_password,
         expires_at,
         oidc_subject,
     });
-    request.extensions_mut().insert(user);
-    request.extensions_mut().insert(actor);
+    request.extensions_mut().insert(snapshot.actor().clone());
+    request.extensions_mut().insert(AuthUser {
+        user_id,
+        username: snapshot.username,
+    });
     next.run(request).await
 }
 

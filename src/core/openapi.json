@@ -10,6 +10,63 @@
     "version": "0.1.0-beta.19"
   },
   "paths": {
+    "/api/v1/auth/capabilities": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get the signed-in account's capabilities in this cluster",
+        "description": "These flags describe which actions to offer. The write endpoints still\ncheck the submitted values and the caller's current permissions.",
+        "operationId": "capabilities",
+        "responses": {
+          "200": {
+            "description": "Current account capabilities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_CapabilitiesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account or SSO sign-in disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/change-password": {
       "post": {
         "tags": [
@@ -4795,6 +4852,7 @@
           "roles"
         ],
         "summary": "List supported actions and permission scopes",
+        "description": "Requires `roles:view` or `roles:create` at any scope.",
         "operationId": "role_catalog",
         "responses": {
           "200": {
@@ -7134,6 +7192,17 @@
   },
   "components": {
     "schemas": {
+      "AccountCapabilities": {
+        "type": "object",
+        "required": [
+          "can_change_password"
+        ],
+        "properties": {
+          "can_change_password": {
+            "type": "boolean"
+          }
+        }
+      },
       "Action": {
         "type": "string",
         "enum": [
@@ -8051,6 +8120,25 @@
           "admin",
           "superadmin"
         ]
+      },
+      "CapabilitiesResponse": {
+        "type": "object",
+        "required": [
+          "account",
+          "users",
+          "roles"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountCapabilities"
+          },
+          "roles": {
+            "$ref": "#/components/schemas/RolesCapabilities"
+          },
+          "users": {
+            "$ref": "#/components/schemas/UsersCapabilities"
+          }
+        }
       },
       "Cef": {
         "type": "object",
@@ -14422,6 +14510,44 @@
           }
         }
       },
+      "ResponseData_CapabilitiesResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "account",
+              "users",
+              "roles"
+            ],
+            "properties": {
+              "account": {
+                "$ref": "#/components/schemas/AccountCapabilities"
+              },
+              "roles": {
+                "$ref": "#/components/schemas/RolesCapabilities"
+              },
+              "users": {
+                "$ref": "#/components/schemas/UsersCapabilities"
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ResponseData_CreateEndpointResponse": {
         "type": "object",
         "description": "Successful response",
@@ -17385,6 +17511,21 @@
           }
         }
       },
+      "RolesCapabilities": {
+        "type": "object",
+        "required": [
+          "can_view",
+          "can_create"
+        ],
+        "properties": {
+          "can_create": {
+            "type": "boolean"
+          },
+          "can_view": {
+            "type": "boolean"
+          }
+        }
+      },
       "Scope": {
         "oneOf": [
           {
@@ -19315,6 +19456,21 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "UsersCapabilities": {
+        "type": "object",
+        "required": [
+          "can_view",
+          "can_create"
+        ],
+        "properties": {
+          "can_create": {
+            "type": "boolean"
+          },
+          "can_view": {
+            "type": "boolean"
           }
         }
       },

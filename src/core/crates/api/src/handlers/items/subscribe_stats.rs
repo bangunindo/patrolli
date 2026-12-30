@@ -122,7 +122,7 @@ async fn check_authorization(
     .await;
     // A ready query result can win a poll even after its timeout elapsed.
     Instant::now() < deadline
-        && matches!(result, Ok(Ok((_, actor))) if actor.allows(Action::ConfigView, Resource::Global))
+        && matches!(result, Ok(Ok(snapshot)) if snapshot.actor().allows(Action::ConfigView, Resource::Global))
 }
 
 async fn handle_socket(

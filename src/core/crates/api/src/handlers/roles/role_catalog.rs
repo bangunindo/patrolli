@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::error::ApiResultExt;
-use crate::handlers::roles::{NoParams, invalid, read_snapshot};
+use crate::authorization::load_request_authorization;
+use crate::handlers::roles::{NoParams, forbidden, invalid};
+use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
@@ -11,7 +12,7 @@ use axum::{
     Extension,
     extract::{Query, State, rejection::QueryRejection},
 };
-use patrolli::authz::{Action, Actor, ScopeKind};
+use patrolli::authz::{Action, Actor, Resource, ScopeKind};
 use serde::Serialize;
 use std::sync::Arc;
 use utoipa::ToSchema;
@@ -28,7 +29,17 @@ pub struct RoleCatalogResponse {
     pub assignment_bound_kinds: Vec<ScopeKind>,
 }
 
+fn require_catalog_access(actor: &Actor) -> Result<(), ResponseError> {
+    if actor.allows(Action::RolesView, Resource::Global) || actor.can_start_role_creation() {
+        Ok(())
+    } else {
+        Err(forbidden())
+    }
+}
+
 /// List supported actions and permission scopes
+///
+/// Requires `roles:view` or `roles:create` at any scope.
 #[utoipa::path(
     get,
     path = "/roles/catalog",
@@ -47,14 +58,19 @@ pub struct RoleCatalogResponse {
 pub async fn role_catalog(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
+    Extension(session): Extension<VerifiedSession>,
     query: Result<Query<NoParams>, QueryRejection>,
 ) -> Result<ResponseData<RoleCatalogResponse>, ResponseError> {
+    require_catalog_access(&actor)?;
     query.map_err(|_| invalid("Unexpected query parameters"))?;
 
-    let mut client = state.db_pool.get().await.ctx("get database connection")?;
-    let (tx, _) = read_snapshot(&mut client, &actor, &[]).await?;
-
-    tx.commit().await.ctx("finish role catalog")?;
+    let snapshot = load_request_authorization(
+        &state.db_pool,
+        session.user_id,
+        session.oidc_subject.as_deref(),
+    )
+    .await?;
+    require_catalog_access(snapshot.actor())?;
 
     let mut actions: Vec<_> = Action::ALL
         .iter()

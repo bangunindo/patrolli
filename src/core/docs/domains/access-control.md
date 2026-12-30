@@ -18,6 +18,14 @@ Read this before changing authentication, permissions, user management, or pipel
 - The raw processor create and delete routes, direct processor capture WebSocket, and aggregate processor builder route are removed. Use the pipeline canvas APIs and processor-group preview for pipeline resources.
 - [Item-stats WebSockets](../../crates/api/src/handlers/items/subscribe_stats.rs) require `config:view` before upgrade and reload current authority before each nonempty stats fetch. Idle sockets do not query the database. A fetch that already passed authorization may finish after revocation; the next denied or failed check closes the socket. Token expiry ends the session independently, even while idle.
 
+## Global capabilities
+
+`GET /api/v1/auth/capabilities` returns five flags for the authenticated account in this cluster. An enabled account without grants gets all `false`. Local and SSO sessions use the same database snapshot, not permissions stored in a token.
+
+- `account.can_change_password` requires `users:change_own_password` and an existing local password, regardless of how the caller signed in.
+- `users.can_view` and `roles.can_view` follow the corresponding list checks. `users.can_create` and `roles.can_create` check the creation grants independently of viewing. A scoped role creation grant qualifies before a level is chosen.
+- These flags guide the UI. They do not authorize writes. The submitted initial role, proposed level and grants still have to pass the full policy. Refresh on account or cluster changes and after relevant mutations.
+
 ## User management and recovery
 
 - `users:view` allows basic account reads. `users:view_email` and `users:view_sso` independently control response fields. Member and Operator can read their own email and SSO status; Admin and Superadmin can read those fields on any account. `users:manage_sso` is separate and does not imply read access. Use the shared response projection in the [user handlers](../../crates/api/src/handlers/users/mod.rs).
@@ -42,7 +50,7 @@ Read this before changing authentication, permissions, user management, or pipel
 
 ## Role management
 
-- `GET /api/v1/roles`, `/roles/{role_id}` and `/roles/catalog` require `roles:view`. The catalog lists valid actions and scopes, not what the caller can grant. Member and Operator lack `roles:view` by default but may receive it. Role counts require `users:view` and include disabled accounts.
+- `GET /api/v1/roles` and `/roles/{role_id}` require `roles:view`. `/roles/catalog` accepts either `roles:view` or `roles:create` at any scope. The catalog lists valid actions and scopes, not existing roles or what the caller can grant. Member and Operator lack `roles:view` by default but may receive it. Role counts require `users:view` and include disabled accounts.
 - `GET /api/v1/roles` filters by `search` (role name) and `type` (`builtin` or `custom`). `GET /api/v1/users` searches usernames and display names only with `search`. Repeat `role_ids` to include users with any listed role, for example `?role_ids={uuid1}&role_ids={uuid2}`. Repeat `exclude_role_ids` to omit users with any listed role. Exclusions take precedence and do not check reassignment authority.
 - Both lists match `search` as a case-insensitive literal substring. Filters combine before counting and pagination.
 - Role summaries and details expose `level` as `"Standard"` or `"Protected"`. POST requires it. PATCH preserves it when omitted. The API rejects other values, nulls and `administration_level_id`. Level IDs and ordering stay internal. Resolve the level name in the locked write transaction before checking authority.

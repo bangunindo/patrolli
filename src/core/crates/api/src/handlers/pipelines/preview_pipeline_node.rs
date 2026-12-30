@@ -243,7 +243,7 @@ impl PreviewTarget {
         tap: Uuid,
     ) -> PreviewPermission {
         let check = async {
-            let (_, actor) = load_request_authorization(
+            let snapshot = load_request_authorization(
                 &state.db_pool,
                 session.user_id,
                 session.oidc_subject.as_deref(),
@@ -258,7 +258,8 @@ impl PreviewTarget {
                 .start()
                 .await
                 .ok()?;
-            let access = self.require_capture(&tx, &actor).await.ok()?;
+            let actor = snapshot.actor();
+            let access = self.require_capture(&tx, actor).await.ok()?;
             if self.tap(&tx).await.ok()? != tap {
                 return None;
             }
