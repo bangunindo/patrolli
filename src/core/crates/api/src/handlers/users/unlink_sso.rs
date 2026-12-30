@@ -6,7 +6,7 @@ use crate::error::ApiResultExt;
 use crate::handlers::users::update_user::UpdateUserResponse;
 use crate::handlers::users::{
     AccountWriteLock, USER_COLUMNS, account_write_authorization, forbidden, lock_account_write,
-    not_found, read_user, row_to_user, user_responses,
+    not_found, read_user, row_to_user, user_write_response,
 };
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
@@ -77,9 +77,7 @@ pub async fn unlink_sso(
         .ctx("unlink sso")?
         .ok_or_else(|| not_found(user_id))?;
     let unlinked = row_to_user(&row).ctx("parse user")?;
-    let response = user_responses(&*tx, &snapshot, vec![unlinked])
-        .await?
-        .remove(0);
+    let response = user_write_response(&*tx, &snapshot, unlinked).await?;
     tx.commit().await.ctx("commit transaction")?;
     Ok(ResponseData::from_status(StatusCode::OK).with_data(UpdateUserResponse(response)))
 }

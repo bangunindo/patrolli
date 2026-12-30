@@ -6,14 +6,14 @@ use crate::OrderByDirection;
 use crate::error::ApiResultExt;
 use crate::handlers::list_filters::search_pattern;
 use crate::handlers::users::{
-    USER_COLUMNS, User, UserResponse, require_users_view, row_to_user, user_authorization,
-    user_responses,
+    USER_COLUMNS, User, get_user::GetUserResponse, require_users_view, row_to_user,
+    user_authorization, user_responses,
 };
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{Extension, extract::State};
-use axum_extra::extract::Query as ApiQuery;
+use axum_extra::extract::{Query as ApiQuery, QueryRejection};
 use patrolli::authz::Actor;
 use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::Users;
@@ -31,6 +31,10 @@ use uuid::Uuid;
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct ListUserRequest {
+    /// Include actions available to the caller on each user.
+    #[serde(default)]
+    #[param(default = false)]
+    pub include_capabilities: bool,
     pub user_ids: Option<Vec<Uuid>>,
     /// Repeat to include users with any of these roles.
     pub role_ids: Option<Vec<Uuid>>,
@@ -77,7 +81,7 @@ impl From<UserOrderBy> for ColumnRef {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(transparent)]
-pub struct ListUserResponseInner(pub UserResponse);
+pub struct ListUserResponseInner(pub GetUserResponse);
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ListUserResponse {
@@ -104,9 +108,11 @@ pub struct ListUserResponse {
 pub async fn list_users(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    ApiQuery(params): ApiQuery<ListUserRequest>,
+    query: Result<ApiQuery<ListUserRequest>, QueryRejection>,
 ) -> Result<ResponseData<ListUserResponse>, ResponseError> {
     require_users_view(&actor)?;
+    let ApiQuery(params) = query.bad_request("Invalid user query")?;
+
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client
         .build_transaction()
@@ -164,7 +170,7 @@ pub async fn list_users(
     let role_ids: Vec<_> = users.iter().map(|user| user.role_id).collect();
     let snapshot = user_authorization(&*tx, actor.user_id(), &role_ids).await?;
     require_users_view(snapshot.actor())?;
-    let users = user_responses(&*tx, &snapshot, users)
+    let users = user_responses(&*tx, &snapshot, users, params.include_capabilities)
         .await?
         .into_iter()
         .map(ListUserResponseInner)

@@ -26,6 +26,14 @@ Read this before changing authentication, permissions, user management, or pipel
 - `users.can_view` and `roles.can_view` follow the corresponding list checks. `users.can_create` and `roles.can_create` check the creation grants independently of viewing. A scoped role creation grant qualifies before a level is chosen.
 - These flags guide the UI. They do not authorize writes. The submitted initial role, proposed level and grants still have to pass the full policy. Refresh on account or cluster changes and after relevant mutations.
 
+## User and role capabilities
+
+Pass `include_capabilities=true` to `GET /api/v1/users`, `/users/{user_id}`, `/roles` or `/roles/{role_id}`. Each list entry or detail object includes `capabilities` with all flags, even when every flag is false. Omit the parameter or pass `false` for the original response. Invalid booleans return 400. Mutation responses do not include flags.
+
+- Users: `can_edit_profile`, `can_edit_username`, `can_reset_password`, `can_change_status`, `can_manage_sso`, `can_assign_role` and `can_delete`. Sign-in changes require coverage of the target's current grants. Assignment checks the target now and the destination on submission.
+- Roles: `can_rename`, `can_edit_permissions`, `can_change_level` and `can_delete`. Editing checks the current definition now and the proposed definition on submission. A role can have `can_delete: true` and still return 409 if assigned.
+- Evaluate flags in the same read transaction as their records. Load grants for the page in bulk. Flags do not reveal hidden account fields or assignee counts. Writes still enforce current permissions, assignment conflicts and recovery safeguards.
+
 ## User management and recovery
 
 - `users:view` allows basic account reads. `users:view_email` and `users:view_sso` independently control response fields. Member and Operator can read their own email and SSO status; Admin and Superadmin can read those fields on any account. `users:manage_sso` is separate and does not imply read access. Use the shared response projection in the [user handlers](../../crates/api/src/handlers/users/mod.rs).
@@ -60,8 +68,8 @@ Read this before changing authentication, permissions, user management, or pipel
 - `DELETE /api/v1/roles/{role_id}` requires `roles:delete` at the current level and coverage of current grants. Only unassigned custom roles can be deleted. Reassign all accounts first, including disabled ones. Default Admin can delete eligible Standard roles.
 - [V11](../../crates/core/migrations/V11__admin_role_management.sql) sets builtin Admin's `roles:create`, `roles:edit` and `roles:delete` to `below_actor`, replacing prior settings for these three grants. It leaves other grants and custom roles untouched. A custom role with broader permissions than Admin, such as a copy of the previous Admin role with Protected creation rights, may no longer be assignable by Admin.
 - Builtin Superadmin cannot be edited. An equivalent custom role remains mutable, does not count toward recovery and has no last-holder guard.
-- Use `AccountWriteLock::RoleDefinition` before loading write authority. It locks the users table, caller row, administration levels, roles and grants in account-write order, taking write-compatible locks on definitions from the outset. Commit the parent, timestamp and grant changes together. Per-target capability responses remain deferred.
+- Use `AccountWriteLock::RoleDefinition` before loading write authority. It locks the users table, caller row, administration levels, roles and grants in account-write order, taking write-compatible locks on definitions from the outset. Commit the parent, timestamp and grant changes together.
 
 ## Verification
 
-Update the relevant permission checks, integration tests, and [OpenAPI contract](../../openapi.json) together. Focused tests live in [`authz/tests.rs`](../../crates/core/src/authz/tests.rs) and the app integration suites for [configuration](../../crates/app/tests/api_config_authorization_test.rs), [user authorization](../../crates/app/tests/api_user_authorization_test.rs), [role management](../../crates/app/tests/api_role_management_test.rs), [fresh and upgraded role grants](../../crates/app/tests/role_policy_migration.rs), [Superadmin safety](../../crates/app/tests/api_user_safety_test.rs), and [item stats](../../crates/app/tests/api_item_stats_ws_test.rs).
+Update the relevant permission checks, integration tests, and [OpenAPI contract](../../openapi.json) together. Focused tests live in [`authz/tests.rs`](../../crates/core/src/authz/tests.rs) and the app integration suites for [configuration](../../crates/app/tests/api_config_authorization_test.rs), [user authorization](../../crates/app/tests/api_user_authorization_test.rs), [role management](../../crates/app/tests/api_role_management_test.rs), [resource capabilities](../../crates/app/tests/api_resource_capabilities_test.rs), [fresh and upgraded role grants](../../crates/app/tests/role_policy_migration.rs), [Superadmin safety](../../crates/app/tests/api_user_safety_test.rs), and [item stats](../../crates/app/tests/api_item_stats_ws_test.rs).

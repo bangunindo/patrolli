@@ -7,7 +7,7 @@ use crate::handlers::users::update_user::UpdateUserResponse;
 use crate::handlers::users::{
     AccountWriteLock, USER_COLUMNS, account_write_authorization, destination_role, forbidden,
     lock_account_write, protect_last_enabled_superadmin, read_user, row_to_user,
-    user_authorization, user_responses,
+    user_authorization, user_write_response,
 };
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
@@ -92,9 +92,7 @@ pub async fn assign_user_role(
     };
     // Use the new role's grants for a self-assignment response.
     let snapshot = user_authorization(&*tx, session.user_id, &[updated.role_id]).await?;
-    let response = user_responses(&*tx, &snapshot, vec![updated])
-        .await?
-        .remove(0);
+    let response = user_write_response(&*tx, &snapshot, updated).await?;
     tx.commit().await.ctx("commit transaction")?;
     Ok(ResponseData::from_status(StatusCode::OK).with_data(UpdateUserResponse(response)))
 }

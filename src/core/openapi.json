@@ -4659,6 +4659,16 @@
             }
           },
           {
+            "name": "include_capabilities",
+            "in": "query",
+            "description": "Include actions available to the caller on each role.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -4929,6 +4939,16 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "include_capabilities",
+            "in": "query",
+            "description": "Include actions available to the caller on this role.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],
@@ -6477,6 +6497,16 @@
         "operationId": "list_users",
         "parameters": [
           {
+            "name": "include_capabilities",
+            "in": "query",
+            "description": "Include actions available to the caller on each user.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
             "name": "user_ids",
             "in": "query",
             "required": false,
@@ -6765,6 +6795,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "include_capabilities",
+            "in": "query",
+            "description": "Include actions available to the caller on this user.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -6774,6 +6814,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_GetUserResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid user query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -9943,7 +9993,19 @@
         }
       },
       "GetUserResponse": {
-        "$ref": "#/components/schemas/UserResponse"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserResponse"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "capabilities": {
+                "$ref": "#/components/schemas/UserCapabilities"
+              }
+            }
+          }
+        ]
       },
       "Grant": {
         "type": "object",
@@ -12501,7 +12563,7 @@
         }
       },
       "ListUserResponseInner": {
-        "$ref": "#/components/schemas/UserResponse"
+        "$ref": "#/components/schemas/GetUserResponse"
       },
       "Listener": {
         "type": "object",
@@ -15336,7 +15398,19 @@
         ],
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/UserResponse"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UserResponse"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "capabilities": {
+                    "$ref": "#/components/schemas/UserCapabilities"
+                  }
+                }
+              }
+            ]
           },
           "status_code": {
             "type": "integer",
@@ -17419,6 +17493,29 @@
         },
         "additionalProperties": false
       },
+      "RoleCapabilities": {
+        "type": "object",
+        "required": [
+          "can_rename",
+          "can_edit_permissions",
+          "can_change_level",
+          "can_delete"
+        ],
+        "properties": {
+          "can_change_level": {
+            "type": "boolean"
+          },
+          "can_delete": {
+            "type": "boolean"
+          },
+          "can_edit_permissions": {
+            "type": "boolean"
+          },
+          "can_rename": {
+            "type": "boolean"
+          }
+        }
+      },
       "RoleCatalogResponse": {
         "type": "object",
         "required": [
@@ -17466,6 +17563,9 @@
                 "type": "null"
               }
             ]
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/RoleCapabilities"
           },
           "last_updated": {
             "type": "string",
@@ -19373,6 +19473,41 @@
       },
       "UpdateUserResponse": {
         "$ref": "#/components/schemas/UserResponse"
+      },
+      "UserCapabilities": {
+        "type": "object",
+        "required": [
+          "can_edit_profile",
+          "can_edit_username",
+          "can_reset_password",
+          "can_change_status",
+          "can_manage_sso",
+          "can_assign_role",
+          "can_delete"
+        ],
+        "properties": {
+          "can_assign_role": {
+            "type": "boolean"
+          },
+          "can_change_status": {
+            "type": "boolean"
+          },
+          "can_delete": {
+            "type": "boolean"
+          },
+          "can_edit_profile": {
+            "type": "boolean"
+          },
+          "can_edit_username": {
+            "type": "boolean"
+          },
+          "can_manage_sso": {
+            "type": "boolean"
+          },
+          "can_reset_password": {
+            "type": "boolean"
+          }
+        }
       },
       "UserOrderBy": {
         "type": "string",

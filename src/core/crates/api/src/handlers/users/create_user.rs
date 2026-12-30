@@ -6,7 +6,7 @@ use crate::error::ApiResultExt;
 use crate::handlers::users::{
     AccountWriteLock, USER_COLUMNS, UserResponse, account_write_authorization, default_role_id,
     hash_password, lock_account_write, require_create, row_to_user, user_authorization,
-    user_responses,
+    user_write_response,
 };
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
@@ -166,9 +166,7 @@ pub async fn create_user(
         .await
         .ctx("create user")?;
     let created = row_to_user(&row).ctx("parse user")?;
-    let response = user_responses(&*tx, &snapshot, vec![created])
-        .await?
-        .remove(0);
+    let response = user_write_response(&*tx, &snapshot, created).await?;
     tx.commit().await.ctx("commit transaction")?;
 
     Ok(ResponseData::from_status(StatusCode::CREATED).with_data(CreateUserResponse(response)))
