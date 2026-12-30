@@ -379,14 +379,18 @@ async fn renaming_a_custom_role_is_independent_of_editing_its_grants() {
     assign(&h, &root, &renamer, &id).await;
     let target = role(&h, &root, "Target", json!([])).await;
     let path = format!("{ROLES}/{target}?include_capabilities=true");
-    for caller in [&admin, &renamer] {
-        assert_eq!(
-            get(&h, caller, &path).await["capabilities"],
-            json!({
-                "can_rename":true, "can_edit_permissions":false, "can_change_level":false, "can_delete":false
-            })
-        );
-    }
+    assert_eq!(
+        get(&h, &renamer, &path).await["capabilities"],
+        json!({
+            "can_rename":true, "can_edit_permissions":false, "can_change_level":false, "can_delete":false
+        })
+    );
+    assert_eq!(
+        get(&h, &admin, &path).await["capabilities"],
+        json!({
+            "can_rename":true, "can_edit_permissions":true, "can_change_level":false, "can_delete":true
+        })
+    );
     data(
         h.request(Method::GET, &path, &operator),
         StatusCode::FORBIDDEN,

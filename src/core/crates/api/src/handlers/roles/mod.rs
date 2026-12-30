@@ -106,7 +106,7 @@ impl RoleCapabilities {
         Self {
             can_rename: actor.allows(Action::RolesEditMetadata, Resource::Role(role)),
             can_edit_permissions: can_edit,
-            can_change_level: can_edit,
+            can_change_level: can_edit && actor.role_edit_scope_includes_another_level(role),
             can_delete: actor.allows(Action::RolesDelete, Resource::Role(role)),
         }
     }

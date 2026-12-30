@@ -31,7 +31,7 @@ Read this before changing authentication, permissions, user management, or pipel
 Pass `include_capabilities=true` to `GET /api/v1/users`, `/users/{user_id}`, `/roles` or `/roles/{role_id}`. Each list entry or detail object includes `capabilities` with all flags, even when every flag is false. Omit the parameter or pass `false` for the original response. Invalid booleans return 400. Mutation responses do not include flags.
 
 - Users: `can_edit_profile`, `can_edit_username`, `can_reset_password`, `can_change_status`, `can_manage_sso`, `can_assign_role` and `can_delete`. Sign-in changes require coverage of the target's current grants. Assignment checks the target now and the destination on submission.
-- Roles: `can_rename`, `can_edit_permissions`, `can_change_level` and `can_delete`. Editing checks the current definition now and the proposed definition on submission. A role can have `can_delete: true` and still return 409 if assigned.
+- Roles: `can_rename`, `can_edit_permissions`, `can_change_level` and `can_delete`. `can_change_level` requires permission to edit the current role and at least one other level within edit scope. Default Admin can edit a covered Standard role but cannot move it to Protected. Writes recheck the proposed level and grants. A role can have `can_delete: true` and still return 409 if assigned.
 - Evaluate flags in the same read transaction as their records. Load grants for the page in bulk. Flags do not reveal hidden account fields or assignee counts. Writes still enforce current permissions, assignment conflicts and recovery safeguards.
 
 ## User management and recovery

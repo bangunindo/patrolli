@@ -307,6 +307,18 @@ fn renaming_does_not_require_the_grants_needed_to_revoke_or_delete() {
 }
 
 #[test]
+fn role_edit_scope_must_reach_a_different_level_to_offer_a_move() {
+    let low = role(STANDARD, []);
+    let middle = role(ADMIN, []);
+    let editor = |level| actor(role(level, [(Action::RolesEdit, Scope::BelowActor)]));
+
+    assert!(editor(ADMIN).can_start_role_edit(&low));
+    assert!(!editor(ADMIN).role_edit_scope_includes_another_level(&low));
+    assert!(editor(HIGHER).role_edit_scope_includes_another_level(&low));
+    assert!(editor(HIGHER).role_edit_scope_includes_another_level(&middle));
+}
+
+#[test]
 fn role_edits_check_current_and_proposed_levels_and_permission_expansion() {
     let manager = actor(role(
         ADMIN,

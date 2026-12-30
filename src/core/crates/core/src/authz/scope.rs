@@ -40,6 +40,10 @@ impl AdministrationLevels {
         Ok(Self { positions })
     }
 
+    pub(super) fn positions(&self) -> impl Iterator<Item = i32> + '_ {
+        self.positions.values().copied()
+    }
+
     pub(super) fn position(&self, level_id: Uuid) -> Result<i32, Error> {
         self.positions
             .get(&level_id)
@@ -187,6 +191,14 @@ impl ResolvedScope {
                     }
                 }
             }
+        }
+    }
+
+    pub(super) fn matches_level(self, position: i32) -> bool {
+        match self {
+            Self::All => true,
+            Self::Level(bound) => bound.matches(position),
+            _ => false,
         }
     }
 

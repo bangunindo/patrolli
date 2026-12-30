@@ -210,12 +210,12 @@ impl Actor {
             return false;
         };
         match (scope, resource) {
+            (scope, Resource::Role(role)) => scope.matches_level(role.position),
             (ResolvedScope::All, _) => true,
             (ResolvedScope::SelfOnly, Resource::User(target)) => target.user_id == self.user_id,
             (ResolvedScope::Level(bound), Resource::User(target)) => {
                 bound.matches(target.role.position)
             }
-            (ResolvedScope::Level(bound), Resource::Role(role)) => bound.matches(role.position),
             _ => false,
         }
     }
@@ -258,6 +258,19 @@ impl Actor {
         current.definition.builtin_key != Some(BuiltinRole::Superadmin)
             && self.has(Action::RolesEdit, Resource::Role(current))
             && self.covers_permissions(current)
+    }
+
+    pub fn role_edit_scope_includes_another_level(&self, current: &Role) -> bool {
+        self.compatible(current)
+            && self
+                .role
+                .grants
+                .get(&Action::RolesEdit)
+                .is_some_and(|scope| {
+                    self.role.levels.positions().any(|position| {
+                        position != current.position && scope.matches_level(position)
+                    })
+                })
     }
 
     pub fn can_edit_role(&self, current: &Role, proposed: &Role) -> bool {
