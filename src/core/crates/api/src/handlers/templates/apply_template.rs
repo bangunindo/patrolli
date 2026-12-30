@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -63,6 +64,9 @@ fn apply_db_result<T>(
         (status = 400, description = "No host IDs or template IDs provided", body = ResponseError),
         (status = 404, description = "One or more hosts/templates not found", body = ResponseError),
         (status = 409, description = "One or more hosts already have a connection to a template", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 423, description = "Database lock timeout", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -74,7 +78,7 @@ fn apply_db_result<T>(
 )]
 pub async fn apply_template(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<ApplyTemplatesRequest>,
+    ApiJson(payload): ApiJson<ApplyTemplatesRequest>,
 ) -> Result<ResponseData<()>, ResponseError> {
     if payload.host_ids.is_empty() {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)

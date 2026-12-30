@@ -3,19 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiPath, ApiQuery};
 use crate::handlers::roles::{
-    RoleCapabilities, RoleSummary, invalid, missing, read_snapshot, role_id, summaries, summary,
+    RoleCapabilities, RoleSummary, missing, read_snapshot, summaries, summary,
 };
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
-use axum::{
-    Extension,
-    extract::{
-        Path, Query, State,
-        rejection::{PathRejection, QueryRejection},
-    },
-};
+use axum::{Extension, extract::State};
 use patrolli::authz::{Actor, Grant};
 use patrolli::db::schema::Roles;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder};
@@ -66,12 +61,9 @@ pub struct GetRoleResponse {
 pub async fn get_role(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    path: Result<Path<Uuid>, PathRejection>,
-    query: Result<Query<GetRoleRequest>, QueryRejection>,
+    ApiQuery(params): ApiQuery<GetRoleRequest>,
+    ApiPath(id): ApiPath<Uuid>,
 ) -> Result<ResponseData<GetRoleResponse>, ResponseError> {
-    let Query(params) = query.map_err(|_| invalid("Invalid role query"))?;
-    let id = role_id(path)?;
-
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let (tx, snapshot) = read_snapshot(&mut client, &actor, &[id]).await?;
 

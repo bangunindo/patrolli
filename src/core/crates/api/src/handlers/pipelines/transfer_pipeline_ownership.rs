@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::pipelines::{authorize_pipeline_write, lock_pipeline_recipients};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::{Path, State};
+use axum::Extension;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{Extension, Json};
 use patrolli::authz::{Action, Actor};
 use patrolli::db::schema::{PipelineUserRoles, Pipelines};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query};
@@ -32,10 +33,13 @@ pub struct TransferPipelineOwnershipRequest {
     request_body = TransferPipelineOwnershipRequest,
     responses(
         (status = 204, description = "Pipeline owner set"),
+        (status = 400, description = "Invalid path parameters or JSON syntax", body = ResponseError),
         (status = 401, description = "Authentication required", body = ResponseError),
         (status = 403, description = "Transferring ownership is not permitted", body = ResponseError),
         (status = 404, description = "Pipeline or new owner not found", body = ResponseError),
-        (status = 422, description = "Invalid ownership transfer request"),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "Invalid ownership transfer request", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "pipelines",
@@ -44,8 +48,8 @@ pub struct TransferPipelineOwnershipRequest {
 pub async fn transfer_pipeline_ownership(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(pipeline_id): Path<Uuid>,
-    Json(payload): Json<TransferPipelineOwnershipRequest>,
+    ApiPath(pipeline_id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<TransferPipelineOwnershipRequest>,
 ) -> Result<ResponseData<()>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start transaction")?;

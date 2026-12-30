@@ -4,13 +4,13 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::extract::ApiMultiQuery;
 use crate::handlers::pipelines::{PIPELINE_COLUMNS, row_to_pipeline, viewable_pipelines};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
 use patrolli::authz::Actor;
 use patrolli::db::models::serialize_utc_as_local;
@@ -114,6 +114,7 @@ pub struct ListPipelineResponse {
     params(ListPipelineRequest),
     responses(
         (status = 200, description = "List of pipelines", body = ResponseData<ListPipelineResponse>),
+        (status = 400, description = "Invalid query parameters", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "pipelines",
@@ -124,7 +125,7 @@ pub struct ListPipelineResponse {
 pub async fn list_pipelines(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    ApiQuery(params): ApiQuery<ListPipelineRequest>,
+    ApiMultiQuery(params): ApiMultiQuery<ListPipelineRequest>,
 ) -> Result<ResponseData<ListPipelineResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client

@@ -4,15 +4,13 @@
 
 use std::{sync::Arc, time::Duration};
 
-use axum::{
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli_cluster::inter::ExecuteNowError;
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::extract::ApiPath;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 
@@ -31,7 +29,7 @@ pub struct ExecuteNowResponse {
     ),
     responses(
         (status = 202, description = "Item scheduled for the next tick, not completed", body = ResponseData<ExecuteNowResponse>),
-        (status = 400, description = "Invalid item UUID"),
+        (status = 400, description = "Invalid item UUID", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Item not found in any node's cache", body = ResponseError),
@@ -46,7 +44,7 @@ pub struct ExecuteNowResponse {
 )]
 pub async fn execute_now(
     State(state): State<Arc<AppState>>,
-    Path(item_id): Path<Uuid>,
+    ApiPath(item_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<ExecuteNowResponse>, ResponseError> {
     match state
         .inter_comm

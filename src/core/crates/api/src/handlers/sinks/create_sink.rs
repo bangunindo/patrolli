@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{Json, extract::State};
 use chrono::{DateTime, Utc};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
 use patrolli::config::sink::{Config, Sink, SinkKind};
@@ -97,7 +98,9 @@ pub struct CreateSinkResponse {
         (status = 400, description = "Validation error", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
-        (status = 422, description = "Invalid request body"),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "Invalid request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "sinks",
@@ -107,7 +110,7 @@ pub struct CreateSinkResponse {
 )]
 pub async fn create_sink(
     State(state): State<Arc<AppState>>,
-    Json(mut payload): Json<CreateSinkRequest>,
+    ApiJson(mut payload): ApiJson<CreateSinkRequest>,
 ) -> Result<ResponseData<CreateSinkResponse>, ResponseError> {
     // check secrets
     payload.config.check_new().bad_request("Validation error")?;

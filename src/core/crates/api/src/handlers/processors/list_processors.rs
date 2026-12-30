@@ -4,11 +4,11 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::extract::ApiMultiQuery;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
 use patrolli::config::processor::{Config, ProcessorKind};
 use patrolli::db::models::serialize_utc_as_local;
@@ -91,6 +91,7 @@ pub struct ListProcessorResponse {
     params(ListProcessorRequest),
     responses(
         (status = 200, description = "List of processors", body = ResponseData<ListProcessorResponse>),
+        (status = 400, description = "Invalid query parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -102,7 +103,7 @@ pub struct ListProcessorResponse {
 )]
 pub async fn list_processors(
     State(state): State<Arc<AppState>>,
-    ApiQuery(params): ApiQuery<ListProcessorRequest>,
+    ApiMultiQuery(params): ApiMultiQuery<ListProcessorRequest>,
 ) -> Result<ResponseData<ListProcessorResponse>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
 

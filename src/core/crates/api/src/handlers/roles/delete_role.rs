@@ -3,15 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
-use crate::handlers::roles::{forbidden, lock_role_write, missing, role_id};
+use crate::extract::ApiPath;
+use crate::handlers::roles::{forbidden, lock_role_write, missing};
 use crate::jwt::VerifiedSession;
 use crate::response::ResponseError;
 use crate::state::AppState;
 use axum::http::StatusCode;
-use axum::{
-    Extension,
-    extract::{Path, State, rejection::PathRejection},
-};
+use axum::{Extension, extract::State};
 use patrolli::authz::{Action, Resource};
 use patrolli::db::schema::{Roles, Users};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -43,10 +41,8 @@ use uuid::Uuid;
 pub async fn delete_role(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<VerifiedSession>,
-    path: Result<Path<Uuid>, PathRejection>,
+    ApiPath(id): ApiPath<Uuid>,
 ) -> Result<StatusCode, ResponseError> {
-    let id = role_id(path)?;
-
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start role deletion")?;
     let snapshot = lock_role_write(&tx, &session, &[Action::RolesDelete], Some(id)).await?;

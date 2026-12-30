@@ -4,10 +4,11 @@
 
 use crate::authorization::require;
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{extract::State, http::StatusCode};
 use patrolli::authz::{Action, Actor, Resource};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
@@ -80,10 +81,14 @@ type EmptyResponse = ();
     path = "/templates/unapply",
     request_body = UnapplyTemplatesRequest,
     responses(
+        (status = 400, description = "Invalid JSON syntax", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Template removed from host", body = ResponseData<EmptyResponse>),
         (status = 404, description = "Host not found / Template not found / Template not applied to host", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "templates",
@@ -95,7 +100,7 @@ type EmptyResponse = ();
 pub async fn unapply_template(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Json(payload): Json<UnapplyTemplatesRequest>,
+    ApiJson(payload): ApiJson<UnapplyTemplatesRequest>,
 ) -> Result<ResponseData<()>, ResponseError> {
     if payload.unapply_list.iter().any(|entry| !entry.keep_items) {
         require(&actor, Action::ConfigDelete, Resource::Global)?;

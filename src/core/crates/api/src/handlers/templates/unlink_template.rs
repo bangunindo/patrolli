@@ -4,14 +4,11 @@
 
 use crate::authorization::require;
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{TemplateLinks, Templates};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -38,10 +35,14 @@ type EmptyResponse = ();
     ),
     request_body = UnlinkTemplateRequest,
     responses(
+        (status = 400, description = "Invalid path parameters or JSON syntax", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Template unlinked", body = ResponseData<EmptyResponse>),
         (status = 404, description = "Template not found / Template destination not found / Link not found", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "templates",
@@ -52,8 +53,8 @@ type EmptyResponse = ();
 pub async fn unlink_template(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(id): Path<Uuid>,
-    Json(payload): Json<UnlinkTemplateRequest>,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<UnlinkTemplateRequest>,
 ) -> Result<ResponseData<EmptyResponse>, ResponseError> {
     if !payload.keep_items {
         require(&actor, Action::ConfigDelete, Resource::Global)?;

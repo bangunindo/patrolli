@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::handlers::pipelines::{PipelineDetail, find_viewable_pipeline, load_detail};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use patrolli::authz::Actor;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use uuid::Uuid;
     ),
     responses(
         (status = 200, description = "Pipeline found", body = ResponseData<PipelineDetail>),
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 404, description = "Pipeline not found or not visible to the caller", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -33,7 +35,7 @@ use uuid::Uuid;
 pub async fn get_pipeline(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(pipeline_id): Path<Uuid>,
+    ApiPath(pipeline_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<PipelineDetail>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
     let pipeline = find_viewable_pipeline(&*client, pipeline_id, &actor).await?;

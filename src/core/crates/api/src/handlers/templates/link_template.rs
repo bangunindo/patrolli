@@ -3,13 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli::db::schema::{TemplateLinks, Templates};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -40,6 +37,9 @@ type EmptyResponse = ();
         (status = 404, description = "Template not found/Template destination not found", body = ResponseError),
         (status = 400, description = "Cannot link template to itself", body = ResponseError),
         (status = 409, description = "Link already exists", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "templates",
@@ -49,8 +49,8 @@ type EmptyResponse = ();
 )]
 pub async fn link_template(
     State(state): State<Arc<AppState>>,
-    Path(id): Path<Uuid>,
-    Json(payload): Json<LinkTemplateRequest>,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<LinkTemplateRequest>,
 ) -> Result<ResponseData<EmptyResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 

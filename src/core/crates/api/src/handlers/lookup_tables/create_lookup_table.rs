@@ -4,12 +4,13 @@
 
 use super::types::{LookupTableRequest, LookupTableResponse, row_to_table};
 use super::validation::validate_bgp;
+use crate::extract::ApiJson;
 use crate::{
     error::ApiResultExt,
     response::{ResponseData, ResponseError},
     state::AppState,
 };
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{extract::State, http::StatusCode};
 use chrono::Utc;
 use patrolli::config::lookup_table::{KeyKind, SourceKind};
 use patrolli::db::schema::{LOOKUP_TABLE_COLUMNS, LookupTables};
@@ -25,11 +26,14 @@ use uuid::Uuid;
               (status = 409, description = "BGP listener already assigned", body = ResponseError),
               (status = 401, description = "Unauthenticated", body = ResponseError),
               (status = 403, description = "Permission denied", body = ResponseError),
+              (status = 413, description = "Request body too large", body = ResponseError),
+              (status = 415, description = "Expected application/json", body = ResponseError),
+              (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
               (status = 500, description = "Internal server error", body = ResponseError)),
     tag = "lookup_tables", security(("bearerAuth" = [])))]
 pub async fn create_lookup_table(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<LookupTableRequest>,
+    ApiJson(payload): ApiJson<LookupTableRequest>,
 ) -> Result<ResponseData<LookupTableResponse>, ResponseError> {
     let (table, adm_status, labels) = payload
         .into_table(Uuid::now_v7())

@@ -3,13 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{
-    Json,
-    extract::{Path, State},
-};
 use chrono::{DateTime, Utc};
 use patrolli::config::endpoint::{Config, Endpoint, EndpointKind};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
@@ -73,9 +71,13 @@ pub struct UpdateEndpointResponse {
     request_body = UpdateEndpointRequest,
     responses(
         (status = 200, description = "Endpoint updated", body = ResponseData<UpdateEndpointResponse>),
+        (status = 400, description = "Invalid path parameters or JSON syntax", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Endpoint not found", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "endpoints",
@@ -85,8 +87,8 @@ pub struct UpdateEndpointResponse {
 )]
 pub async fn update_endpoint(
     State(state): State<Arc<AppState>>,
-    Path(endpoint_id): Path<Uuid>,
-    Json(mut payload): Json<UpdateEndpointRequest>,
+    ApiPath(endpoint_id): ApiPath<Uuid>,
+    ApiJson(mut payload): ApiJson<UpdateEndpointRequest>,
 ) -> Result<ResponseData<UpdateEndpointResponse>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::pipelines::get_pipeline_graph::GetPipelineGraphResponse;
 use crate::handlers::pipelines::graph::{GraphNodeKind, PipelineGraphInput};
 use crate::handlers::pipelines::runtime::{
@@ -13,9 +14,9 @@ use crate::handlers::pipelines::{
 };
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::{Path, State};
+use axum::Extension;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use patrolli::authz::{Action, Actor};
 use patrolli::db::schema::{
@@ -67,6 +68,9 @@ struct CurrentNode {
         (status = 403, description = "Pipeline editing not permitted", body = ResponseError),
         (status = 404, description = "Pipeline or canvas not found, or pipeline not visible to the caller", body = ResponseError),
         (status = 409, description = "The canvas was saved after the caller read it", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "pipelines",
@@ -77,8 +81,8 @@ struct CurrentNode {
 pub async fn update_pipeline_graph(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path((pipeline_id, canvas_id)): Path<(Uuid, Uuid)>,
-    Json(payload): Json<UpdatePipelineGraphRequest>,
+    ApiPath((pipeline_id, canvas_id)): ApiPath<(Uuid, Uuid)>,
+    ApiJson(payload): ApiJson<UpdatePipelineGraphRequest>,
 ) -> Result<ResponseData<GetPipelineGraphResponse>, ResponseError> {
     // validate graph
     let graph = payload.graph;

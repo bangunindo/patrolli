@@ -3,13 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{
-    Json,
-    extract::{Path, State},
-};
 use chrono::{DateTime, Utc};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
 use patrolli::config::sink::{Config, Sink, SinkKind};
@@ -96,9 +94,12 @@ pub struct UpdateSinkResponse {
     request_body = UpdateSinkRequest,
     responses(
         (status = 200, description = "Sink updated; input connections preserved", body = ResponseData<UpdateSinkResponse>),
+        (status = 400, description = "Invalid path parameters or JSON syntax", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
-        (status = 422, description = "Invalid request body"),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "Invalid request body", body = ResponseError),
         (status = 404, description = "Sink not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -109,8 +110,8 @@ pub struct UpdateSinkResponse {
 )]
 pub async fn update_sink(
     State(state): State<Arc<AppState>>,
-    Path(sink_id): Path<Uuid>,
-    Json(mut payload): Json<UpdateSinkRequest>,
+    ApiPath(sink_id): ApiPath<Uuid>,
+    ApiJson(mut payload): ApiJson<UpdateSinkRequest>,
 ) -> Result<ResponseData<UpdateSinkResponse>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

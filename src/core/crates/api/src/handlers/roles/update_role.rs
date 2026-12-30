@@ -3,21 +3,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::roles::{
-    RoleLevel, RoleWriteResponse, body, forbidden, insert_grants, invalid, lock_role_write,
-    missing, name, role_id, saved,
+    RoleLevel, RoleWriteResponse, forbidden, insert_grants, invalid, lock_role_write, missing,
+    name, saved,
 };
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
-use axum::{
-    Extension, Json,
-    extract::{
-        Path, State,
-        rejection::{JsonRejection, PathRejection},
-    },
-};
+use axum::{Extension, extract::State};
 use chrono::Utc;
 use patrolli::authz::{Action, Grant, Resource};
 use patrolli::db::schema::{RolePermissions, Roles};
@@ -70,6 +65,7 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Optio
         (status = 409, description = "Duplicate name", body = ResponseError),
         (status = 413, description = "Request too large", body = ResponseError),
         (status = 415, description = "Expected JSON", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "roles",
@@ -80,11 +76,9 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Optio
 pub async fn update_role(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<VerifiedSession>,
-    path: Result<Path<Uuid>, PathRejection>,
-    payload: Result<Json<UpdateRoleRequest>, JsonRejection>,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<UpdateRoleRequest>,
 ) -> Result<ResponseData<RoleWriteResponse>, ResponseError> {
-    let id = role_id(path)?;
-    let request = body(payload)?;
     let actions: &[Action] = match (
         request.name.is_some(),
         request.level.is_some() || request.permissions.is_some(),

@@ -3,15 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiMultiQuery, ApiPath};
 use crate::handlers::pipelines::graph::{GraphNodeContent, GraphNodeKind};
 use crate::handlers::pipelines::runtime::load_node_content;
 use crate::handlers::pipelines::{find_canvas, find_viewable_pipeline, node_not_found};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
 use patrolli::authz::Actor;
 use patrolli::db::models::serialize_utc_as_local;
@@ -68,6 +68,7 @@ pub struct GetPipelineNodeResponse {
     ),
     responses(
         (status = 200, description = "Node content", body = ResponseData<GetPipelineNodeResponse>),
+        (status = 400, description = "Invalid path parameters or query parameters", body = ResponseError),
         (status = 404, description = "Pipeline, canvas or node not found, or pipeline not visible to the caller", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
@@ -79,8 +80,8 @@ pub struct GetPipelineNodeResponse {
 pub async fn get_pipeline_node(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path((pipeline_id, canvas_id, node_id)): Path<(Uuid, Uuid, Uuid)>,
-    ApiQuery(params): ApiQuery<GetPipelineNodeRequest>,
+    ApiPath((pipeline_id, canvas_id, node_id)): ApiPath<(Uuid, Uuid, Uuid)>,
+    ApiMultiQuery(params): ApiMultiQuery<GetPipelineNodeRequest>,
 ) -> Result<ResponseData<GetPipelineNodeResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     // one snapshot, so the page and the total agree

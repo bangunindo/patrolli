@@ -4,6 +4,7 @@
 
 use crate::authorization::require;
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::pipelines::runtime::{rename_hidden_processors, sync_runtime};
 use crate::handlers::pipelines::{
     PIPELINE_COLUMNS, PipelineDetail, authorize_pipeline_write, fmt_ids, load_detail, missing_ids,
@@ -11,9 +12,9 @@ use crate::handlers::pipelines::{
 };
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::{Path, State};
+use axum::Extension;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::GenericClient;
 use patrolli::authz::{Action, Actor};
@@ -81,6 +82,9 @@ pub struct PipelineSubsetInUse {
         (status = 403, description = "One or more pipeline changes are not permitted", body = ResponseError),
         (status = 404, description = "Pipeline not found or not visible to the caller", body = ResponseError),
         (status = 409, description = "The pipeline was saved after the caller read it, or a dropped host or sink is still used; `error.data` is a PipelineSubsetInUse", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "pipelines",
@@ -91,8 +95,8 @@ pub struct PipelineSubsetInUse {
 pub async fn update_pipeline(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(pipeline_id): Path<Uuid>,
-    Json(payload): Json<UpdatePipelineRequest>,
+    ApiPath(pipeline_id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<UpdatePipelineRequest>,
 ) -> Result<ResponseData<PipelineDetail>, ResponseError> {
     // validate request
     if payload.name.trim().is_empty() {

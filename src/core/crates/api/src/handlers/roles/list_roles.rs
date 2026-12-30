@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiQuery;
 use crate::handlers::list_filters::search_pattern;
 use crate::handlers::roles::{
     RoleCapabilities, RoleSummary, invalid, read_snapshot, summaries, summary,
@@ -11,10 +12,7 @@ use crate::handlers::users::user_authorization;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
-use axum::{
-    Extension,
-    extract::{Query, State, rejection::QueryRejection},
-};
+use axum::{Extension, extract::State};
 use patrolli::authz::Actor;
 use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::Roles;
@@ -75,9 +73,8 @@ pub struct ListRoleResponse {
 pub async fn list_roles(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    query: Result<Query<ListRoleRequest>, QueryRejection>,
+    ApiQuery(page): ApiQuery<ListRoleRequest>,
 ) -> Result<ResponseData<ListRoleResponse>, ResponseError> {
-    let Query(page) = query.map_err(|_| invalid("Invalid role query"))?;
     let limit = page.limit.unwrap_or(20);
     let offset = page.offset.unwrap_or(0);
     if !(1..=100).contains(&limit) || offset < 0 {

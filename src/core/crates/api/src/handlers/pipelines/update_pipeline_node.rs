@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::pipelines::get_pipeline_node::GetPipelineNodeResponse;
 use crate::handlers::pipelines::graph::{
     GraphNodeContentInput, GraphNodeKind, GraphSourceContentInput, GroupProcessor,
@@ -16,9 +17,9 @@ use crate::handlers::pipelines::{
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use anyhow::Context;
-use axum::extract::{Path, State};
+use axum::Extension;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::GenericClient;
 use patrolli::authz::{Action, Actor};
@@ -82,6 +83,9 @@ fn validation_error(detail: impl Into<String>) -> ResponseError {
         (status = 403, description = "Pipeline editing not permitted", body = ResponseError),
         (status = 404, description = "Pipeline, canvas or node not found, or pipeline not visible to the caller", body = ResponseError),
         (status = 409, description = "The node was saved after the caller read it", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "pipelines",
@@ -92,8 +96,8 @@ fn validation_error(detail: impl Into<String>) -> ResponseError {
 pub async fn update_pipeline_node(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path((pipeline_id, canvas_id, node_id)): Path<(Uuid, Uuid, Uuid)>,
-    Json(payload): Json<UpdatePipelineNodeRequest>,
+    ApiPath((pipeline_id, canvas_id, node_id)): ApiPath<(Uuid, Uuid, Uuid)>,
+    ApiJson(payload): ApiJson<UpdatePipelineNodeRequest>,
 ) -> Result<ResponseData<GetPipelineNodeResponse>, ResponseError> {
     // validate content
     let content = match payload.content {

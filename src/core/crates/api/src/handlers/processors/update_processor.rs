@@ -3,13 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use patrolli::config::processor::{Config, Processor, ProcessorKind};
 use patrolli::db::models::serialize_utc_as_local;
@@ -69,10 +66,13 @@ pub struct UpdateProcessorResponse {
     request_body = UpdateProcessorRequest,
     responses(
         (status = 200, description = "Processor updated; input connections preserved", body = ResponseData<UpdateProcessorResponse>),
+        (status = 400, description = "Invalid path parameters or JSON syntax", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Processor not found", body = ResponseError),
-        (status = 422, description = "Invalid request body"),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "Invalid request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "processors",
@@ -80,8 +80,8 @@ pub struct UpdateProcessorResponse {
 )]
 pub async fn update_processor(
     State(state): State<Arc<AppState>>,
-    Path(processor_id): Path<Uuid>,
-    Json(payload): Json<UpdateProcessorRequest>,
+    ApiPath(processor_id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<UpdateProcessorRequest>,
 ) -> Result<ResponseData<UpdateProcessorResponse>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

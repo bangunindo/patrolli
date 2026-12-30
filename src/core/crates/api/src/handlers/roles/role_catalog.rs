@@ -2,13 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::handlers::roles::{NoParams, forbidden, invalid};
+use crate::extract::ApiQuery;
+use crate::handlers::roles::{NoParams, forbidden};
 use crate::response::{ResponseData, ResponseError};
+use axum::Extension;
 use axum::http::StatusCode;
-use axum::{
-    Extension,
-    extract::{Query, rejection::QueryRejection},
-};
 use patrolli::authz::{Action, Actor, Resource, ScopeKind};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -53,10 +51,9 @@ fn require_catalog_access(actor: &Actor) -> Result<(), ResponseError> {
 )]
 pub async fn role_catalog(
     Extension(actor): Extension<Actor>,
-    query: Result<Query<NoParams>, QueryRejection>,
+    _query: ApiQuery<NoParams>,
 ) -> Result<ResponseData<RoleCatalogResponse>, ResponseError> {
     require_catalog_access(&actor)?;
-    query.map_err(|_| invalid("Unexpected query parameters"))?;
 
     let mut actions: Vec<_> = Action::ALL
         .iter()

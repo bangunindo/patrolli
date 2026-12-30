@@ -3,14 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use async_recursion::async_recursion;
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use deadpool_postgres::Transaction;
 use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostTemplates, Items, default_adm_status};
@@ -97,10 +94,14 @@ pub struct CreateTemplateItemResponse {
     ),
     request_body = CreateTemplateItemRequest,
     responses(
+        (status = 400, description = "Invalid path parameters or JSON syntax", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 201, description = "Item created", body = ResponseData<CreateTemplateItemResponse>),
         (status = 404, description = "Host template not found", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "items",
@@ -110,8 +111,8 @@ pub struct CreateTemplateItemResponse {
 )]
 pub async fn create_template_item(
     State(state): State<Arc<AppState>>,
-    Path(template_id): Path<Uuid>,
-    Json(mut payload): Json<CreateTemplateItemRequest>,
+    ApiPath(template_id): ApiPath<Uuid>,
+    ApiJson(mut payload): ApiJson<CreateTemplateItemRequest>,
 ) -> Result<ResponseData<CreateTemplateItemResponse>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

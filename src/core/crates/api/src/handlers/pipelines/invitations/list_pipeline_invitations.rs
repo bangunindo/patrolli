@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::handlers::pipelines::{find_viewable_pipeline, parse_pipeline_role};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use patrolli::authz::{Actor, PipelineRole};
 use patrolli::db::schema::{PipelineUserRoles, Users};
@@ -40,6 +41,7 @@ pub struct ListPipelineInvitationsResponse {
     params(("pipeline_id" = Uuid, Path, description = "Pipeline UUID")),
     responses(
         (status = 200, description = "Pipeline invitations", body = ResponseData<ListPipelineInvitationsResponse>),
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 401, description = "Authentication required", body = ResponseError),
         (status = 404, description = "Pipeline not found or not visible to the caller", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -50,7 +52,7 @@ pub struct ListPipelineInvitationsResponse {
 pub async fn list_pipeline_invitations(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(pipeline_id): Path<Uuid>,
+    ApiPath(pipeline_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<ListPipelineInvitationsResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client

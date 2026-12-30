@@ -7,14 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::items::{validate_endpoint, validate_item_kind_association};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostTemplates, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -91,6 +88,9 @@ impl UpdateHostItemRequest {
         (status = 200, description = "Item updated", body = ResponseData<UpdateHostItemRequest>),
         (status = 400, description = "Item is not a host item", body = ResponseError),
         (status = 404, description = "Item not found", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
 	tag = "items",
@@ -100,8 +100,8 @@ impl UpdateHostItemRequest {
 )]
 pub async fn update_host_item(
     State(state): State<Arc<AppState>>,
-    Path(item_id): Path<Uuid>,
-    Json(mut payload): Json<UpdateHostItemRequest>,
+    ApiPath(item_id): ApiPath<Uuid>,
+    ApiJson(mut payload): ApiJson<UpdateHostItemRequest>,
 ) -> Result<ResponseData<UpdateHostItemRequest>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

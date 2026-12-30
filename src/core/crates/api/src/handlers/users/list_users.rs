@@ -4,6 +4,7 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::extract::ApiMultiQuery;
 use crate::handlers::list_filters::search_pattern;
 use crate::handlers::users::{
     USER_COLUMNS, User, get_user::GetUserResponse, require_users_view, row_to_user,
@@ -13,7 +14,6 @@ use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{Extension, extract::State};
-use axum_extra::extract::{Query as ApiQuery, QueryRejection};
 use patrolli::authz::Actor;
 use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::Users;
@@ -108,10 +108,9 @@ pub struct ListUserResponse {
 pub async fn list_users(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    query: Result<ApiQuery<ListUserRequest>, QueryRejection>,
+    ApiMultiQuery(params): ApiMultiQuery<ListUserRequest>,
 ) -> Result<ResponseData<ListUserResponse>, ResponseError> {
     require_users_view(&actor)?;
-    let ApiQuery(params) = query.bad_request("Invalid user query")?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client

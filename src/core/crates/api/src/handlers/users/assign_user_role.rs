@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::users::update_user::UpdateUserResponse;
 use crate::handlers::users::{
     AccountWriteLock, USER_COLUMNS, account_write_authorization, destination_role, forbidden,
@@ -12,11 +13,7 @@ use crate::handlers::users::{
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    Extension, Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{Extension, extract::State, http::StatusCode};
 use chrono::Utc;
 use patrolli::authz::BuiltinRole;
 use patrolli::db::schema::Users;
@@ -45,6 +42,9 @@ pub struct AssignUserRoleRequest {
         (status = 403, description = "Forbidden", body = ResponseError),
         (status = 404, description = "User or role not found", body = ResponseError),
         (status = 409, description = "Cannot demote the last enabled Superadmin with a local password", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "users",
@@ -53,8 +53,8 @@ pub struct AssignUserRoleRequest {
 pub async fn assign_user_role(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<VerifiedSession>,
-    Path(user_id): Path<Uuid>,
-    Json(payload): Json<AssignUserRoleRequest>,
+    ApiPath(user_id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<AssignUserRoleRequest>,
 ) -> Result<ResponseData<UpdateUserResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
     let tx = client.transaction().await.ctx("start transaction")?;

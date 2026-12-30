@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::handlers::users::{
     AccountWriteLock, USER_COLUMNS, UserResponse, account_write_authorization, default_role_id,
     hash_password, lock_account_write, require_create, row_to_user, user_authorization,
@@ -11,7 +12,7 @@ use crate::handlers::users::{
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Extension, Json, extract::State, http::StatusCode};
+use axum::{Extension, extract::State, http::StatusCode};
 use chrono::Utc;
 use patrolli::db::schema::{AdmStatus, Users, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -59,6 +60,9 @@ pub struct CreateUserResponse(pub UserResponse);
         (status = 403, description = "Forbidden", body = ResponseError),
         (status = 404, description = "Role not found", body = ResponseError),
         (status = 409, description = "Username already exists", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "users",
@@ -69,7 +73,7 @@ pub struct CreateUserResponse(pub UserResponse);
 pub async fn create_user(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<VerifiedSession>,
-    Json(payload): Json<CreateUserRequest>,
+    ApiJson(payload): ApiJson<CreateUserRequest>,
 ) -> Result<ResponseData<CreateUserResponse>, ResponseError> {
     // validate request
     if payload.username.trim().is_empty() {

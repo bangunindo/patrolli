@@ -3,15 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::types::{LookupTableResponse, row_to_table};
+use crate::extract::ApiQuery;
 use crate::{
     error::ApiResultExt,
     response::{ResponseData, ResponseError},
     state::AppState,
 };
-use axum::{
-    extract::{Query, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli::db::query::{LookupTableParams, lookup_tables};
 use patrolli::db::schema::{LOOKUP_TABLE_COLUMNS, LookupTables};
 use sea_query::extension::postgres::PgExpr;
@@ -44,13 +42,14 @@ pub struct ListLookupTablesResponse {
 /// List lookup table definitions
 #[utoipa::path(get, path = "/lookup-tables", params(ListLookupTablesRequest),
     responses((status = 200, description = "Lookup tables", body = ResponseData<ListLookupTablesResponse>),
+              (status = 400, description = "Invalid query parameters", body = ResponseError),
               (status = 401, description = "Unauthenticated", body = ResponseError),
               (status = 403, description = "Permission denied", body = ResponseError),
               (status = 500, description = "Internal server error", body = ResponseError)),
     tag = "lookup_tables", security(("bearerAuth" = [])))]
 pub async fn list_lookup_tables(
     State(state): State<Arc<AppState>>,
-    Query(params): Query<ListLookupTablesRequest>,
+    ApiQuery(params): ApiQuery<ListLookupTablesRequest>,
 ) -> Result<ResponseData<ListLookupTablesResponse>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
     let limit = i64::try_from(params.limit).bad_request("Invalid limit")?;

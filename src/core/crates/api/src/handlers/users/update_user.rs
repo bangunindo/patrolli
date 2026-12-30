@@ -4,6 +4,7 @@
 
 use crate::authorization::require;
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::users::{
     AccountWriteLock, USER_COLUMNS, User, UserResponse, account_write_authorization,
     deserialize_present, forbidden, hash_password, lock_account_write, not_found,
@@ -13,8 +14,8 @@ use crate::handlers::users::{
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::{Path, State};
-use axum::{Extension, Json, http::StatusCode};
+use axum::extract::State;
+use axum::{Extension, http::StatusCode};
 use chrono::Utc;
 use patrolli::authz::{Action, Resource};
 use patrolli::db::authz::AuthorizationSnapshot;
@@ -74,6 +75,9 @@ pub struct UpdateUserResponse(pub UserResponse);
         (status = 404, description = "User not found", body = ResponseError),
         (status = 403, description = "Forbidden", body = ResponseError),
         (status = 409, description = "Username already exists or cannot disable the last enabled Superadmin with a local password", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "users",
@@ -84,8 +88,8 @@ pub struct UpdateUserResponse(pub UserResponse);
 pub async fn update_user(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<VerifiedSession>,
-    Path(user_id): Path<Uuid>,
-    Json(payload): Json<UpdateUserRequest>,
+    ApiPath(user_id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<UpdateUserRequest>,
 ) -> Result<ResponseData<UpdateUserResponse>, ResponseError> {
     if payload.username.is_none()
         && payload.password.is_none()

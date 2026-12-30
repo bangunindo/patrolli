@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{Json, extract::State};
 use chrono::{DateTime, Utc};
 use patrolli::config::Batch;
 use patrolli::config::listener::{Config, Listener, ListenerKind};
@@ -92,6 +93,9 @@ pub struct CreateListenerResponse {
         (status = 400, description = "Validation error", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "listeners",
@@ -101,7 +105,7 @@ pub struct CreateListenerResponse {
 )]
 pub async fn create_listener(
     State(state): State<Arc<AppState>>,
-    Json(mut payload): Json<CreateListenerRequest>,
+    ApiJson(mut payload): ApiJson<CreateListenerRequest>,
 ) -> Result<ResponseData<CreateListenerResponse>, ResponseError> {
     // check secrets
     payload.config.check_new().bad_request("Validation error")?;

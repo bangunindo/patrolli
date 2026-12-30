@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiPath, ApiQuery};
 use crate::handlers::users::{
     USER_COLUMNS, UserResponse, not_found, require_users_view, row_to_user, user_authorization,
     user_responses,
@@ -10,10 +11,7 @@ use crate::handlers::users::{
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
-use axum::{
-    Extension,
-    extract::{Path, Query, State, rejection::QueryRejection},
-};
+use axum::{Extension, extract::State};
 use patrolli::authz::{Action, Actor, Resource, UserTarget};
 use patrolli::db::schema::Users;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -90,11 +88,10 @@ impl UserCapabilities {
 pub async fn get_user(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(user_id): Path<Uuid>,
-    query: Result<Query<GetUserRequest>, QueryRejection>,
+    ApiPath(user_id): ApiPath<Uuid>,
+    ApiQuery(params): ApiQuery<GetUserRequest>,
 ) -> Result<ResponseData<GetUserResponse>, ResponseError> {
     require_users_view(&actor)?;
-    let Query(params) = query.bad_request("Invalid user query")?;
 
     let (sql, values) = DbQuery::select()
         .columns(USER_COLUMNS)

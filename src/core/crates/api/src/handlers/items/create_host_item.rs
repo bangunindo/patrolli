@@ -7,13 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli::config::endpoint::EndpointKind;
 use patrolli::config::item::{Config, Item, ItemKind, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, HostEndpoints, HostTemplates, Items, default_adm_status};
@@ -134,10 +131,14 @@ pub struct CreateHostItemResponse {
         content_type = "application/json",
     ),
     responses(
+        (status = 400, description = "Invalid path parameters or JSON syntax", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 201, description = "Item created", body = ResponseData<CreateHostItemResponse>),
         (status = 404, description = "Host template not found", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "items",
@@ -147,8 +148,8 @@ pub struct CreateHostItemResponse {
 )]
 pub async fn create_host_item(
     State(state): State<Arc<AppState>>,
-    Path(host_id): Path<Uuid>,
-    Json(mut payload): Json<CreateHostItemRequest>,
+    ApiPath(host_id): ApiPath<Uuid>,
+    ApiJson(mut payload): ApiJson<CreateHostItemRequest>,
 ) -> Result<ResponseData<CreateHostItemResponse>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

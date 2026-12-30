@@ -4,13 +4,10 @@
 
 use crate::authorization::require;
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    Extension,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{Extension, extract::State, http::StatusCode};
 use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{HostEndpoints, HostTemplates, Hosts};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -32,6 +29,7 @@ type DeleteHostResponse = ();
     ),
     responses(
         (status = 204, description = "Host deleted", body = ResponseData<DeleteHostResponse>),
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Host not found", body = ResponseError),
@@ -45,7 +43,7 @@ type DeleteHostResponse = ();
 pub async fn delete_host(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(id): Path<Uuid>,
+    ApiPath(id): ApiPath<Uuid>,
 ) -> Result<ResponseData<DeleteHostResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 

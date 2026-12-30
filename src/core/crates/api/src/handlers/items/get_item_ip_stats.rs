@@ -5,12 +5,10 @@
 use super::get_item::fetch_item;
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::extract::{ApiPath, ApiQuery};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    extract::{Path, Query, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use patrolli::cache::item::ip_stats::Snapshot;
 use patrolli::config::item::{ItemKind, Listener, ListenerIpStats};
@@ -148,10 +146,9 @@ fn page(
 )]
 pub async fn get_item_ip_stats(
     State(state): State<Arc<AppState>>,
-    Path(id): Path<Uuid>,
-    query: Result<Query<IpStatsQuery>, axum::extract::rejection::QueryRejection>,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiQuery(query): ApiQuery<IpStatsQuery>,
 ) -> Result<ResponseData<ItemIpStatsResponse>, ResponseError> {
-    let Query(query) = query.bad_request("Invalid IP stats query")?;
     if query
         .limit
         .is_some_and(|limit| !(1..=1000).contains(&limit))

@@ -4,12 +4,10 @@
 
 use super::types::ListTemplateParams;
 use crate::error::ApiResultExt;
+use crate::extract::ApiQuery;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    extract::{Query as ApiQuery, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli::db::query::generate_count_query;
 use patrolli::db::schema::Templates;
 use patrolli::db::schema::{HostTemplates, Items, TemplateLinks};
@@ -48,6 +46,7 @@ pub struct ListTemplateResponse {
     path = "/templates",
     params(ListTemplateParams),
     responses(
+        (status = 400, description = "Invalid query parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "List of templates", body = ResponseData<ListTemplateResponse>),
