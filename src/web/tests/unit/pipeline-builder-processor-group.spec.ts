@@ -255,10 +255,8 @@ describe('Pipeline Builder - Processor Group Feature', () => {
 		await flushPromises()
 		expect(wrapper.text()).toContain('0 items selected')
 
-		// 3. Click individual item row
-		const rows = wrapper.findAll('.cursor-pointer')
-		// rows[0] is selectAllContainer, rows[1] is item 1
-		await rows[1].trigger('click')
+		// 3. Click the checkbox of an individual item
+		await wrapper.find('[data-testid="edge-item-check"]').trigger('click')
 		await flushPromises()
 		expect(wrapper.text()).toContain('1 items selected')
 	})

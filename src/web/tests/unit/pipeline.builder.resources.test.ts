@@ -404,7 +404,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 		expect((store.nodes[1] as any).data.sinkId).toBeUndefined()
 	})
 
-	it('renders Select Hosts and Select Sinks buttons in CanvasTopNav without create forms', () => {
+	it('renders Update Host List and Select Sinks buttons in CanvasTopNav without create forms', () => {
 		seedStore()
 
 		const wrapper = mount(CanvasTopNav, {
@@ -412,13 +412,13 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 				stubs: {
 					UiButton: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
 					UiIcon: { template: '<i />' },
-					HostSelectorPopover: { template: '<div class="host-selector-stub" />' },
+					UpdateHostListModal: { template: '<div />' },
 					SinkSelectorPopover: { template: '<div class="sink-selector-stub" />' }
 				}
 			}
 		})
 
-		expect(wrapper.text()).toContain('Select Hosts')
+		expect(wrapper.text()).toContain('Update Host List')
 		expect(wrapper.text()).toContain('Select Sinks')
 		expect(wrapper.text()).not.toContain('Add Host')
 		expect(wrapper.text()).not.toContain('Add Sink')
@@ -717,7 +717,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 		expect(store.nodes[1].data.itemCount).toBe(0)
 	})
 
-	it('disables Select Hosts and Select Sinks when pipelineDetail is missing or canvas is loading', () => {
+	it('disables Update Host List and Select Sinks when pipelineDetail is missing or canvas is loading', () => {
 		const store = usePipelineBuildStore()
 		store.pipelineDetail = null
 		store.loading.canvas = false
@@ -732,7 +732,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 								'<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>'
 						},
 						UiIcon: { template: '<i />' },
-						HostSelectorPopover: { template: '<div />' },
+						UpdateHostListModal: { template: '<div />' },
 						SinkSelectorPopover: { template: '<div />' }
 					}
 				}
@@ -741,7 +741,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 		const wrapperMissing = mountTopNav()
 		const selectHostsMissing = wrapperMissing
 			.findAll('button')
-			.find((b) => b.text().includes('Select Hosts'))!
+			.find((b) => b.text().includes('Update Host List'))!
 		const selectSinksMissing = wrapperMissing
 			.findAll('button')
 			.find((b) => b.text().includes('Select Sinks'))!
@@ -753,7 +753,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 		const wrapperLoading = mountTopNav()
 		const selectHostsLoading = wrapperLoading
 			.findAll('button')
-			.find((b) => b.text().includes('Select Hosts'))!
+			.find((b) => b.text().includes('Update Host List'))!
 		expect(selectHostsLoading.attributes('disabled')).toBeDefined()
 	})
 

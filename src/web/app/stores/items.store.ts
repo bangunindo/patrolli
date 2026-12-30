@@ -42,6 +42,8 @@ import {
 import type { IListenerSelect } from '@@/shared/types/listener.type'
 import type { ITemplateSelect } from '@@/shared/types/template.type'
 
+const BULK_EXECUTE_CONCURRENCY = 5
+
 export const useItemsStore = defineStore(
 	'items',
 	() => {
@@ -727,11 +729,10 @@ export const useItemsStore = defineStore(
 			}, 250)
 		}
 
-		const executeItemNow = async (
+		const requestExecuteNow = async (
 			item: IItem | IItems,
 			clusterURLs?: string[]
 		): Promise<IExecuteNowResult> => {
-			loading.execute = true
 			try {
 				const targetUrls = item.cluster_url ? [item.cluster_url] : clusterURLs
 				const response = await itemsApi.executeNow(item.item_id, targetUrls)
@@ -753,9 +754,50 @@ export const useItemsStore = defineStore(
 				}
 			} catch (err: any) {
 				return mapExecuteNowError(err)
+			}
+		}
+
+		const executeItemNow = async (
+			item: IItem | IItems,
+			clusterURLs?: string[]
+		): Promise<IExecuteNowResult> => {
+			loading.execute = true
+			try {
+				return await requestExecuteNow(item, clusterURLs)
 			} finally {
 				loading.execute = false
 			}
+		}
+
+		/**
+		 * Core executes one item per request, so the items are sent a few at a time. A rejected
+		 * session or permission would fail every item, so nothing more is sent after one.
+		 * Items that were never sent have no entry in the result.
+		 */
+		const executeItemsNow = async <T extends IItem | IItems>(
+			items: T[],
+			clusterURLs?: string[],
+			options: {
+				shouldStop?: () => boolean
+				onResult?: (item: T, result: IExecuteNowResult) => void
+			} = {}
+		): Promise<Array<{ item: T; result: IExecuteNowResult }>> => {
+			const results: Array<{ item: T; result: IExecuteNowResult }> = []
+			let next = 0
+			let denied = false
+
+			const worker = async () => {
+				while (next < items.length && !denied && !options.shouldStop?.()) {
+					const item = items[next++]!
+					const result = await requestExecuteNow(item, clusterURLs)
+					if (result.statusCode === 401 || result.statusCode === 403) denied = true
+					results.push({ item, result })
+					options.onResult?.(item, result)
+				}
+			}
+
+			await Promise.all(Array.from({ length: BULK_EXECUTE_CONCURRENCY }, worker))
+			return results
 		}
 
 		const itemIpStats = ref<IItemIpStats | null>(null)
@@ -882,7 +924,8 @@ export const useItemsStore = defineStore(
 			executeTargetItem,
 			openExecuteModal,
 			closeExecuteModal,
-			executeItemNow
+			executeItemNow,
+			executeItemsNow
 		}
 	},
 	{ persist: false }

@@ -318,9 +318,19 @@ describe('NodeConfigDrawer', () => {
 			}
 		})
 
+		// Both lists start closed, and opening one closes the other.
 		expect(wrapper.text()).toContain('Selected Hosts (2)')
+		expect(wrapper.text()).toContain('Associated Items (2)')
+		expect(wrapper.text()).not.toContain('Core Switch 01')
+		expect(wrapper.text()).not.toContain('CPU Load')
+
+		await wrapper.find('[data-testid="source-hosts"] button').trigger('click')
 		expect(wrapper.text()).toContain('Core Switch 01')
 		expect(wrapper.text()).toContain('host-unresolved')
+
+		await wrapper.find('[data-testid="source-items"] button').trigger('click')
+		expect(wrapper.find('[data-testid="source-host-row"]').exists()).toBe(false)
+		expect(wrapper.text()).toContain('Disk Usage')
 
 		const searchInput = wrapper.find('input[placeholder="Search items by name..."]')
 		expect(searchInput.exists()).toBe(true)

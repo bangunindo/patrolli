@@ -197,6 +197,7 @@ export const usePipelineBuildStore = defineStore(
 		const loadingResources = reactive({
 			hosts: false,
 			hostsMore: false,
+			pipelineHosts: false,
 			sinks: false,
 			sinksMore: false,
 			updatingSubset: false
@@ -220,6 +221,12 @@ export const usePipelineBuildStore = defineStore(
 			}
 		})
 
+		// Kept apart from `hostsResource`, whose searches would cancel a running hydration.
+		const pipelineHostsResource = createHostsPaginatedResource({
+			mapItem: (h) => h,
+			getId: (h) => h.host_id
+		})
+
 		const sinksResource = createSinksPaginatedResource({
 			defaultErrorMessage: 'Failed to load available sinks.',
 			mapItem: (s) => s,
@@ -241,6 +248,9 @@ export const usePipelineBuildStore = defineStore(
 		const availableHosts = hostsResource.items
 		const availableHostsTotal = hostsResource.total
 		const hostsSearchQuery = hostsResource.searchQuery
+		const hostsStatusFilter = computed<number | undefined>(
+			() => hostsResource.filters.value.adm_status
+		)
 
 		const availableSinks = sinksResource.items
 		const availableSinksTotal = sinksResource.total
@@ -261,7 +271,11 @@ export const usePipelineBuildStore = defineStore(
 		}
 
 		const hostById = computed(() =>
-			buildEntityMap(hostsResource.cache.value, availableHosts.value, 'host_id')
+			buildEntityMap(
+				{ ...pipelineHostsResource.cache.value, ...hostsResource.cache.value },
+				availableHosts.value,
+				'host_id'
+			)
 		)
 
 		const sinkById = computed(() =>
@@ -417,6 +431,7 @@ export const usePipelineBuildStore = defineStore(
 		const BUILDER_SINK_HYDRATION_LIMIT = 100
 		let builderLoadSeq = 0
 		let activeRefresh: Promise<boolean> | null = null
+		let pipelineHostsLoad: Promise<void> | null = null
 
 		function getClusterUrls(): string[] | undefined {
 			return clusterUrl.value ? [clusterUrl.value] : undefined
@@ -441,6 +456,9 @@ export const usePipelineBuildStore = defineStore(
 			selectorError.value = null
 			subsetConfirmation.value.isOpen = false
 			hostsResource.reset()
+			pipelineHostsResource.reset()
+			pipelineHostsLoad = null
+			loadingResources.pipelineHosts = false
 			sinksResource.reset()
 
 			const cUrls = getClusterUrls()
@@ -1965,22 +1983,51 @@ export const usePipelineBuildStore = defineStore(
 			selectorError.value = null
 		}
 
-		function searchSelectorHosts(search = '') {
-			return hostsResource.fetchFirst(getClusterUrls(), search)
+		/** Loads the pipeline's hosts beyond the first ones that `loadBuilder` hydrates. */
+		function ensurePipelineHostsLoaded(): Promise<void> {
+			if (pipelineHostsLoad) return pipelineHostsLoad
+			const known = hostById.value
+			const missingIds = (pipelineDetail.value?.host_ids || []).filter((id) => !known.has(id))
+			if (missingIds.length === 0) return Promise.resolve()
+
+			loadingResources.pipelineHosts = true
+			const load = pipelineHostsResource
+				.hydrateByIds(missingIds, getClusterUrls())
+				.finally(() => {
+					if (pipelineHostsLoad !== load) return
+					pipelineHostsLoad = null
+					loadingResources.pipelineHosts = false
+				})
+			pipelineHostsLoad = load
+			return load
+		}
+
+		function hostStatusQuery(admStatus?: number) {
+			return admStatus === undefined ? {} : { adm_status: admStatus }
+		}
+
+		function searchSelectorHosts(search = '', admStatus?: number) {
+			return hostsResource.fetchFirst(getClusterUrls(), search, hostStatusQuery(admStatus))
 		}
 
 		function loadMoreSelectorHosts() {
 			return hostsResource.loadMore(getClusterUrls())
 		}
 
-		function resolveAllSelectorHostIds(search = ''): Promise<string[]> {
-			return hostsResource.resolveAllIds(getClusterUrls(), search)
+		function resolveAllSelectorHostIds(search = '', admStatus?: number): Promise<string[]> {
+			return hostsResource.resolveAllIds(getClusterUrls(), search, hostStatusQuery(admStatus))
 		}
 
 		async function openHostSelectorModal() {
 			selectorError.value = null
 			hostSelectorModalOpen.value = true
-			if (loadingResources.hosts && hostsSearchQuery.value === '') return
+			if (
+				loadingResources.hosts &&
+				hostsSearchQuery.value === '' &&
+				hostsStatusFilter.value === undefined
+			) {
+				return
+			}
 			await searchSelectorHosts('')
 		}
 
@@ -2544,6 +2591,7 @@ export const usePipelineBuildStore = defineStore(
 			availableHosts,
 			availableHostsTotal,
 			hostsSearchQuery,
+			hostsStatusFilter,
 			availableSinks,
 			availableSinksTotal,
 			sinksSearchQuery,
@@ -2558,6 +2606,7 @@ export const usePipelineBuildStore = defineStore(
 			subsetConfirmation,
 			openHostSelectorModal,
 			closeHostSelectorModal,
+			ensurePipelineHostsLoaded,
 			searchSelectorHosts,
 			loadMoreSelectorHosts,
 			resolveAllSelectorHostIds,
