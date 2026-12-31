@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts" generic="T">
-import { computed, watch } from 'vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
 import { useVirtualList } from '@vueuse/core'
 
 const FALLBACK_ROW_COUNT = 20
@@ -18,7 +18,11 @@ const props = defineProps<{
 	resetKey?: string
 }>()
 
-const emit = defineEmits<{ (e: 'nearEnd'): void }>()
+const emit = defineEmits<{
+	(e: 'nearEnd'): void
+	/** The items that are rendered now, and none once the list is gone. */
+	(e: 'visible', items: T[]): void
+}>()
 
 const { list, containerProps, wrapperProps, scrollTo } = useVirtualList(
 	computed(() => props.items),
@@ -36,6 +40,17 @@ watch(
 	() => props.resetKey,
 	() => scrollTo(0)
 )
+
+watch(
+	rows,
+	(value) =>
+		emit(
+			'visible',
+			value.map(({ data }) => data)
+		),
+	{ immediate: true }
+)
+onBeforeUnmount(() => emit('visible', []))
 
 function onScroll(event: Event) {
 	containerProps.onScroll()

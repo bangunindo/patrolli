@@ -63,6 +63,13 @@ export function getProcessorModuleBadgeClass(moduleName: string, withBorder: boo
 		: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
 }
 
+export interface HostSelectorFilters {
+	adm_status?: number
+	/** A JSON object. A host must have all of these labels. */
+	labels?: string
+	template_ids?: string[]
+}
+
 export interface ISourceNodeData {
 	id?: string
 	node_id?: string
@@ -248,9 +255,7 @@ export const usePipelineBuildStore = defineStore(
 		const availableHosts = hostsResource.items
 		const availableHostsTotal = hostsResource.total
 		const hostsSearchQuery = hostsResource.searchQuery
-		const hostsStatusFilter = computed<number | undefined>(
-			() => hostsResource.filters.value.adm_status
-		)
+		const hostsFilters = computed<HostSelectorFilters>(() => hostsResource.filters.value)
 
 		const availableSinks = sinksResource.items
 		const availableSinksTotal = sinksResource.total
@@ -2002,20 +2007,19 @@ export const usePipelineBuildStore = defineStore(
 			return load
 		}
 
-		function hostStatusQuery(admStatus?: number) {
-			return admStatus === undefined ? {} : { adm_status: admStatus }
-		}
-
-		function searchSelectorHosts(search = '', admStatus?: number) {
-			return hostsResource.fetchFirst(getClusterUrls(), search, hostStatusQuery(admStatus))
+		function searchSelectorHosts(search = '', filters: HostSelectorFilters = {}) {
+			return hostsResource.fetchFirst(getClusterUrls(), search, filters)
 		}
 
 		function loadMoreSelectorHosts() {
 			return hostsResource.loadMore(getClusterUrls())
 		}
 
-		function resolveAllSelectorHostIds(search = '', admStatus?: number): Promise<string[]> {
-			return hostsResource.resolveAllIds(getClusterUrls(), search, hostStatusQuery(admStatus))
+		function resolveAllSelectorHostIds(
+			search = '',
+			filters: HostSelectorFilters = {}
+		): Promise<string[]> {
+			return hostsResource.resolveAllIds(getClusterUrls(), search, filters)
 		}
 
 		async function openHostSelectorModal() {
@@ -2024,7 +2028,7 @@ export const usePipelineBuildStore = defineStore(
 			if (
 				loadingResources.hosts &&
 				hostsSearchQuery.value === '' &&
-				hostsStatusFilter.value === undefined
+				Object.keys(hostsFilters.value).length === 0
 			) {
 				return
 			}
@@ -2434,9 +2438,8 @@ export const usePipelineBuildStore = defineStore(
 			if (addedIds.length === 0 && droppedIds.length === 0) {
 				subsetConfirmation.value.isOpen = false
 				selectorError.value = null
-				if (kind === 'hosts') {
-					hostSelectorModalOpen.value = false
-				} else {
+				// The host list stays open, so that more hosts can be changed.
+				if (kind === 'sinks') {
 					sinkSelectorModalOpen.value = false
 				}
 				return true
@@ -2501,9 +2504,8 @@ export const usePipelineBuildStore = defineStore(
 				if (!isCurrent()) return false
 
 				subsetConfirmation.value.isOpen = false
-				if (kind === 'hosts') {
-					hostSelectorModalOpen.value = false
-				} else {
+				// The host list stays open, so that more hosts can be changed.
+				if (kind === 'sinks') {
 					sinkSelectorModalOpen.value = false
 				}
 				return true
@@ -2591,7 +2593,7 @@ export const usePipelineBuildStore = defineStore(
 			availableHosts,
 			availableHostsTotal,
 			hostsSearchQuery,
-			hostsStatusFilter,
+			hostsFilters,
 			availableSinks,
 			availableSinksTotal,
 			sinksSearchQuery,

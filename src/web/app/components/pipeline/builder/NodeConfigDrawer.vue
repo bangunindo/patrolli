@@ -211,7 +211,7 @@ function handleDeleteNode() {
 				</div>
 			</div>
 
-			<div v-if="currentNode?.type === 'source'" class="flex-1 flex flex-col gap-4">
+			<div v-if="currentNode?.type === 'source'" class="flex-1 min-h-0 flex flex-col gap-4">
 				<UiSeparator />
 
 				<div class="flex items-center gap-1.5">
