@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::handlers::pipelines::{
     PIPELINE_COLUMNS, PipelineDetail, fmt_ids, load_detail, missing_ids, now, row_to_pipeline,
 };
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Extension, Json, extract::State, http::StatusCode};
+use axum::{Extension, extract::State, http::StatusCode};
 use patrolli::authz::Actor;
 use patrolli::db::schema::{
     AdmStatus, Hosts, PipelineCanvases, PipelineHosts, PipelineSinks, Pipelines, Sinks,
@@ -52,6 +53,9 @@ pub struct CreatePipelineRequest {
         (status = 400, description = "Validation error", body = ResponseError),
         (status = 401, description = "Authentication required", body = ResponseError),
         (status = 403, description = "Pipeline creation not permitted", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "pipelines",
@@ -62,7 +66,7 @@ pub struct CreatePipelineRequest {
 pub async fn create_pipeline(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Json(payload): Json<CreatePipelineRequest>,
+    ApiJson(payload): ApiJson<CreatePipelineRequest>,
 ) -> Result<ResponseData<PipelineDetail>, ResponseError> {
     // validate request
     if payload.name.trim().is_empty() {

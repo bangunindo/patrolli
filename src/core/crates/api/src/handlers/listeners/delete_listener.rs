@@ -5,10 +5,11 @@
 use super::validation::ensure_listener_unused;
 use crate::authorization::require;
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{Items, Listeners};
@@ -28,6 +29,7 @@ type DeleteListenerResponse = ();
     ),
     responses(
         (status = 204, description = "Listener deleted", body = ResponseData<DeleteListenerResponse>),
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Listener not found", body = ResponseError),
@@ -42,7 +44,7 @@ type DeleteListenerResponse = ();
 pub async fn delete_listener(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(listener_id): Path<Uuid>,
+    ApiPath(listener_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<DeleteListenerResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 

@@ -4,13 +4,11 @@
 
 use super::validation::ensure_listener_unused;
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{
-    Json,
-    extract::{Path, State},
-};
 use chrono::{DateTime, Utc};
 use patrolli::config::Batch;
 use patrolli::config::listener::{Config, Listener, ListenerKind};
@@ -92,10 +90,14 @@ pub struct UpdateListenerResponse {
     request_body = UpdateListenerRequest,
     responses(
         (status = 200, description = "Listener updated", body = ResponseData<UpdateListenerResponse>),
+        (status = 400, description = "Invalid path parameters or JSON syntax", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Listener not found", body = ResponseError),
         (status = 409, description = "Listener is used by a lookup table and must remain BGP", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "listeners",
@@ -105,8 +107,8 @@ pub struct UpdateListenerResponse {
 )]
 pub async fn update_listener(
     State(state): State<Arc<AppState>>,
-    Path(listener_id): Path<Uuid>,
-    Json(mut payload): Json<UpdateListenerRequest>,
+    ApiPath(listener_id): ApiPath<Uuid>,
+    ApiJson(mut payload): ApiJson<UpdateListenerRequest>,
 ) -> Result<ResponseData<UpdateListenerResponse>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

@@ -3,12 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli::db::schema::Items;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -25,6 +23,7 @@ type DeleteItemResponse = ();
 		("item_id" = Uuid, Path, description = "Item UUID")
 	),
     responses(
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 204, description = "Item deleted", body = ResponseData<DeleteItemResponse>),
@@ -38,7 +37,7 @@ type DeleteItemResponse = ();
 )]
 pub async fn delete_item(
     State(state): State<Arc<AppState>>,
-    Path(item_id): Path<Uuid>,
+    ApiPath(item_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<()>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 

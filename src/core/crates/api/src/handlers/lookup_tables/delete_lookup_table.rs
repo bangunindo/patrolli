@@ -3,15 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::types::not_found;
+use crate::extract::ApiPath;
 use crate::{
     error::ApiResultExt,
     response::{ResponseData, ResponseError},
     state::AppState,
 };
-use axum::{
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli::db::schema::LookupTables;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -22,6 +20,7 @@ use uuid::Uuid;
 #[utoipa::path(delete, path = "/lookup-tables/{lookup_table_id}",
     params(("lookup_table_id" = Uuid, Path, description = "Lookup table UUID")),
     responses((status = 204, description = "Lookup table deleted"),
+              (status = 400, description = "Invalid path parameters", body = ResponseError),
               (status = 401, description = "Unauthenticated", body = ResponseError),
               (status = 403, description = "Permission denied", body = ResponseError),
               (status = 404, description = "Lookup table not found", body = ResponseError),
@@ -29,7 +28,7 @@ use uuid::Uuid;
     tag = "lookup_tables", security(("bearerAuth" = [])))]
 pub async fn delete_lookup_table(
     State(state): State<Arc<AppState>>,
-    Path(id): Path<Uuid>,
+    ApiPath(id): ApiPath<Uuid>,
 ) -> Result<ResponseData<()>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
     let (sql, values) = DbQuery::delete()

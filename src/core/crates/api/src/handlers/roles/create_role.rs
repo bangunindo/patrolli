@@ -3,17 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::handlers::roles::{
-    RoleLevel, RoleWriteResponse, body, forbidden, insert_grants, lock_role_write, name, saved,
+    RoleLevel, RoleWriteResponse, forbidden, insert_grants, lock_role_write, name, saved,
 };
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
-use axum::{
-    Extension, Json,
-    extract::{State, rejection::JsonRejection},
-};
+use axum::{Extension, extract::State};
 use patrolli::authz::{Action, Grant, RoleDefinition};
 use patrolli::db::schema::Roles;
 use sea_query::{PostgresQueryBuilder, Query as DbQuery};
@@ -48,6 +46,7 @@ pub struct CreateRoleRequest {
         (status = 409, description = "Duplicate name", body = ResponseError),
         (status = 413, description = "Request too large", body = ResponseError),
         (status = 415, description = "Expected JSON", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "roles",
@@ -58,9 +57,8 @@ pub struct CreateRoleRequest {
 pub async fn create_role(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<VerifiedSession>,
-    payload: Result<Json<CreateRoleRequest>, JsonRejection>,
+    ApiJson(request): ApiJson<CreateRoleRequest>,
 ) -> Result<ResponseData<RoleWriteResponse>, ResponseError> {
-    let request = body(payload)?;
     let name = name(&request.name)?;
 
     let mut client = state.db_pool.get().await.ctx("get database connection")?;

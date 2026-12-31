@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::pipelines::{authorize_pipeline_actions, lock_pipeline_recipients};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::{Path, State};
+use axum::Extension;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{Extension, Json};
 use patrolli::authz::{Action, Actor, PipelineRole};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -91,7 +92,9 @@ fn missing_result(rows: &[Row], requested: &[Uuid]) -> Result<Option<Uuid>, Resp
         (status = 403, description = "One or more changes are not permitted", body = ResponseError),
         (status = 404, description = "Pipeline, recipient, or invitation not found", body = ResponseError),
         (status = 409, description = "An add targets the pipeline owner or an existing invitation", body = ResponseError),
-        (status = 422, description = "Invalid invitation request"),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "Invalid invitation request", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "pipelines",
@@ -100,8 +103,8 @@ fn missing_result(rows: &[Row], requested: &[Uuid]) -> Result<Option<Uuid>, Resp
 pub async fn patch_pipeline_invitations(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(pipeline_id): Path<Uuid>,
-    Json(payload): Json<PatchPipelineInvitationsRequest>,
+    ApiPath(pipeline_id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<PatchPipelineInvitationsRequest>,
 ) -> Result<ResponseData<()>, ResponseError> {
     let user_ids = payload.user_ids()?;
     let mut actions = Vec::with_capacity(2);

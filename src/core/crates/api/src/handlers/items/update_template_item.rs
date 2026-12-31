@@ -7,14 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::ApiResultExt;
+use crate::extract::{ApiJson, ApiPath};
 use crate::handlers::items::item_kind_unchanged;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use patrolli::config::item::{Config, Item, Retry, Schedule};
 use patrolli::db::schema::{AdmStatus, Items, default_adm_status};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -128,6 +125,9 @@ impl UpdateTemplateItemRequest {
         (status = 200, description = "Item updated", body = ResponseData<UpdateTemplateItemRequest>),
         (status = 400, description = "Item is not a template item", body = ResponseError),
         (status = 404, description = "Item not found", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
 	tag = "items",
@@ -137,8 +137,8 @@ impl UpdateTemplateItemRequest {
 )]
 pub async fn update_template_item(
     State(state): State<Arc<AppState>>,
-    Path(item_id): Path<Uuid>,
-    Json(mut payload): Json<UpdateTemplateItemRequest>,
+    ApiPath(item_id): ApiPath<Uuid>,
+    ApiJson(mut payload): ApiJson<UpdateTemplateItemRequest>,
 ) -> Result<ResponseData<UpdateTemplateItemRequest>, ResponseError> {
     payload.validate().bad_request("Validation error")?;
 

@@ -4,11 +4,11 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::extract::ApiMultiQuery;
 use crate::handlers::list_filters::LabelFilter;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{extract::State, http::StatusCode};
-use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
 use patrolli::config::item::{ItemKind, Retry};
 use patrolli::db::models::serialize_utc_as_local;
@@ -273,6 +273,7 @@ pub(super) async fn fetch_rows(
 	path = "/items",
 	params(ListItemParams),
 	responses(
+        (status = 400, description = "Invalid query parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
 		(status = 200, description = "List of items", body = ResponseData<ListItemResponse>),
@@ -285,7 +286,7 @@ pub(super) async fn fetch_rows(
 )]
 pub async fn list_items(
     State(state): State<Arc<AppState>>,
-    ApiQuery(params): ApiQuery<ListItemParams>,
+    ApiMultiQuery(params): ApiMultiQuery<ListItemParams>,
 ) -> Result<ResponseData<ListItemResponse>, ResponseError> {
     let (item_rows, total) = list_from_database(&state, params).await?;
 

@@ -4,6 +4,7 @@
 
 use crate::authorization::require;
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::handlers::users::{
     AccountWriteLock, account_write_authorization, lock_account_write, not_found,
     protect_last_enabled_superadmin, read_user,
@@ -11,11 +12,7 @@ use crate::handlers::users::{
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    Extension,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{Extension, extract::State, http::StatusCode};
 use patrolli::authz::{Action, Resource};
 use patrolli::db::schema::Users;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
@@ -34,6 +31,7 @@ type DeleteUserResponse = ();
     ),
     responses(
         (status = 204, description = "User deleted", body = ResponseData<DeleteUserResponse>),
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 403, description = "Forbidden", body = ResponseError),
         (status = 404, description = "User not found", body = ResponseError),
         (status = 409, description = "Cannot delete the last enabled Superadmin with a local password", body = ResponseError),
@@ -47,7 +45,7 @@ type DeleteUserResponse = ();
 pub async fn delete_user(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<VerifiedSession>,
-    Path(user_id): Path<Uuid>,
+    ApiPath(user_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<DeleteUserResponse>, ResponseError> {
     // delete user, its refresh tokens go with it
     let (sql, values) = DbQuery::delete()

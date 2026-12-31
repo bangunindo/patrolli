@@ -3,12 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use patrolli::config::item::{ItemKind, Retry};
 use patrolli::db::models::serialize_utc_as_local;
@@ -126,6 +124,7 @@ impl TryFrom<&tokio_postgres::Row> for ItemSchema {
 		("item_id" = Uuid, Path, description = "Item UUID")
 	),
     responses(
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 200, description = "Item found", body = ResponseData<ItemSchema>),
@@ -139,7 +138,7 @@ impl TryFrom<&tokio_postgres::Row> for ItemSchema {
 )]
 pub async fn get_item(
     State(state): State<Arc<AppState>>,
-    Path(item_id): Path<Uuid>,
+    ApiPath(item_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<ItemSchema>, ResponseError> {
     let columns = vec![
         ItemColumn::ItemId,

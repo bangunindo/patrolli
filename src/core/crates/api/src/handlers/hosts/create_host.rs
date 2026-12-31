@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{AdmStatus, HostTemplates, Hosts, default_adm_status};
@@ -60,6 +61,9 @@ pub enum Monitoring {
         (status = 400, description = "Invalid input", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "hosts",
@@ -69,7 +73,7 @@ pub enum Monitoring {
 )]
 pub async fn create_host(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<CreateHostRequest>,
+    ApiJson(payload): ApiJson<CreateHostRequest>,
 ) -> Result<ResponseData<CreateHostResponse>, ResponseError> {
     if payload.name.trim().is_empty() {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)

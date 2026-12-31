@@ -4,11 +4,11 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::extract::ApiMultiQuery;
 use crate::handlers::list_filters::LabelFilter;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{extract::State, http::StatusCode};
-use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{
@@ -116,6 +116,7 @@ pub struct ListHostResponse {
     params(ListHostParams),
     responses(
         (status = 200, description = "List of hosts", body = ListHostResponse),
+        (status = 400, description = "Invalid query parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -127,7 +128,7 @@ pub struct ListHostResponse {
 )]
 pub async fn list_hosts(
     State(state): State<Arc<AppState>>,
-    ApiQuery(params): ApiQuery<ListHostParams>,
+    ApiMultiQuery(params): ApiMultiQuery<ListHostParams>,
 ) -> Result<ResponseData<ListHostResponse>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
 

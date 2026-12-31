@@ -5,6 +5,7 @@
 mod api_router;
 mod authorization;
 mod error;
+mod extract;
 mod handlers;
 pub mod jwt;
 mod response;

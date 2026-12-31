@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
+use axum::extract::State;
 use axum::http::StatusCode;
-use axum::{Json, extract::State};
 use chrono::{DateTime, Utc};
 use patrolli::config::endpoint::{Config, Endpoint, EndpointKind};
 use patrolli::config::sensitive::{Masked, SensitiveFields};
@@ -75,6 +76,9 @@ pub struct CreateEndpointResponse {
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Host not found", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "endpoints",
@@ -84,7 +88,7 @@ pub struct CreateEndpointResponse {
 )]
 pub async fn create_endpoint(
     State(state): State<Arc<AppState>>,
-    Json(mut payload): Json<CreateEndpointRequest>,
+    ApiJson(mut payload): ApiJson<CreateEndpointRequest>,
 ) -> Result<ResponseData<CreateEndpointResponse>, ResponseError> {
     // check secrets
     payload.config.check_new().bad_request("Validation error")?;

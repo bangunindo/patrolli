@@ -677,7 +677,7 @@ async fn role_level_accepts_only_the_two_public_strings() {
     let mut create = json!({"name":"Invalid", "permissions":[]});
     expect(
         h.request(POST, ROLES, &sa).json(&create),
-        StatusCode::BAD_REQUEST,
+        StatusCode::UNPROCESSABLE_ENTITY,
     )
     .await;
     for level in [
@@ -691,12 +691,12 @@ async fn role_level_accepts_only_the_two_public_strings() {
         create["level"] = level.clone();
         expect(
             h.request(POST, ROLES, &sa).json(&create),
-            StatusCode::BAD_REQUEST,
+            StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
         expect(
             h.request(PATCH, &path, &sa).json(&json!({"level":level})),
-            StatusCode::BAD_REQUEST,
+            StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
     }
@@ -704,7 +704,7 @@ async fn role_level_accepts_only_the_two_public_strings() {
     create["administration_level_id"] = json!(uuid::Uuid::now_v7());
     expect(
         h.request(POST, ROLES, &sa).json(&create),
-        StatusCode::BAD_REQUEST,
+        StatusCode::UNPROCESSABLE_ENTITY,
     )
     .await;
     assert_eq!(
@@ -780,17 +780,25 @@ async fn invalid_edits_are_atomic_and_admin_creation_is_bounded() {
     for bad in [
         json!({}),
         json!({"name":" "}),
+        json!({"name":"Bad","permissions":[grant,grant]}),
+        json!({"permissions":[{"action":"roles:view","scope":{"kind":"self"}}]}),
+    ] {
+        expect(
+            h.request(PATCH, &path, &sa).json(&bad),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    for bad in [
         json!({"builtin_key":"admin"}),
         json!({"permissions":null}),
-        json!({"name":"Bad","permissions":[grant,grant]}),
         json!({"administration_level_id":uuid::Uuid::now_v7()}),
-        json!({"permissions":[{"action":"roles:view","scope":{"kind":"self"}}]}),
         json!({"permissions":[{"action":"roles:unknown","scope":{"kind":"all"}}]}),
         json!({"permissions":[{"action":"roles:delegate","scope":{"kind":"all"}}]}),
     ] {
         expect(
             h.request(PATCH, &path, &sa).json(&bad),
-            StatusCode::BAD_REQUEST,
+            StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
     }

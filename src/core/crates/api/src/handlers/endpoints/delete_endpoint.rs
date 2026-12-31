@@ -4,13 +4,11 @@
 
 use crate::authorization::require;
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
-use axum::{
-    Extension,
-    extract::{Path, State},
-};
+use axum::{Extension, extract::State};
 use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::schema::{HostEndpoints, Items};
 use sea_query::{Expr, ExprTrait, LockType, PostgresQueryBuilder, Query as DbQuery};
@@ -29,6 +27,7 @@ type DeleteEndpointResponse = ();
     ),
     responses(
         (status = 204, description = "Endpoint deleted", body = ResponseData<DeleteEndpointResponse>),
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Endpoint not found", body = ResponseError),
@@ -42,7 +41,7 @@ type DeleteEndpointResponse = ();
 pub async fn delete_endpoint(
     State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Path(endpoint_id): Path<Uuid>,
+    ApiPath(endpoint_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<DeleteEndpointResponse>, ResponseError> {
     let mut client = state.db_pool.get().await.ctx("get database connection")?;
 

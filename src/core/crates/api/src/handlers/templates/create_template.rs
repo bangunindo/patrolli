@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{extract::State, http::StatusCode};
 use patrolli::db::schema::{HostTemplates, Templates};
 use sea_query::{PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -33,9 +34,13 @@ pub struct CreateTemplateResponse {
     path = "/templates",
     request_body = CreateTemplateRequest,
     responses(
+        (status = 400, description = "Invalid JSON syntax", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 201, description = "Template created", body = ResponseData<CreateTemplateResponse>),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "templates",
@@ -45,7 +50,7 @@ pub struct CreateTemplateResponse {
 )]
 pub async fn create_template(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<CreateTemplateRequest>,
+    ApiJson(payload): ApiJson<CreateTemplateRequest>,
 ) -> Result<ResponseData<CreateTemplateResponse>, ResponseError> {
     if payload.name.trim().is_empty() {
         return Err(ResponseError::from_status(StatusCode::BAD_REQUEST)

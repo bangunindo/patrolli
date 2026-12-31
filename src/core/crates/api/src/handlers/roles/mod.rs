@@ -24,10 +24,6 @@ use crate::handlers::users::{
 };
 use crate::jwt::VerifiedSession;
 use crate::response::ResponseError;
-use axum::extract::{
-    Json, Path,
-    rejection::{JsonRejection, PathRejection},
-};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use patrolli::authz::{Action, Actor, BuiltinRole, Grant, Resource, Role};
@@ -136,11 +132,6 @@ pub struct RoleWriteResponse {
     pub last_updated: DateTime<Utc>,
 }
 
-fn role_id(path: Result<Path<Uuid>, PathRejection>) -> Result<Uuid, ResponseError> {
-    path.map(|Path(id)| id)
-        .map_err(|_| invalid("Invalid role ID"))
-}
-
 fn invalid(title: &'static str) -> ResponseError {
     ResponseError::from_status(StatusCode::BAD_REQUEST).with_title(title)
 }
@@ -218,20 +209,6 @@ fn summary(row: &Row) -> Result<RoleSummary, ResponseError> {
         users_count: row.get("users_count"),
         capabilities: None,
     })
-}
-
-fn body<T>(payload: Result<Json<T>, JsonRejection>) -> Result<T, ResponseError> {
-    payload
-        .map(|Json(value)| value)
-        .map_err(|err| match err.status() {
-            StatusCode::UNSUPPORTED_MEDIA_TYPE => {
-                ResponseError::from_status(err.status()).with_title("Expected application/json")
-            }
-            StatusCode::PAYLOAD_TOO_LARGE => {
-                ResponseError::from_status(err.status()).with_title("Role request too large")
-            }
-            _ => invalid("Invalid role request"),
-        })
 }
 
 fn name(value: &str) -> Result<&str, ResponseError> {

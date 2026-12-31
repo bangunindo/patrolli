@@ -4,6 +4,7 @@
 
 use crate::authorization::require;
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::handlers::auth::TokenResponse;
 use crate::handlers::users::{
     AccountWriteLock, account_write_authorization, hash_password, lock_account_write,
@@ -12,7 +13,7 @@ use crate::handlers::users::{
 use crate::jwt::{VerifiedSession, issue_pair};
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Extension, Json, extract::State, http::StatusCode};
+use axum::{Extension, extract::State, http::StatusCode};
 use chrono::Utc;
 use patrolli::authz::{Action, Actor, Resource, UserTarget};
 use patrolli::db::schema::{RefreshTokens, Users};
@@ -46,6 +47,9 @@ pub struct ChangePasswordRequest {
 		(status = 400, description = "Invalid input", body = ResponseError),
 		(status = 401, description = "Invalid credentials", body = ResponseError),
 		(status = 403, description = "Account has no password or is disabled", body = ResponseError),
+		(status = 413, description = "Request body too large", body = ResponseError),
+		(status = 415, description = "Expected application/json", body = ResponseError),
+		(status = 422, description = "JSON does not match the expected request body", body = ResponseError),
 		(status = 500, description = "Internal server error", body = ResponseError)
 	),
 	tag = "auth",
@@ -56,7 +60,7 @@ pub struct ChangePasswordRequest {
 pub async fn change_password(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<VerifiedSession>,
-    Json(payload): Json<ChangePasswordRequest>,
+    ApiJson(payload): ApiJson<ChangePasswordRequest>,
 ) -> Result<ResponseData<TokenResponse>, ResponseError> {
     let user_id = session.user_id;
 

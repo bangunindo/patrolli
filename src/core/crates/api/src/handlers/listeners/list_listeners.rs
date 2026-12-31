@@ -4,12 +4,12 @@
 
 use crate::OrderByDirection;
 use crate::error::ApiResultExt;
+use crate::extract::ApiMultiQuery;
 use crate::handlers::list_filters::LabelFilter;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum_extra::extract::Query as ApiQuery;
 use chrono::{DateTime, Utc};
 use patrolli::config::Batch;
 use patrolli::config::listener::{Config, ListenerKind};
@@ -104,6 +104,7 @@ pub struct ListListenerResponse {
     params(ListListenerRequest),
     responses(
         (status = 200, description = "List of listeners", body = ResponseData<ListListenerResponse>),
+        (status = 400, description = "Invalid query parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -115,7 +116,7 @@ pub struct ListListenerResponse {
 )]
 pub async fn list_listeners(
     State(state): State<Arc<AppState>>,
-    ApiQuery(params): ApiQuery<ListListenerRequest>,
+    ApiMultiQuery(params): ApiMultiQuery<ListListenerRequest>,
 ) -> Result<ResponseData<ListListenerResponse>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
 

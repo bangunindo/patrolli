@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::handlers::auth::TokenResponse;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{extract::State, http::StatusCode};
 use patrolli::db::schema::{AdmStatus, RefreshTokens, Users};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -31,14 +32,18 @@ pub struct RefreshRequest {
     request_body = RefreshRequest,
     responses(
         (status = 200, description = "Access token refreshed", body = ResponseData<TokenResponse>),
+        (status = 400, description = "Invalid JSON syntax", body = ResponseError),
         (status = 401, description = "Refresh token expired or revoked", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "auth"
 )]
 pub async fn refresh(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<RefreshRequest>,
+    ApiJson(payload): ApiJson<RefreshRequest>,
 ) -> Result<ResponseData<TokenResponse>, ResponseError> {
     let conn = state.db_pool.get().await.ctx("get database connection")?;
 

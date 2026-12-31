@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use patrolli::config::sensitive::Masked;
@@ -49,6 +50,7 @@ pub struct GetSinkResponse {
     ),
     responses(
         (status = 200, description = "Sink found", body = ResponseData<GetSinkResponse>),
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 401, description = "Unauthenticated", body = ResponseError),
         (status = 403, description = "Account disabled or permission denied", body = ResponseError),
         (status = 404, description = "Sink not found", body = ResponseError),
@@ -61,7 +63,7 @@ pub struct GetSinkResponse {
 )]
 pub async fn get_sink(
     State(state): State<Arc<AppState>>,
-    Path(sink_id): Path<Uuid>,
+    ApiPath(sink_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<GetSinkResponse>, ResponseError> {
     let client = state.db_pool.get().await.ctx("get database connection")?;
 

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiPath;
 use crate::handlers::users::update_user::UpdateUserResponse;
 use crate::handlers::users::{
     AccountWriteLock, USER_COLUMNS, account_write_authorization, forbidden, lock_account_write,
@@ -11,11 +12,7 @@ use crate::handlers::users::{
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{
-    Extension,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use axum::{Extension, extract::State, http::StatusCode};
 use chrono::Utc;
 use patrolli::authz::Action;
 use patrolli::db::schema::Users;
@@ -38,6 +35,7 @@ use uuid::Uuid;
     ),
     responses(
         (status = 200, description = "User unlinked", body = ResponseData<UpdateUserResponse>),
+        (status = 400, description = "Invalid path parameters", body = ResponseError),
         (status = 403, description = "Forbidden", body = ResponseError),
         (status = 404, description = "User not found", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
@@ -50,7 +48,7 @@ use uuid::Uuid;
 pub async fn unlink_sso(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<VerifiedSession>,
-    Path(user_id): Path<Uuid>,
+    ApiPath(user_id): ApiPath<Uuid>,
 ) -> Result<ResponseData<UpdateUserResponse>, ResponseError> {
     let (sql, values) = DbQuery::update()
         .table(Users::Table)

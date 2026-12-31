@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::error::ApiResultExt;
+use crate::extract::ApiJson;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{extract::State, http::StatusCode};
 use patrolli::db::schema::RefreshTokens;
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -33,13 +34,17 @@ pub struct LogoutResponse {
     request_body = LogoutRequest,
     responses(
         (status = 200, description = "Logout successful", body = ResponseData<LogoutResponse>),
+        (status = 400, description = "Invalid JSON syntax", body = ResponseError),
+        (status = 413, description = "Request body too large", body = ResponseError),
+        (status = 415, description = "Expected application/json", body = ResponseError),
+        (status = 422, description = "JSON does not match the expected request body", body = ResponseError),
         (status = 500, description = "Internal server error", body = ResponseError)
     ),
     tag = "auth"
 )]
 pub async fn logout(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<LogoutRequest>,
+    ApiJson(payload): ApiJson<LogoutRequest>,
 ) -> Result<ResponseData<LogoutResponse>, ResponseError> {
     let conn = state.db_pool.get().await.ctx("get database connection")?;
 
