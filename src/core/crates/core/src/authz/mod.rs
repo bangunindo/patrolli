@@ -247,8 +247,7 @@ impl Actor {
     }
 
     pub fn can_create_role(&self, proposed: &Role) -> bool {
-        self.can_start_role_creation()
-            && proposed.definition.builtin_key.is_none()
+        proposed.definition.builtin_key.is_none()
             && self.has(Action::RolesCreate, Resource::Role(proposed))
             && self.covers_permissions(proposed)
     }

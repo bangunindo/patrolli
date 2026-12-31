@@ -2,19 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::authorization::load_request_authorization;
 use crate::handlers::roles::{NoParams, forbidden, invalid};
-use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
-use crate::state::AppState;
 use axum::http::StatusCode;
 use axum::{
     Extension,
-    extract::{Query, State, rejection::QueryRejection},
+    extract::{Query, rejection::QueryRejection},
 };
 use patrolli::authz::{Action, Actor, Resource, ScopeKind};
 use serde::Serialize;
-use std::sync::Arc;
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -56,21 +52,11 @@ fn require_catalog_access(actor: &Actor) -> Result<(), ResponseError> {
     )
 )]
 pub async fn role_catalog(
-    State(state): State<Arc<AppState>>,
     Extension(actor): Extension<Actor>,
-    Extension(session): Extension<VerifiedSession>,
     query: Result<Query<NoParams>, QueryRejection>,
 ) -> Result<ResponseData<RoleCatalogResponse>, ResponseError> {
     require_catalog_access(&actor)?;
     query.map_err(|_| invalid("Unexpected query parameters"))?;
-
-    let snapshot = load_request_authorization(
-        &state.db_pool,
-        session.user_id,
-        session.oidc_subject.as_deref(),
-    )
-    .await?;
-    require_catalog_access(snapshot.actor())?;
 
     let mut actions: Vec<_> = Action::ALL
         .iter()
