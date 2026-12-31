@@ -22,6 +22,7 @@ import TemplateItemsFilterSidebar, {
 import ModalDetail from '@/components/configuration/template-items/ModalDetail.vue'
 import ModalForm from '@/components/configuration/template-items/ModalForm.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useEditConfirm } from '@/composables/useEditConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
@@ -33,6 +34,7 @@ import { useRoute } from 'vue-router'
 const route = useRoute()
 const templateItemsStore = useTemplateItemsStore()
 const { confirm } = useConfirm()
+const { confirmEdit } = useEditConfirm('Template Item')
 const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
 const templateItemUrlSync = useUrlFilterSync(
@@ -163,8 +165,17 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 	fetchItems()
 }
 
+let detailCloseTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelDetailCleanup() {
+	if (!detailCloseTimer) return
+	clearTimeout(detailCloseTimer)
+	detailCloseTimer = null
+}
+
 async function toggleModalDetail(item: IItem | null = null) {
 	if (item?.item_id && !showModalDetail.value) {
+		cancelDetailCleanup()
 		showModalDetail.value = true
 		await templateItemsStore.fetchItemById(
 			item.item_id,
@@ -172,10 +183,19 @@ async function toggleModalDetail(item: IItem | null = null) {
 		)
 	} else {
 		showModalDetail.value = false
-		setTimeout(() => {
+		cancelDetailCleanup()
+		detailCloseTimer = setTimeout(() => {
+			detailCloseTimer = null
 			templateItemsStore.currentItem = null
 		}, 300)
 	}
+}
+
+async function onEditFromDetail(item: IItem) {
+	if (!(await confirmEdit(item.name || item.resolved_name))) return
+	cancelDetailCleanup()
+	showModalDetail.value = false
+	templateItemsStore.toggleItemsModalForm(true, FormMode.UPDATE, item)
 }
 
 function toggleModalDelete(item: IItem | null = null) {
@@ -403,6 +423,8 @@ templateItemsStore.$onAction((context) => {
 					:selected="selectedItems"
 					:selection-key="getItemKey"
 					use-selection
+					row-clickable
+					@row-click="toggleModalDetail"
 					:sort-key="
 						templateItemsStore.filter.order_by === 'name' ? 'resolved_name' : null
 					"
@@ -529,7 +551,9 @@ templateItemsStore.$onAction((context) => {
 		v-if="showModalDetail"
 		:show-modal="showModalDetail"
 		:item="templateItemsStore.currentItem ?? null"
+		show-edit
 		@dismiss="toggleModalDetail(null)"
+		@edit="onEditFromDetail"
 	/>
 
 	<AppModalBulkStatus

@@ -164,8 +164,10 @@ const isIndeterminate = computed(() => {
 					v-for="(item, i) in showdata"
 					:key="i"
 					:class="[
-						'transition-colors hover:bg-muted/50',
-						isSelected(item) ? 'bg-primary/5 dark:bg-primary/10' : ''
+						'transition-colors',
+						isSelected(item)
+							? 'is-selected bg-sky-100/50 hover:bg-sky-100/60 dark:bg-sky-900/40 dark:hover:bg-sky-900/60'
+							: 'hover:bg-sky-100/40 dark:hover:bg-sky-950/40'
 					]"
 				>
 					<td v-for="header in headers" :key="header.key" class="p-3 px-4 align-middle">

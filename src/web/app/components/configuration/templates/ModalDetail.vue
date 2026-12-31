@@ -11,9 +11,10 @@ import { computed, ref, watch } from 'vue'
 const props = defineProps<{
 	showModal: boolean
 	template: ITemplate | null
+	showEdit?: boolean
 }>()
 
-const emit = defineEmits(['dismiss', 'open-template'])
+const emit = defineEmits(['dismiss', 'edit', 'open-template'])
 
 const isModalShow = ref<boolean>(props.showModal)
 
@@ -123,8 +124,18 @@ const hasLabels = computed(() => {
 				</div>
 			</div>
 
-			<UiDialogFooter class="flex items-center justify-end pt-3 border-t">
+			<UiDialogFooter class="flex flex-row items-center justify-end gap-2 pt-3 border-t">
 				<UiButton variant="outline" size="sm" @click="emit('dismiss')"> Close </UiButton>
+				<UiButton
+					v-if="showEdit"
+					size="sm"
+					class="gap-1.5"
+					:disabled="!template"
+					@click="emit('edit', template)"
+				>
+					<UiIcon name="pencil-outline" size="16px" />
+					<span>Edit</span>
+				</UiButton>
 			</UiDialogFooter>
 		</UiDialogContent>
 	</UiDialog>

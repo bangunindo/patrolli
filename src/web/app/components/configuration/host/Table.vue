@@ -9,6 +9,7 @@ import appHelper from '@/app/helpers/app.helper'
 import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
 import { useConfirm } from '@/composables/useConfirm'
+import { useEditConfirm } from '@/composables/useEditConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
@@ -34,6 +35,7 @@ import ModalHostForm from '@/components/configuration/host/ModalForm.vue'
 const route = useRoute()
 const hostsStore = useHostsStore()
 const { confirm } = useConfirm()
+const { confirmEdit } = useEditConfirm('Host')
 const getClusterUrls = () => appHelper.getClusterUrls(route.query.cluster as string)
 
 const hostUrlSync = useUrlFilterSync(
@@ -128,7 +130,7 @@ const {
 
 function toggleModalDetail(host: IHost | null = null) {
 	hostsStore.currentHost = host
-	showModalDetail.value = !showModalDetail.value
+	showModalDetail.value = Boolean(host)
 }
 
 const headerTable = [
@@ -175,6 +177,12 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 	hostsStore.filter.order_dir = payload.order ?? undefined
 	syncUrl()
 	hostsStore.fetchHosts(getClusterUrls())
+}
+
+async function onEditFromDetail(host: IHost) {
+	if (!(await confirmEdit(host.name))) return
+	showModalDetail.value = false
+	hostsStore.toggleHostModalForm(true, FormMode.UPDATE, host)
 }
 
 function toggleModalDelete(host: IHost | null = null) {
@@ -472,6 +480,8 @@ async function onBulkTemplatesPartialRefresh(failedHosts?: IHost[]) {
 					:selected="selectedHosts"
 					:selection-key="getHostKey"
 					use-selection
+					row-clickable
+					@row-click="toggleModalDetail"
 					:sort-key="hostsStore.filter.order_by ?? null"
 					:sort-order="hostsStore.filter.order_dir ?? null"
 					@update:selected="onUpdateSelected"
@@ -618,7 +628,9 @@ async function onBulkTemplatesPartialRefresh(failedHosts?: IHost[]) {
 	<ModalDetail
 		:show-modal="showModalDetail"
 		:host="hostsStore.currentHost"
+		show-edit
 		@dismiss="showModalDetail = false"
+		@edit="onEditFromDetail"
 	/>
 
 	<ModalBulkTemplates

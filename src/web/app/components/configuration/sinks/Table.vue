@@ -24,6 +24,7 @@ import SinkFilterSidebar, {
 } from '@/components/configuration/sinks/FilterSidebar.vue'
 
 import { useConfirm } from '@/composables/useConfirm'
+import { useEditConfirm } from '@/composables/useEditConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
@@ -34,6 +35,7 @@ import { watchDebounced } from '@vueuse/core'
 const route = useRoute()
 const sinksStore = useSinksStore()
 const { confirm } = useConfirm()
+const { confirmEdit } = useEditConfirm('Sink')
 
 const sinkUrlSync = useUrlFilterSync(
 	{
@@ -160,6 +162,12 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 	sinksStore.fetchSinks(getClusterUrls())
 }
 
+async function onEditFromDetail(sink: ISink) {
+	if (!(await confirmEdit(sink.name))) return
+	showModalDetail.value = false
+	sinksStore.toggleSinkModalForm(true, FormMode.UPDATE, sink)
+}
+
 function toggleModalDelete(sink: ISink | null = null) {
 	if (!sink) return
 
@@ -187,7 +195,7 @@ function toggleModalDelete(sink: ISink | null = null) {
 
 function toggleModalDetail(sink: ISink | null = null) {
 	sinksStore.currentSink = sink
-	showModalDetail.value = !showModalDetail.value
+	showModalDetail.value = Boolean(sink)
 }
 
 const {
@@ -384,6 +392,8 @@ sinksStore.$onAction((context) => {
 					:selected="selectedSinks"
 					:selection-key="getSinkKey"
 					use-selection
+					row-clickable
+					@row-click="toggleModalDetail"
 					:sort-key="sinksStore.filter.order_by ?? null"
 					:sort-order="sinksStore.filter.order_dir ?? null"
 					@update:selected="onUpdateSelected"
@@ -515,7 +525,9 @@ sinksStore.$onAction((context) => {
 		v-if="showModalDetail"
 		:show-modal="showModalDetail"
 		:sink="sinksStore.currentSink ?? null"
+		show-edit
 		@dismiss="toggleModalDetail(null)"
+		@edit="onEditFromDetail"
 	/>
 
 	<AppModalBulkStatus

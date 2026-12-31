@@ -9,6 +9,7 @@ import appHelper from '@/app/helpers/app.helper'
 import { makeClusterCompositeKey } from '@/app/helpers/cluster.helper'
 import { countActiveSidebarFilters } from '@/app/helpers/filter.helper'
 import { useConfirm } from '@/composables/useConfirm'
+import { useEditConfirm } from '@/composables/useEditConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
@@ -32,6 +33,7 @@ import ModalEndpointForm from '@/components/configuration/endpoint/ModalForm.vue
 const route = useRoute()
 const endpointsStore = useEndpointsStore()
 const { confirm } = useConfirm()
+const { confirmEdit } = useEditConfirm('Endpoint')
 
 const endpointUrlSync = useUrlFilterSync(
 	{
@@ -150,7 +152,13 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 
 function toggleModalDetail(endpoint: IEndpoint | null = null) {
 	endpointsStore.currentEndpoint = endpoint
-	showModalDetail.value = !showModalDetail.value
+	showModalDetail.value = Boolean(endpoint)
+}
+
+async function onEditFromDetail(endpoint: IEndpoint) {
+	if (!(await confirmEdit(endpoint.name))) return
+	showModalDetail.value = false
+	endpointsStore.toggleEndpointModalForm(true, FormMode.UPDATE, endpoint)
 }
 
 function toggleModalDelete(endpoint: IEndpoint | null = null) {
@@ -388,6 +396,8 @@ endpointsStore.$onAction((context) => {
 					:selected="selectedEndpoints"
 					:selection-key="getEndpointKey"
 					use-selection
+					row-clickable
+					@row-click="toggleModalDetail"
 					:sort-key="endpointsStore.filter.order_by ?? null"
 					:sort-order="endpointsStore.filter.order_dir ?? null"
 					@update:selected="onUpdateSelected"
@@ -494,7 +504,9 @@ endpointsStore.$onAction((context) => {
 		v-if="showModalDetail"
 		:show-modal="showModalDetail"
 		:endpoint="endpointsStore.currentEndpoint ?? null"
+		show-edit
 		@dismiss="toggleModalDetail(null)"
+		@edit="onEditFromDetail"
 	/>
 
 	<AppModalBulkStatus

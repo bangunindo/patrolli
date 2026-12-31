@@ -19,6 +19,7 @@ import AppTableLabels from '@/components/app/AppTableLabels.vue'
 import ModalDetail from '@/components/configuration/templates/ModalDetail.vue'
 import ModalTemplateForm from '@/components/configuration/templates/ModalForm.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useEditConfirm } from '@/composables/useEditConfirm'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
 import { FormMode } from '@@/shared/types/app.type'
@@ -29,6 +30,7 @@ const router = useRouter()
 
 const templatesStore = useTemplatesStore()
 const { confirm } = useConfirm()
+const { confirmEdit } = useEditConfirm('Template')
 
 const templateUrlSync = useUrlFilterSync(
 	{
@@ -140,7 +142,7 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 
 function toggleModalDetail(template: ITemplate | null = null) {
 	templatesStore.currentTemplate = template
-	showModalDetail.value = !showModalDetail.value
+	showModalDetail.value = Boolean(template)
 }
 
 async function openTemplateDetail(templateId: string, clusterUrl?: string) {
@@ -151,6 +153,12 @@ async function openTemplateDetail(templateId: string, clusterUrl?: string) {
 		templatesStore.currentTemplate = detail
 		showModalDetail.value = true
 	}
+}
+
+async function onEditFromDetail(template: ITemplate) {
+	if (!(await confirmEdit(template.name))) return
+	showModalDetail.value = false
+	templatesStore.toggleTemplateModalForm(true, FormMode.UPDATE, template)
 }
 
 function toggleModalDelete(template: ITemplate | null = null) {
@@ -297,6 +305,8 @@ templatesStore.$onAction((context) => {
 			:selected="selectedTemplates"
 			:selection-key="getTemplateKey"
 			use-selection
+			row-clickable
+			@row-click="toggleModalDetail"
 			:sort-key="templatesStore.filter.order_by ?? null"
 			:sort-order="templatesStore.filter.order_dir ?? null"
 			@update:selected="onUpdateSelected"
@@ -418,7 +428,9 @@ templatesStore.$onAction((context) => {
 		v-if="showModalDetail"
 		:show-modal="showModalDetail"
 		:template="templatesStore.currentTemplate ?? null"
+		show-edit
 		@dismiss="toggleModalDetail(null)"
+		@edit="onEditFromDetail"
 		@open-template="openTemplateDetail"
 	/>
 </template>

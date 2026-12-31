@@ -36,6 +36,7 @@ import {
 	TooltipTrigger as UiTooltipTrigger
 } from '@/components/ui/tooltip'
 import { useConfirm } from '@/composables/useConfirm'
+import { useEditConfirm } from '@/composables/useEditConfirm'
 import { useFilterSidebar } from '@/composables/useFilterSidebar'
 import { useTableBulkActions } from '@/composables/useTableBulkActions'
 import { useUrlFilterSync } from '@/composables/useUrlFilterSync'
@@ -65,6 +66,7 @@ const route = useRoute()
 const router = useRouter()
 const itemsStore = useItemsStore()
 const { confirm } = useConfirm()
+const { confirmEdit } = useEditConfirm('Item')
 
 interface RowStatsView {
 	snapshot: StatsSnapshot | null
@@ -269,12 +271,15 @@ function onSort(payload: { key?: string | null; order?: 'asc' | 'desc' | null })
 
 let detailCloseTimer: ReturnType<typeof setTimeout> | null = null
 
+function cancelDetailCleanup() {
+	if (!detailCloseTimer) return
+	clearTimeout(detailCloseTimer)
+	detailCloseTimer = null
+}
+
 async function toggleModalDetail(item: IItem | null = null) {
 	if (item?.item_id && !showModalDetail.value) {
-		if (detailCloseTimer) {
-			clearTimeout(detailCloseTimer)
-			detailCloseTimer = null
-		}
+		cancelDetailCleanup()
 		showModalDetail.value = true
 		await itemsStore.fetchItemById(
 			item.item_id,
@@ -291,15 +296,19 @@ async function toggleModalDetail(item: IItem | null = null) {
 }
 
 async function toggleDrawer(item: IItem) {
-	if (detailCloseTimer) {
-		clearTimeout(detailCloseTimer)
-		detailCloseTimer = null
-	}
+	cancelDetailCleanup()
 	await itemsStore.fetchItemById(
 		item.item_id,
 		item.cluster_url ? [item.cluster_url] : getClusterUrls()
 	)
 	emits('toggleDrawer', item)
+}
+
+async function onEditFromDetail(item: IItem) {
+	if (!(await confirmEdit(item.name || item.resolved_name))) return
+	cancelDetailCleanup()
+	showModalDetail.value = false
+	itemsStore.toggleItemsModalForm(true, FormMode.UPDATE, item)
 }
 
 function toggleModalDelete(item: IItem | null = null) {
@@ -671,6 +680,8 @@ itemsStore.$onAction((context) => {
 					:selected="selectedItems"
 					:selection-key="getItemKey"
 					use-selection
+					row-clickable
+					@row-click="toggleModalDetail"
 					:sort-key="itemsStore.filter.order_by ?? null"
 					:sort-order="itemsStore.filter.order_dir ?? null"
 					@update:selected="onUpdateSelected"
@@ -950,7 +961,9 @@ itemsStore.$onAction((context) => {
 		:show-modal="showModalDetail"
 		:item="itemsStore.currentItem ?? null"
 		:prevent-close="itemsStore.executeModalShow"
+		show-edit
 		@dismiss="toggleModalDetail(null)"
+		@edit="onEditFromDetail"
 		@execute="itemsStore.openExecuteModal($event)"
 	/>
 
