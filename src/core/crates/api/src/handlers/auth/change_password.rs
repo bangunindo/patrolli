@@ -14,8 +14,7 @@ use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use chrono::Utc;
-use patrolli::authz::{Action, Resource, UserTarget};
-use patrolli::db::authz::AuthorizationSnapshot;
+use patrolli::authz::{Action, Actor, Resource, UserTarget};
 use patrolli::db::schema::{RefreshTokens, Users};
 use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query as DbQuery};
 use sea_query_postgres::PostgresBinder;
@@ -77,17 +76,7 @@ pub async fn change_password(
 
     let connection: &tokio_postgres::Client = &conn;
     let snapshot = user_authorization(connection, user_id, &[]).await?;
-    let authorize = |snapshot: &AuthorizationSnapshot| {
-        require(
-            snapshot.actor(),
-            Action::UsersChangeOwnPassword,
-            Resource::User(UserTarget {
-                user_id,
-                role: snapshot.actor().role(),
-            }),
-        )
-    };
-    authorize(&snapshot)?;
+    require_change_own_password(snapshot.actor())?;
     let (sql, values) = DbQuery::select()
         .column(Users::PasswordHash)
         .from(Users::Table)
@@ -123,7 +112,7 @@ pub async fn change_password(
     let tx = conn.transaction().await.ctx("start transaction")?;
     lock_account_write(&tx, user_id, user_id, AccountWriteLock::Ordinary).await?;
     let snapshot = account_write_authorization(&tx, &session, &[]).await?;
-    authorize(&snapshot)?;
+    require_change_own_password(snapshot.actor())?;
     let (sql, values) = DbQuery::update()
         .table(Users::Table)
         .value(Users::PasswordHash, new_hash)
@@ -163,6 +152,17 @@ pub async fn change_password(
             access_token,
             refresh_token,
             expires_in,
+        }),
+    )
+}
+
+pub(super) fn require_change_own_password(actor: &Actor) -> Result<(), ResponseError> {
+    require(
+        actor,
+        Action::UsersChangeOwnPassword,
+        Resource::User(UserTarget {
+            user_id: actor.user_id(),
+            role: actor.role(),
         }),
     )
 }

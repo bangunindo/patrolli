@@ -511,7 +511,7 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
         .route(
             MethodFilter::GET,
             "/api/v1/roles/catalog",
-            Permission(RolesView),
+            ResourceScoped,
             roles::role_catalog,
         )
         .route(
@@ -595,6 +595,12 @@ pub fn create_router(state: AppState, cors_config: &Option<CorsConfig>) -> Route
             "/ws/v1/pipelines/{pipeline_id}/canvases/{canvas_id}/nodes/{node_id}/preview",
             Authenticated,
             pipelines::preview_pipeline_node::ws_preview_pipeline_node,
+        )
+        .route(
+            MethodFilter::GET,
+            "/api/v1/auth/capabilities",
+            Authenticated,
+            auth::capabilities,
         )
         .route(
             MethodFilter::POST,

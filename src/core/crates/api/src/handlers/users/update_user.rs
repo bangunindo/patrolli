@@ -7,7 +7,8 @@ use crate::error::ApiResultExt;
 use crate::handlers::users::{
     AccountWriteLock, USER_COLUMNS, User, UserResponse, account_write_authorization,
     deserialize_present, forbidden, hash_password, lock_account_write, not_found,
-    protect_last_enabled_superadmin, read_user, row_to_user, user_authorization, user_responses,
+    protect_last_enabled_superadmin, read_user, row_to_user, user_authorization,
+    user_write_response,
 };
 use crate::jwt::VerifiedSession;
 use crate::response::{ResponseData, ResponseError};
@@ -219,9 +220,7 @@ pub async fn update_user(
             .await
             .ctx("revoke refresh tokens")?;
     }
-    let response = user_responses(&*tx, &snapshot, vec![updated])
-        .await?
-        .remove(0);
+    let response = user_write_response(&*tx, &snapshot, updated).await?;
     tx.commit().await.ctx("commit transaction")?;
     Ok(ResponseData::from_status(StatusCode::OK).with_data(UpdateUserResponse(response)))
 }
@@ -233,11 +232,8 @@ impl UpdateUserRequest {
         target: &User,
     ) -> Result<(), ResponseError> {
         let target = target.target(snapshot)?;
-        let resource = Resource::User(target);
         let actor = snapshot.actor();
-        if (self.display_name.is_some() || self.email.is_some())
-            && !actor.allows(Action::UsersEditSelf, resource)
-            && !actor.allows(Action::UsersEdit, resource)
+        if (self.display_name.is_some() || self.email.is_some()) && !actor.can_edit_profile(target)
         {
             return Err(forbidden());
         }
@@ -251,7 +247,7 @@ impl UpdateUserRequest {
             }
         }
         if self.adm_status.is_some() {
-            require(actor, Action::UsersSetStatus, resource)?;
+            require(actor, Action::UsersSetStatus, Resource::User(target))?;
         }
         Ok(())
     }

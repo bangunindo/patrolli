@@ -10,6 +10,63 @@
     "version": "0.1.0-beta.19"
   },
   "paths": {
+    "/api/v1/auth/capabilities": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get the signed-in account's capabilities in this cluster",
+        "description": "These flags describe which actions to offer. The write endpoints still\ncheck the submitted values and the caller's current permissions.",
+        "operationId": "capabilities",
+        "responses": {
+          "200": {
+            "description": "Current account capabilities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseData_CapabilitiesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account or SSO sign-in disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/change-password": {
       "post": {
         "tags": [
@@ -4602,6 +4659,16 @@
             }
           },
           {
+            "name": "include_capabilities",
+            "in": "query",
+            "description": "Include actions available to the caller on each role.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -4795,6 +4862,7 @@
           "roles"
         ],
         "summary": "List supported actions and permission scopes",
+        "description": "Requires `roles:view` or `roles:create` at any scope.",
         "operationId": "role_catalog",
         "responses": {
           "200": {
@@ -4871,6 +4939,16 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "include_capabilities",
+            "in": "query",
+            "description": "Include actions available to the caller on this role.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],
@@ -6419,6 +6497,16 @@
         "operationId": "list_users",
         "parameters": [
           {
+            "name": "include_capabilities",
+            "in": "query",
+            "description": "Include actions available to the caller on each user.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
             "name": "user_ids",
             "in": "query",
             "required": false,
@@ -6707,6 +6795,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "include_capabilities",
+            "in": "query",
+            "description": "Include actions available to the caller on this user.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -6716,6 +6814,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseData_GetUserResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid user query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseError"
                 }
               }
             }
@@ -7134,6 +7242,17 @@
   },
   "components": {
     "schemas": {
+      "AccountCapabilities": {
+        "type": "object",
+        "required": [
+          "can_change_password"
+        ],
+        "properties": {
+          "can_change_password": {
+            "type": "boolean"
+          }
+        }
+      },
       "Action": {
         "type": "string",
         "enum": [
@@ -8051,6 +8170,25 @@
           "admin",
           "superadmin"
         ]
+      },
+      "CapabilitiesResponse": {
+        "type": "object",
+        "required": [
+          "account",
+          "users",
+          "roles"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountCapabilities"
+          },
+          "roles": {
+            "$ref": "#/components/schemas/RolesCapabilities"
+          },
+          "users": {
+            "$ref": "#/components/schemas/UsersCapabilities"
+          }
+        }
       },
       "Cef": {
         "type": "object",
@@ -9855,7 +9993,19 @@
         }
       },
       "GetUserResponse": {
-        "$ref": "#/components/schemas/UserResponse"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserResponse"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "capabilities": {
+                "$ref": "#/components/schemas/UserCapabilities"
+              }
+            }
+          }
+        ]
       },
       "Grant": {
         "type": "object",
@@ -12413,7 +12563,7 @@
         }
       },
       "ListUserResponseInner": {
-        "$ref": "#/components/schemas/UserResponse"
+        "$ref": "#/components/schemas/GetUserResponse"
       },
       "Listener": {
         "type": "object",
@@ -14422,6 +14572,44 @@
           }
         }
       },
+      "ResponseData_CapabilitiesResponse": {
+        "type": "object",
+        "description": "Successful response",
+        "required": [
+          "status_code",
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "account",
+              "users",
+              "roles"
+            ],
+            "properties": {
+              "account": {
+                "$ref": "#/components/schemas/AccountCapabilities"
+              },
+              "roles": {
+                "$ref": "#/components/schemas/RolesCapabilities"
+              },
+              "users": {
+                "$ref": "#/components/schemas/UsersCapabilities"
+              }
+            }
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "example": 200,
+            "minimum": 0
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
       "ResponseData_CreateEndpointResponse": {
         "type": "object",
         "description": "Successful response",
@@ -15210,7 +15398,19 @@
         ],
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/UserResponse"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UserResponse"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "capabilities": {
+                    "$ref": "#/components/schemas/UserCapabilities"
+                  }
+                }
+              }
+            ]
           },
           "status_code": {
             "type": "integer",
@@ -17293,6 +17493,29 @@
         },
         "additionalProperties": false
       },
+      "RoleCapabilities": {
+        "type": "object",
+        "required": [
+          "can_rename",
+          "can_edit_permissions",
+          "can_change_level",
+          "can_delete"
+        ],
+        "properties": {
+          "can_change_level": {
+            "type": "boolean"
+          },
+          "can_delete": {
+            "type": "boolean"
+          },
+          "can_edit_permissions": {
+            "type": "boolean"
+          },
+          "can_rename": {
+            "type": "boolean"
+          }
+        }
+      },
       "RoleCatalogResponse": {
         "type": "object",
         "required": [
@@ -17341,6 +17564,9 @@
               }
             ]
           },
+          "capabilities": {
+            "$ref": "#/components/schemas/RoleCapabilities"
+          },
           "last_updated": {
             "type": "string",
             "format": "date-time"
@@ -17382,6 +17608,21 @@
           "role_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "RolesCapabilities": {
+        "type": "object",
+        "required": [
+          "can_view",
+          "can_create"
+        ],
+        "properties": {
+          "can_create": {
+            "type": "boolean"
+          },
+          "can_view": {
+            "type": "boolean"
           }
         }
       },
@@ -19233,6 +19474,41 @@
       "UpdateUserResponse": {
         "$ref": "#/components/schemas/UserResponse"
       },
+      "UserCapabilities": {
+        "type": "object",
+        "required": [
+          "can_edit_profile",
+          "can_edit_username",
+          "can_reset_password",
+          "can_change_status",
+          "can_manage_sso",
+          "can_assign_role",
+          "can_delete"
+        ],
+        "properties": {
+          "can_assign_role": {
+            "type": "boolean"
+          },
+          "can_change_status": {
+            "type": "boolean"
+          },
+          "can_delete": {
+            "type": "boolean"
+          },
+          "can_edit_profile": {
+            "type": "boolean"
+          },
+          "can_edit_username": {
+            "type": "boolean"
+          },
+          "can_manage_sso": {
+            "type": "boolean"
+          },
+          "can_reset_password": {
+            "type": "boolean"
+          }
+        }
+      },
       "UserOrderBy": {
         "type": "string",
         "enum": [
@@ -19315,6 +19591,21 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "UsersCapabilities": {
+        "type": "object",
+        "required": [
+          "can_view",
+          "can_create"
+        ],
+        "properties": {
+          "can_create": {
+            "type": "boolean"
+          },
+          "can_view": {
+            "type": "boolean"
           }
         }
       },

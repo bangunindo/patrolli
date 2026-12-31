@@ -4,7 +4,10 @@
 
 use crate::error::ApiResultExt;
 use crate::handlers::list_filters::search_pattern;
-use crate::handlers::roles::{RoleSummary, invalid, read_snapshot, summaries, summary};
+use crate::handlers::roles::{
+    RoleCapabilities, RoleSummary, invalid, read_snapshot, summaries, summary,
+};
+use crate::handlers::users::user_authorization;
 use crate::response::{ResponseData, ResponseError};
 use crate::state::AppState;
 use axum::http::StatusCode;
@@ -36,6 +39,10 @@ pub struct ListRoleRequest {
     /// Case-insensitive substring of the role name.
     pub search: Option<String>,
     pub r#type: Option<RoleType>,
+    /// Include actions available to the caller on each role.
+    #[serde(default)]
+    #[param(default = false)]
+    pub include_capabilities: bool,
     #[param(minimum = 1, maximum = 100, default = 20)]
     pub limit: Option<u64>,
     #[param(minimum = 0, default = 0)]
@@ -99,13 +106,25 @@ pub async fn list_roles(
         .limit(limit)
         .offset(offset as u64)
         .build_postgres(PostgresQueryBuilder);
-    let roles = tx
+    let mut roles = tx
         .query(sql.as_str(), &values.as_params())
         .await
         .ctx("list roles")?
         .iter()
         .map(summary)
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+
+    if page.include_capabilities && !roles.is_empty() {
+        let ids: Vec<_> = roles.iter().map(|role| role.role_id).collect();
+        let snapshot = user_authorization(&*tx, actor.user_id(), &ids).await?;
+        for summary in &mut roles {
+            let role = snapshot
+                .role(summary.role_id)
+                .ok_or_else(|| anyhow::anyhow!("listed role is missing"))
+                .ctx("resolve role capabilities")?;
+            summary.capabilities = Some(RoleCapabilities::new(snapshot.actor(), role));
+        }
+    }
 
     let (sql, values) = total_query.build_postgres(PostgresQueryBuilder);
     let total = tx

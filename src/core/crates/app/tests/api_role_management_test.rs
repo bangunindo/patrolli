@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use setup::api::{Harness, TestUser, send};
 
 const ROLES: &str = "/api/v1/roles";
+const CAPABILITIES: &str = "/api/v1/auth/capabilities";
 const GET: Method = Method::GET;
 const POST: Method = Method::POST;
 const PUT: Method = Method::PUT;
@@ -51,6 +52,131 @@ async fn builtin(h: &Harness, actor: &TestUser, key: &str) -> Value {
 fn assign(h: &Harness, actor: &TestUser, user: &TestUser, role: &Value) -> RequestBuilder {
     h.request(PUT, &format!("/api/v1/users/{}/role", user.user_id), actor)
         .json(&json!({"role_id":role["role_id"]}))
+}
+
+#[tokio::test]
+async fn global_capabilities_follow_account_state_without_a_new_token() {
+    let h = Harness::start().await;
+    expect(
+        h.unauthenticated_request(GET, CAPABILITIES),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+
+    let sa = h.user_with_role("root", "superadmin").await;
+    for (key, manages) in [
+        ("member", false),
+        ("operator", false),
+        ("admin", true),
+        ("superadmin", true),
+    ] {
+        let user = h.user_with_role(key, key).await;
+        let data = expect(h.request(GET, CAPABILITIES, &user), StatusCode::OK).await;
+        assert_eq!(
+            data,
+            json!({
+                "account": {"can_change_password": false},
+                "users": {"can_view": true, "can_create": manages},
+                "roles": {"can_view": manages, "can_create": manages}
+            }),
+            "{key}"
+        );
+        h.set_local_password(&user, "local-password").await;
+        let data = expect(h.request(GET, CAPABILITIES, &user), StatusCode::OK).await;
+        assert_eq!(data["account"]["can_change_password"], true, "{key}");
+    }
+
+    let creator = h.user("creator").await;
+    let role = role_with(
+        &h,
+        &sa,
+        "User creator",
+        json!([{"action":"users:create", "scope":{"kind":"all"}}]),
+    )
+    .await;
+    expect(assign(&h, &sa, &creator, &role), StatusCode::OK).await;
+    let data = expect(h.request(GET, CAPABILITIES, &creator), StatusCode::OK).await;
+    assert_eq!(data["users"], json!({"can_view":false, "can_create":true}));
+    assert_eq!(data["roles"], json!({"can_view":false, "can_create":false}));
+
+    let user = h.user("disabled").await;
+    expect(
+        h.request(PATCH, &format!("/api/v1/users/{}", user.user_id), &sa)
+            .json(&json!({"adm_status": AdmStatus::Disabled as i16})),
+        StatusCode::OK,
+    )
+    .await;
+    expect(h.request(GET, CAPABILITIES, &user), StatusCode::FORBIDDEN).await;
+}
+
+#[tokio::test]
+async fn catalog_accepts_view_or_scoped_creation_without_widening_role_reads() {
+    let h = Harness::start().await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let user = h.user("custom").await;
+    h.set_local_password(&user, "local-password").await;
+    let role = role_with(&h, &sa, "Custom", json!([])).await;
+    expect(assign(&h, &sa, &user, &role), StatusCode::OK).await;
+    let path = format!("{ROLES}/{}", role["role_id"].as_str().unwrap());
+    let catalog = format!("{ROLES}/catalog");
+    let expected_catalog = expect(h.request(GET, &catalog, &sa), StatusCode::OK).await;
+
+    for (view, create) in [(true, false), (true, true), (false, true), (false, false)] {
+        let mut permissions = Vec::new();
+        if view {
+            permissions.push(json!({"action":"roles:view", "scope":{"kind":"all"}}));
+        }
+        if create {
+            permissions
+                .push(json!({"action":"roles:create", "scope":{"kind":"at_or_below_actor"}}));
+        }
+        expect(
+            h.request(PATCH, &path, &sa)
+                .json(&json!({"permissions": permissions})),
+            StatusCode::OK,
+        )
+        .await;
+
+        let data = expect(h.request(GET, CAPABILITIES, &user), StatusCode::OK).await;
+        assert_eq!(
+            data,
+            json!({
+                "account": {"can_change_password": false},
+                "users": {"can_view": false, "can_create": false},
+                "roles": {"can_view": view, "can_create": create}
+            })
+        );
+        if view || create {
+            assert_eq!(
+                expect(h.request(GET, &catalog, &user), StatusCode::OK).await,
+                expected_catalog
+            );
+        } else {
+            expect(h.request(GET, &catalog, &user), StatusCode::FORBIDDEN).await;
+        }
+        for endpoint in [ROLES, &path] {
+            expect(
+                h.request(GET, endpoint, &user),
+                if view {
+                    StatusCode::OK
+                } else {
+                    StatusCode::FORBIDDEN
+                },
+            )
+            .await;
+        }
+        let draft =
+            json!({"name":format!("Draft-{view}-{create}"), "level":"Standard", "permissions":[]});
+        expect(
+            h.request(POST, ROLES, &user).json(&draft),
+            if create {
+                StatusCode::CREATED
+            } else {
+                StatusCode::FORBIDDEN
+            },
+        )
+        .await;
+    }
 }
 
 #[tokio::test]

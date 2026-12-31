@@ -30,7 +30,7 @@ use axum::extract::{
 };
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use patrolli::authz::{Action, Actor, BuiltinRole, Grant, Resource};
+use patrolli::authz::{Action, Actor, BuiltinRole, Grant, Resource, Role};
 use patrolli::db::authz::AuthorizationSnapshot;
 use patrolli::db::models::serialize_utc_as_local;
 use patrolli::db::schema::{AdministrationLevels as Levels, RolePermissions, Roles, Users};
@@ -93,6 +93,26 @@ impl RoleLevel {
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RoleCapabilities {
+    pub can_rename: bool,
+    pub can_edit_permissions: bool,
+    pub can_change_level: bool,
+    pub can_delete: bool,
+}
+
+impl RoleCapabilities {
+    fn new(actor: &Actor, role: &Role) -> Self {
+        let can_edit = actor.can_start_role_edit(role);
+        Self {
+            can_rename: actor.allows(Action::RolesEditMetadata, Resource::Role(role)),
+            can_edit_permissions: can_edit,
+            can_change_level: can_edit && actor.role_edit_scope_includes_another_level(role),
+            can_delete: actor.allows(Action::RolesDelete, Resource::Role(role)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct RoleSummary {
     pub role_id: Uuid,
     pub name: String,
@@ -104,6 +124,9 @@ pub struct RoleSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub users_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub capabilities: Option<RoleCapabilities>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -193,6 +216,7 @@ fn summary(row: &Row) -> Result<RoleSummary, ResponseError> {
         level: row.get::<_, &str>("level").parse().ctx("read role level")?,
         last_updated: row.get("last_updated"),
         users_count: row.get("users_count"),
+        capabilities: None,
     })
 }
 

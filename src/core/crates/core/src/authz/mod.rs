@@ -210,12 +210,12 @@ impl Actor {
             return false;
         };
         match (scope, resource) {
+            (scope, Resource::Role(role)) => scope.matches_level(role.position),
             (ResolvedScope::All, _) => true,
             (ResolvedScope::SelfOnly, Resource::User(target)) => target.user_id == self.user_id,
             (ResolvedScope::Level(bound), Resource::User(target)) => {
                 bound.matches(target.role.position)
             }
-            (ResolvedScope::Level(bound), Resource::Role(role)) => bound.matches(role.position),
             _ => false,
         }
     }
@@ -230,10 +230,20 @@ impl Actor {
             })
     }
 
+    pub fn can_edit_profile(&self, target: UserTarget<'_>) -> bool {
+        let resource = Resource::User(target);
+        self.allows(Action::UsersEditSelf, resource) || self.allows(Action::UsersEdit, resource)
+    }
+
     /// Changing how an account signs in can hand over its authority, so the
     /// caller must cover the target's current grants as well as its level.
     pub fn can_change_sign_in(&self, action: Action, target: UserTarget<'_>) -> bool {
         self.allows(action, Resource::User(target)) && self.covers_permissions(target.role)
+    }
+
+    /// Any creation scope qualifies before the proposed level is known.
+    pub fn can_start_role_creation(&self) -> bool {
+        self.role.grants.contains_key(&Action::RolesCreate)
     }
 
     pub fn can_create_role(&self, proposed: &Role) -> bool {
@@ -242,47 +252,70 @@ impl Actor {
             && self.covers_permissions(proposed)
     }
 
-    /// Permission and level edits affect every assignee, even when removing grants.
-    pub fn can_edit_role(&self, current: &Role, proposed: &Role) -> bool {
-        current.role_id() == proposed.role_id()
-            && current.definition.builtin_key == proposed.definition.builtin_key
-            && current.definition.builtin_key != Some(BuiltinRole::Superadmin)
+    /// Permission and level edits require authority over the current role even for revocations.
+    pub fn can_start_role_edit(&self, current: &Role) -> bool {
+        current.definition.builtin_key != Some(BuiltinRole::Superadmin)
             && self.has(Action::RolesEdit, Resource::Role(current))
-            && self.has(Action::RolesEdit, Resource::Role(proposed))
             && self.covers_permissions(current)
+    }
+
+    pub fn role_edit_scope_includes_another_level(&self, current: &Role) -> bool {
+        self.compatible(current)
+            && self
+                .role
+                .grants
+                .get(&Action::RolesEdit)
+                .is_some_and(|scope| {
+                    self.role.levels.positions().any(|position| {
+                        position != current.position && scope.matches_level(position)
+                    })
+                })
+    }
+
+    pub fn can_edit_role(&self, current: &Role, proposed: &Role) -> bool {
+        self.can_start_role_edit(current)
+            && current.role_id() == proposed.role_id()
+            && current.definition.builtin_key == proposed.definition.builtin_key
+            && self.has(Action::RolesEdit, Resource::Role(proposed))
             && self.covers_permissions(proposed)
     }
 
-    /// Checks both the account's current role and its proposed destination.
-    pub fn can_assign_role(&self, target: UserTarget<'_>, destination: &Role) -> bool {
-        self.assignment_allowed(Some(target), destination)
+    pub fn can_start_role_assignment(&self, target: UserTarget<'_>) -> bool {
+        self.compatible(target.role)
+            && match self.role.grants.get(&Action::UsersAssignRole) {
+                Some(ResolvedScope::All) => true,
+                Some(ResolvedScope::Assignment { target: bound, .. }) => {
+                    bound.matches(target.role.position)
+                }
+                _ => false,
+            }
     }
 
-    pub fn can_create_user(&self, destination: &Role) -> bool {
-        self.has(Action::UsersCreate, Resource::Global)
-            && self.assignment_allowed(None, destination)
-    }
-
-    fn assignment_allowed(&self, target: Option<UserTarget<'_>>, destination: &Role) -> bool {
-        if !self.covers_permissions(destination)
-            || target.is_some_and(|target| !self.compatible(target.role))
-        {
-            return false;
-        }
-        if target.is_none() && destination.definition.builtin_key == Some(BuiltinRole::Member) {
-            return true;
-        }
+    fn assignment_covers_destination(&self, role: &Role) -> bool {
         match self.role.grants.get(&Action::UsersAssignRole) {
             Some(ResolvedScope::All) => true,
-            Some(ResolvedScope::Assignment {
-                target: bound,
-                destination: limit,
-            }) => {
-                target.is_none_or(|target| bound.matches(target.role.position))
-                    && limit.matches(destination.position)
+            Some(ResolvedScope::Assignment { destination, .. }) => {
+                destination.matches(role.position)
             }
             _ => false,
         }
+    }
+
+    pub fn can_assign_role(&self, target: UserTarget<'_>, destination: &Role) -> bool {
+        self.can_start_role_assignment(target)
+            && self.assignment_covers_destination(destination)
+            && self.covers_permissions(destination)
+    }
+
+    pub fn can_start_user_creation(&self) -> bool {
+        self.has(Action::UsersCreate, Resource::Global)
+    }
+
+    pub fn can_create_user(&self, destination: &Role) -> bool {
+        self.can_start_user_creation()
+            && self.covers_permissions(destination)
+            && (destination.definition.builtin_key == Some(BuiltinRole::Member)
+                || self.assignment_covers_destination(destination))
     }
 
     pub fn can_preview_draft(&self, pipeline: PipelineAccess) -> bool {

@@ -5,11 +5,10 @@
 use axum::http::StatusCode;
 use patrolli::authz::{Action, Actor, Resource};
 use patrolli::db::Pool;
-use patrolli::db::authz::{AccountAuthorization, load_authorization};
+use patrolli::db::authz::{AccountAuthorization, AuthorizationSnapshot, load_authorization};
 use uuid::Uuid;
 
 use crate::error::ApiResultExt;
-use crate::jwt::AuthUser;
 use crate::response::ResponseError;
 
 /// A request snapshot, not authority frozen until the handler's transaction commits.
@@ -17,7 +16,7 @@ pub(crate) async fn load_request_authorization(
     pool: &Pool,
     user_id: Uuid,
     oidc_subject: Option<&str>,
-) -> Result<(AuthUser, Actor), ResponseError> {
+) -> Result<Box<AuthorizationSnapshot>, ResponseError> {
     let client = pool.get().await.ctx("get database connection")?;
     // Deadpool's GenericClient does not expose the one-exchange typed query API.
     let connection: &tokio_postgres::Client = &client;
@@ -38,11 +37,7 @@ pub(crate) async fn load_request_authorization(
         snapshot.allow_sso,
         snapshot.oidc_subject.as_deref(),
     )?;
-    let user = AuthUser {
-        user_id,
-        username: snapshot.username.clone(),
-    };
-    Ok((user, snapshot.actor().clone()))
+    Ok(snapshot)
 }
 
 pub(crate) fn require_sso_identity(

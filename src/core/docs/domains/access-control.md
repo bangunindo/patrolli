@@ -18,6 +18,22 @@ Read this before changing authentication, permissions, user management, or pipel
 - The raw processor create and delete routes, direct processor capture WebSocket, and aggregate processor builder route are removed. Use the pipeline canvas APIs and processor-group preview for pipeline resources.
 - [Item-stats WebSockets](../../crates/api/src/handlers/items/subscribe_stats.rs) require `config:view` before upgrade and reload current authority before each nonempty stats fetch. Idle sockets do not query the database. A fetch that already passed authorization may finish after revocation; the next denied or failed check closes the socket. Token expiry ends the session independently, even while idle.
 
+## Global capabilities
+
+`GET /api/v1/auth/capabilities` returns five flags for the authenticated account in this cluster. An enabled account without grants gets all `false`. Local and SSO sessions use the same database snapshot, not permissions stored in a token.
+
+- `account.can_change_password` requires `users:change_own_password` and an existing local password, regardless of how the caller signed in.
+- `users.can_view` and `roles.can_view` follow the corresponding list checks. `users.can_create` and `roles.can_create` check the creation grants independently of viewing. A scoped role creation grant qualifies before a level is chosen.
+- These flags guide the UI. They do not authorize writes. The submitted initial role, proposed level and grants still have to pass the full policy. Refresh on account or cluster changes and after relevant mutations.
+
+## User and role capabilities
+
+Pass `include_capabilities=true` to `GET /api/v1/users`, `/users/{user_id}`, `/roles` or `/roles/{role_id}`. Each list entry or detail object includes `capabilities` with all flags, even when every flag is false. Omit the parameter or pass `false` for the original response. Invalid booleans return 400. Mutation responses do not include flags.
+
+- Users: `can_edit_profile`, `can_edit_username`, `can_reset_password`, `can_change_status`, `can_manage_sso`, `can_assign_role` and `can_delete`. Sign-in changes require coverage of the target's current grants. Assignment checks the target now and the destination on submission.
+- Roles: `can_rename`, `can_edit_permissions`, `can_change_level` and `can_delete`. `can_change_level` requires permission to edit the current role and at least one other level within edit scope. Default Admin can edit a covered Standard role but cannot move it to Protected. Writes recheck the proposed level and grants. A role can have `can_delete: true` and still return 409 if assigned.
+- Evaluate flags in the same read transaction as their records. Load grants for the page in bulk. Flags do not reveal hidden account fields or assignee counts. Writes still enforce current permissions, assignment conflicts and recovery safeguards.
+
 ## User management and recovery
 
 - `users:view` allows basic account reads. `users:view_email` and `users:view_sso` independently control response fields. Member and Operator can read their own email and SSO status; Admin and Superadmin can read those fields on any account. `users:manage_sso` is separate and does not imply read access. Use the shared response projection in the [user handlers](../../crates/api/src/handlers/users/mod.rs).
@@ -42,7 +58,7 @@ Read this before changing authentication, permissions, user management, or pipel
 
 ## Role management
 
-- `GET /api/v1/roles`, `/roles/{role_id}` and `/roles/catalog` require `roles:view`. The catalog lists valid actions and scopes, not what the caller can grant. Member and Operator lack `roles:view` by default but may receive it. Role counts require `users:view` and include disabled accounts.
+- `GET /api/v1/roles` and `/roles/{role_id}` require `roles:view`. `/roles/catalog` accepts either `roles:view` or `roles:create` at any scope. The catalog lists valid actions and scopes, not existing roles or what the caller can grant. Member and Operator lack `roles:view` by default but may receive it. Role counts require `users:view` and include disabled accounts.
 - `GET /api/v1/roles` filters by `search` (role name) and `type` (`builtin` or `custom`). `GET /api/v1/users` searches usernames and display names only with `search`. Repeat `role_ids` to include users with any listed role, for example `?role_ids={uuid1}&role_ids={uuid2}`. Repeat `exclude_role_ids` to omit users with any listed role. Exclusions take precedence and do not check reassignment authority.
 - Both lists match `search` as a case-insensitive literal substring. Filters combine before counting and pagination.
 - Role summaries and details expose `level` as `"Standard"` or `"Protected"`. POST requires it. PATCH preserves it when omitted. The API rejects other values, nulls and `administration_level_id`. Level IDs and ordering stay internal. Resolve the level name in the locked write transaction before checking authority.
@@ -52,8 +68,8 @@ Read this before changing authentication, permissions, user management, or pipel
 - `DELETE /api/v1/roles/{role_id}` requires `roles:delete` at the current level and coverage of current grants. Only unassigned custom roles can be deleted. Reassign all accounts first, including disabled ones. Default Admin can delete eligible Standard roles.
 - [V11](../../crates/core/migrations/V11__admin_role_management.sql) sets builtin Admin's `roles:create`, `roles:edit` and `roles:delete` to `below_actor`, replacing prior settings for these three grants. It leaves other grants and custom roles untouched. A custom role with broader permissions than Admin, such as a copy of the previous Admin role with Protected creation rights, may no longer be assignable by Admin.
 - Builtin Superadmin cannot be edited. An equivalent custom role remains mutable, does not count toward recovery and has no last-holder guard.
-- Use `AccountWriteLock::RoleDefinition` before loading write authority. It locks the users table, caller row, administration levels, roles and grants in account-write order, taking write-compatible locks on definitions from the outset. Commit the parent, timestamp and grant changes together. Per-target capability responses remain deferred.
+- Use `AccountWriteLock::RoleDefinition` before loading write authority. It locks the users table, caller row, administration levels, roles and grants in account-write order, taking write-compatible locks on definitions from the outset. Commit the parent, timestamp and grant changes together.
 
 ## Verification
 
-Update the relevant permission checks, integration tests, and [OpenAPI contract](../../openapi.json) together. Focused tests live in [`authz/tests.rs`](../../crates/core/src/authz/tests.rs) and the app integration suites for [configuration](../../crates/app/tests/api_config_authorization_test.rs), [user authorization](../../crates/app/tests/api_user_authorization_test.rs), [role management](../../crates/app/tests/api_role_management_test.rs), [fresh and upgraded role grants](../../crates/app/tests/role_policy_migration.rs), [Superadmin safety](../../crates/app/tests/api_user_safety_test.rs), and [item stats](../../crates/app/tests/api_item_stats_ws_test.rs).
+Update the relevant permission checks, integration tests, and [OpenAPI contract](../../openapi.json) together. Focused tests live in [`authz/tests.rs`](../../crates/core/src/authz/tests.rs) and the app integration suites for [configuration](../../crates/app/tests/api_config_authorization_test.rs), [user authorization](../../crates/app/tests/api_user_authorization_test.rs), [role management](../../crates/app/tests/api_role_management_test.rs), [resource capabilities](../../crates/app/tests/api_resource_capabilities_test.rs), [fresh and upgraded role grants](../../crates/app/tests/role_policy_migration.rs), [Superadmin safety](../../crates/app/tests/api_user_safety_test.rs), and [item stats](../../crates/app/tests/api_item_stats_ws_test.rs).

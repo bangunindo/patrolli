@@ -15,6 +15,7 @@ pub use assign_user_role::assign_user_role;
 pub use create_user::create_user;
 pub use delete_user::delete_user;
 pub use get_user::get_user;
+use get_user::{GetUserResponse, UserCapabilities};
 pub use get_user_summary::get_user_summary;
 pub use list_users::{UserOrderBy, list_users};
 pub use unlink_sso::unlink_sso;
@@ -216,11 +217,21 @@ pub(crate) async fn account_write_authorization(
     Ok(snapshot)
 }
 
+async fn user_write_response(
+    client: &impl tokio_postgres::GenericClient,
+    snapshot: &AuthorizationSnapshot,
+    user: User,
+) -> Result<UserResponse, ResponseError> {
+    let mut responses = user_responses(client, snapshot, vec![user], false).await?;
+    Ok(responses.remove(0).user)
+}
+
 async fn user_responses(
     client: &impl tokio_postgres::GenericClient,
     snapshot: &AuthorizationSnapshot,
     users: Vec<User>,
-) -> Result<Vec<UserResponse>, ResponseError> {
+    include_capabilities: bool,
+) -> Result<Vec<GetUserResponse>, ResponseError> {
     if users.is_empty() {
         return Ok(Vec::new());
     }
@@ -241,18 +252,11 @@ async fn user_responses(
     users
         .into_iter()
         .map(|user| {
-            let role = snapshot
-                .role(user.role_id)
-                .ok_or_else(|| anyhow::anyhow!("user role is missing"))
-                .ctx("resolve user role")?;
-            let target = Resource::User(UserTarget {
-                user_id: user.user_id,
-                role,
-            });
             let actor = snapshot.actor();
-            let view_email = actor.allows(Action::UsersViewEmail, target);
-            let view_sso = actor.allows(Action::UsersViewSso, target);
-            Ok(UserResponse {
+            let target = user.target(snapshot)?;
+            let view_email = actor.allows(Action::UsersViewEmail, Resource::User(target));
+            let view_sso = actor.allows(Action::UsersViewSso, Resource::User(target));
+            let user = UserResponse {
                 user_id: user.user_id,
                 username: user.username,
                 display_name: user.display_name,
@@ -267,6 +271,10 @@ async fn user_responses(
                 allow_sso: view_sso.then_some(user.allow_sso),
                 sso_linked: view_sso.then_some(user.sso_linked),
                 last_updated: user.last_updated,
+            };
+            Ok(GetUserResponse {
+                user,
+                capabilities: include_capabilities.then(|| UserCapabilities::new(actor, target)),
             })
         })
         .collect()
