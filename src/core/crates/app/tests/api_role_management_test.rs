@@ -140,12 +140,7 @@ async fn reads_follow_grants_and_keep_user_visibility_separate() {
     .await;
     assert_eq!(users["total"], 0);
     let grant = json!({"permissions":[{"action":"roles:view","scope":{"kind":"all"}}]});
-    expect(
-        h.request(PATCH, &path, &admin).json(&grant),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    expect(h.request(PATCH, &path, &sa).json(&grant), StatusCode::OK).await;
+    expect(h.request(PATCH, &path, &admin).json(&grant), StatusCode::OK).await;
     let viewed = expect(h.request(GET, &path, &member), StatusCode::OK).await;
     assert!(viewed.get("users_count").is_none());
     assert_eq!(viewed["permissions"], grant["permissions"]);
@@ -416,7 +411,7 @@ async fn rename_and_authority_edits_are_independent_and_mixed_edits_are_atomic()
     let path = format!("{ROLES}/{}", target["role_id"].as_str().unwrap());
     let editor_path = format!("{ROLES}/{}", editor_role["role_id"].as_str().unwrap());
     let rename = json!({"name":"Renamed"});
-    // Admin lacks roles:delete but may still rename the lower role that holds it.
+    // Admin can rename the role without covering its all-scope deletion grant.
     expect(
         h.request(PATCH, &path, &admin).json(&rename),
         StatusCode::OK,
@@ -430,14 +425,23 @@ async fn rename_and_authority_edits_are_independent_and_mixed_edits_are_atomic()
     let mixed = json!({"name":"Mixed", "permissions":[]});
     let missing = format!("{ROLES}/{}", uuid::Uuid::now_v7());
     for caller in [&admin, &editor] {
-        for endpoint in [&path, &missing] {
-            expect(
-                h.request(PATCH, endpoint, caller).json(&mixed),
-                StatusCode::FORBIDDEN,
-            )
-            .await;
-        }
+        expect(
+            h.request(PATCH, &path, caller).json(&mixed),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+        expect(h.request(DELETE, &path, caller), StatusCode::FORBIDDEN).await;
     }
+    expect(
+        h.request(PATCH, &missing, &editor).json(&mixed),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(
+        h.request(PATCH, &missing, &admin).json(&mixed),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
     expect(
         h.request(PATCH, &path, &editor).json(&rename),
         StatusCode::FORBIDDEN,
@@ -449,7 +453,6 @@ async fn rename_and_authority_edits_are_independent_and_mixed_edits_are_atomic()
         StatusCode::FORBIDDEN,
     )
     .await;
-    expect(h.request(DELETE, &path, &editor), StatusCode::FORBIDDEN).await;
     let detail = expect(h.request(GET, &path, &sa), StatusCode::OK).await;
     assert_eq!(detail["name"], "Renamed");
     assert_eq!(detail["permissions"].as_array().unwrap().len(), 2);
@@ -585,12 +588,61 @@ async fn role_level_accepts_only_the_two_public_strings() {
 }
 
 #[tokio::test]
+async fn admin_manages_standard_roles_but_cannot_cross_the_protected_boundary() {
+    let h = Harness::start().await;
+    let admin = h.user_with_role("admin", "admin").await;
+    let sa = h.user_with_role("root", "superadmin").await;
+    let protected = json!({"name":"Peer", "level":"Protected", "permissions":[]});
+    expect(
+        h.request(POST, ROLES, &admin).json(&protected),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let peer = expect(
+        h.request(POST, ROLES, &sa).json(&protected),
+        StatusCode::CREATED,
+    )
+    .await;
+    let peer_path = format!("{ROLES}/{}", peer["role_id"].as_str().unwrap());
+    let edit = json!({"permissions":[{"action":"roles:view","scope":{"kind":"all"}}]});
+    expect(
+        h.request(PATCH, &peer_path, &admin).json(&edit),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(h.request(DELETE, &peer_path, &admin), StatusCode::FORBIDDEN).await;
+
+    let role = role_with(&h, &admin, "Team", json!([])).await;
+    let path = format!("{ROLES}/{}", role["role_id"].as_str().unwrap());
+    expect(h.request(PATCH, &path, &admin).json(&edit), StatusCode::OK).await;
+    for denied in [
+        json!({"level":"Protected"}),
+        json!({"permissions":[{"action":"roles:edit","scope":{"kind":"all"}}]}),
+    ] {
+        expect(
+            h.request(PATCH, &path, &admin).json(&denied),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+    let detail = expect(h.request(GET, &path, &admin), StatusCode::OK).await;
+    assert_eq!(detail["permissions"], edit["permissions"]);
+    assert_eq!(detail["level"], "Standard");
+    expect(h.request(DELETE, &path, &admin), StatusCode::NO_CONTENT).await;
+
+    let operator = builtin(&h, &admin, "operator").await;
+    let path = format!("{ROLES}/{}", operator["role_id"].as_str().unwrap());
+    expect(h.request(PATCH, &path, &admin).json(&edit), StatusCode::OK).await;
+    expect(h.request(DELETE, &path, &admin), StatusCode::FORBIDDEN).await;
+}
+
+#[tokio::test]
 async fn invalid_edits_are_atomic_and_admin_creation_is_bounded() {
     let h = Harness::start().await;
     let sa = h.user_with_role("root", "superadmin").await;
     let admin = h.user_with_role("admin", "admin").await;
     let role = builtin(&h, &admin, "admin").await;
-    let create = json!({"name":"Copy", "level":role["level"],"permissions":role["permissions"]});
+    let create = json!({"name":"Copy", "level":"Standard","permissions":role["permissions"]});
     let copy = expect(
         h.request(POST, ROLES, &admin).json(&create),
         StatusCode::CREATED,
@@ -635,7 +687,7 @@ async fn invalid_edits_are_atomic_and_admin_creation_is_bounded() {
     assert_eq!(unchanged["last_updated"], copy["last_updated"]);
     for (target, destination) in [("all", "at_or_below_actor"), ("below_actor", "all")] {
         let expanded = json!({
-            "name":"Expanded", "level":role["level"],
+            "name":"Expanded", "level":"Standard",
             "permissions":[{
                 "action":"users:assign_role",
                 "scope":{"kind":"role_assignment", "target":{"kind":target}, "destination":{"kind":destination}}
@@ -649,9 +701,9 @@ async fn invalid_edits_are_atomic_and_admin_creation_is_bounded() {
     }
 }
 
-async fn role_with(h: &Harness, sa: &TestUser, name: &str, permissions: Value) -> Value {
+async fn role_with(h: &Harness, actor: &TestUser, name: &str, permissions: Value) -> Value {
     expect(
-        h.request(POST, ROLES, sa)
+        h.request(POST, ROLES, actor)
             .json(&json!({"name":name, "level":"Standard", "permissions":permissions})),
         StatusCode::CREATED,
     )

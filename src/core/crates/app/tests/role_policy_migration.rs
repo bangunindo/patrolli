@@ -59,15 +59,28 @@ async fn upgrading_v9_changes_only_the_intended_grants_and_restores_the_guard() 
         SELECT role_id, 'roles:edit_metadata', '{"kind":"all"}' FROM roles WHERE builtin_key = 'superadmin';
     "#).await.unwrap();
     tx.batch_execute(sql[&10]).await.unwrap();
-    let changes = tx
-        .query(
-            "(TABLE expected EXCEPT TABLE role_permissions) UNION ALL
-         (TABLE role_permissions EXCEPT TABLE expected)",
-            &[],
-        )
-        .await
-        .unwrap();
-    assert!(changes.is_empty(), "unexpected grant changes: {changes:?}");
+    let diff = "(TABLE expected EXCEPT TABLE role_permissions) UNION ALL
+                (TABLE role_permissions EXCEPT TABLE expected)";
+    let changes = tx.query(diff, &[]).await.unwrap();
+    assert!(changes.is_empty(), "unexpected V10 changes: {changes:?}");
+
+    tx.batch_execute(
+        r#"
+        INSERT INTO role_permissions
+        SELECT role_id, 'roles:edit', '{"kind":"all"}' FROM roles WHERE builtin_key = 'admin';
+        DELETE FROM expected WHERE action = 'roles:create'
+            AND role_id = (SELECT role_id FROM roles WHERE builtin_key = 'admin');
+        INSERT INTO expected
+        SELECT role_id, action, '{"kind":"below_actor"}' FROM roles
+        CROSS JOIN (VALUES ('roles:create'), ('roles:edit'), ('roles:delete')) AS grants(action)
+        WHERE builtin_key = 'admin';
+    "#,
+    )
+    .await
+    .unwrap();
+    tx.batch_execute(sql[&11]).await.unwrap();
+    let changes = tx.query(diff, &[]).await.unwrap();
+    assert!(changes.is_empty(), "unexpected V11 changes: {changes:?}");
     let assigned: String = tx
         .query_one(
             "SELECT name FROM users JOIN roles USING (role_id) WHERE username = 'existing'",
