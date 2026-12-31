@@ -21,18 +21,19 @@ import { usePipelinePermissionStore } from '@/stores/pipeline-permission.store'
 const makeHost = (n: number) => ({
 	host_id: `host-${n}`,
 	name: `server-${String(n).padStart(4, '0')}`,
-	adm_status: n % 2
+	adm_status: n % 2,
+	labels: { site: n % 2 ? 'jakarta' : 'bandung', rack: n },
+	templates: n % 3 ? [] : [{ template_id: 'template-1', name: 'Router' }]
 })
 
 const stubs = {
 	UiIcon: { template: '<i />' },
 	DialogPortal: { template: '<div><slot /></div>' },
 	Teleport: { template: '<div><slot /></div>' },
-	AppInputSelect: {
-		props: ['modelValue', 'options'],
-		emits: ['update:modelValue'],
-		template:
-			'<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="o in options" :key="o.value" :value="o.value">{{ o.label }}</option></select>'
+	AppInputAutocomplete: {
+		props: ['modelValue', 'options', 'disabled'],
+		emits: ['update:modelValue', 'search'],
+		template: '<div :data-disabled="disabled" />'
 	}
 }
 
@@ -51,7 +52,28 @@ beforeEach(() => {
 	} as any)
 })
 
+/** The stats sockets that were opened. */
+let sockets: FakeSocket[] = []
+class FakeSocket extends EventTarget {
+	readyState = 1
+	send = vi.fn()
+	close = vi.fn()
+	constructor() {
+		super()
+		sockets.push(this)
+	}
+	answer(data: unknown) {
+		this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) }))
+	}
+}
+vi.mock('@/app/services/websocket.service', () => ({
+	AppWebSocket: function () {
+		return new FakeSocket()
+	}
+}))
+
 afterEach(() => {
+	sockets = []
 	wrapper?.unmount()
 	wrapper = undefined
 	vi.useRealTimers()
@@ -65,7 +87,13 @@ function mockHosts(count: number) {
 			(h) =>
 				(!query.host_ids || query.host_ids.includes(h.host_id)) &&
 				(!query.name || h.name.includes(query.name)) &&
-				(query.adm_status === undefined || h.adm_status === query.adm_status)
+				(query.adm_status === undefined || h.adm_status === query.adm_status) &&
+				(!query.labels ||
+					Object.entries(JSON.parse(query.labels)).every(
+						([key, value]) => (h.labels as any)[key] === value
+					)) &&
+				(!query.template_ids ||
+					h.templates.some((t) => query.template_ids.includes(t.template_id)))
 		)
 		const offset = query.offset ?? 0
 		return {
@@ -91,6 +119,11 @@ function seedStore(hostCount: number) {
 }
 
 const button = (text: string) => wrapper!.findAll('button').find((b) => b.text() === text)!
+async function setFilter(testId: string, value: unknown) {
+	const filter = wrapper!.findComponent(`[data-testid="${testId}"]`) as VueWrapper<any>
+	filter.vm.$emit('update:modelValue', value)
+	await flushPromises()
+}
 const rowTexts = (testId = 'host-row') =>
 	wrapper!.findAll(`[data-testid="${testId}"]`).map((r) => r.text())
 
@@ -127,7 +160,7 @@ describe('ensurePipelineHostsLoaded', () => {
 		const getHosts = mockHosts(400)
 		const store = seedStore(1)
 
-		await store.searchSelectorHosts('', 1)
+		await store.searchSelectorHosts('', { adm_status: 1 })
 		await store.loadMoreSelectorHosts()
 
 		expect(getHosts).toHaveBeenLastCalledWith(
@@ -172,7 +205,44 @@ describe('UpdateHostListModal', () => {
 		await wrapper!.find('[data-testid="confirm-hosts-apply"]').trigger('click')
 		await flushPromises()
 		expect(update.mock.calls[0]![1].host_ids).toEqual(['host-1', 'host-3'])
-		expect(store.hostSelectorModalOpen).toBe(false)
+
+		// The dialog stays open for the next change, with nothing selected.
+		expect(store.hostSelectorModalOpen).toBe(true)
+		expect(wrapper!.text()).toContain('0 hosts selected to remove')
+		expect(rowTexts()).toHaveLength(2)
+		expect(wrapper!.find('[data-testid="confirm-hosts"]').exists()).toBe(false)
+	})
+
+	it.each(['Current Hosts', 'Remove Hosts', 'Add Hosts'])(
+		'filters by label and template on the %s tab',
+		async (tab) => {
+			mockHosts(24)
+			seedStore(12)
+			await openHostList()
+			if (tab !== 'Current Hosts') await openTab(tab)
+			const first = tab === 'Add Hosts' ? 12 : 0
+
+			await setFilter('filter-labels', '{"site":"jakarta"}')
+			expect(rowTexts()).toHaveLength(6)
+			await setFilter('filter-templates', ['template-1'])
+			expect(rowTexts().map((t) => Number(t.slice(7, 11)))).toEqual([first + 3, first + 9])
+
+			// Labels are matched by type too, as on the server.
+			await setFilter('filter-labels', '{"rack":"3"}')
+			expect(rowTexts()).toHaveLength(0)
+		}
+	)
+
+	it('selects only the hosts that match the filters with Select All', async () => {
+		mockHosts(400)
+		seedStore(1)
+		await openHostList()
+		await openTab('Add Hosts')
+		await setFilter('filter-templates', ['template-1'])
+		await button('Select All').trigger('click')
+		await flushPromises()
+
+		expect(wrapper!.text()).toContain('133 hosts selected to add')
 	})
 
 	it('does not allow removing every host', async () => {
@@ -306,18 +376,78 @@ describe('source items', () => {
 			.spyOn(itemsApi, 'getItemById')
 			.mockResolvedValue({ success: true, data: items[0] } as any)
 		await wrapper!.find('[data-testid="source-items"] button').trigger('click')
-		await flushPromises()
+		await wrapper!.find('[data-testid="toggle-item-filters"]').trigger('click')
 
-		const [, typeSelect, statusSelect] = wrapper!.findAll('select')
-		await typeSelect!.setValue('snmp')
+		await setFilter('filter-type', 'snmp')
 		expect(rowTexts('source-item-row')).toHaveLength(2)
-		await statusSelect!.setValue('active')
+		await setFilter('filter-status', 'active')
 		expect(rowTexts('source-item-row')).toHaveLength(1)
 
 		await wrapper!.find('[data-testid="source-item-row"]').trigger('click')
 		await flushPromises()
 		expect(getItem).toHaveBeenCalledWith('item-1', undefined)
 		expect(wrapper!.text()).toContain('Read One Item')
+	})
+
+	it('shows the health of active items and filters by it', async () => {
+		const store = mountPanel()
+		store.clusterUrl = 'demo'
+		const byState = vi.spyOn(itemsApi, 'getItemsByState').mockResolvedValue({
+			success: true,
+			data: { items: [items[1]], total: 1, unreachable_nodes: ['node-2'] }
+		} as any)
+		vi.useFakeTimers()
+		await wrapper!.find('[data-testid="source-items"] button').trigger('click')
+		await wrapper!.find('[data-testid="toggle-item-filters"]').trigger('click')
+		await vi.advanceTimersByTimeAsync(200)
+		vi.useRealTimers()
+
+		const socket = sockets.at(-1)!
+		socket.dispatchEvent(new Event('open'))
+		expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toEqual({
+			item_ids: ['item-1', 'item-2']
+		})
+		socket.answer({ type: 'subscribed', subscription: 1, item_ids: ['item-1', 'item-2'] })
+		socket.answer({
+			type: 'available',
+			subscription: 1,
+			round: 1,
+			item_id: 'item-1',
+			stats: { snapshot: { state: 'failing', last_attempt: '2026-12-31T03:00:00Z' } }
+		})
+		await flushPromises()
+		const health = rowTexts('item-health')
+		expect(health[0]).toMatch(/^Failing\s*Last: 2026-12-31/)
+		expect(health[2]).toBe('-')
+
+		await setFilter('filter-health', ['ok'])
+		expect(byState).toHaveBeenCalledWith(
+			{ states: ['ok'], host_ids: ['host-1', 'host-2'], limit: 1000, offset: 0 },
+			['demo']
+		)
+		expect(rowTexts('source-item-row')).toHaveLength(1)
+		expect(wrapper!.text()).toContain('1 node(s) did not answer')
+		expect(wrapper!.find('[data-testid="filter-status"]').attributes('data-disabled')).toBe(
+			'true'
+		)
+	})
+
+	it('offers a retry when the health filter fails', async () => {
+		mountPanel()
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const byState = vi
+			.spyOn(itemsApi, 'getItemsByState')
+			.mockRejectedValueOnce(new Error('offline'))
+			.mockResolvedValue({ success: true, data: { items: [items[0]], total: 1 } } as any)
+		await wrapper!.find('[data-testid="source-items"] button').trigger('click')
+		await wrapper!.find('[data-testid="toggle-item-filters"]').trigger('click')
+		await setFilter('filter-health', ['ok'])
+		expect(rowTexts('source-item-row')).toHaveLength(0)
+
+		await button('Retry').trigger('click')
+		await flushPromises()
+		expect(byState).toHaveBeenCalledTimes(2)
+		expect(rowTexts('source-item-row')).toHaveLength(1)
 	})
 
 	it('selects items instead of opening them in selection mode', async () => {

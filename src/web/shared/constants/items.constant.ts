@@ -49,7 +49,7 @@ export const STATE_META_MAP: Record<ItemState, StateMeta> = {
 		label: 'Stale',
 		sublabel: 'Scheduler overdue ({product} node issue, target is fine)',
 		color: 'info',
-		dotClass: 'bg-[--b-color-info]',
+		dotClass: 'bg-sky-500',
 		icon: 'clock-alert-outline'
 	},
 	never_ran: {

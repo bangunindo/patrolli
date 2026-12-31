@@ -8,26 +8,29 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { computed, ref, watch } from 'vue'
 import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
 import AppInputText from '@/components/app/input/AppInputText.vue'
-import AppInputSelect from '@/components/app/input/AppInputSelect.vue'
+import ActiveBadge from '@/components/pipeline/builder/ActiveBadge.vue'
 import ItemActionModals from '@/components/pipeline/builder/ItemActionModals.vue'
+import ItemFilters from '@/components/pipeline/builder/ItemFilters.vue'
+import ItemHealth from '@/components/pipeline/builder/ItemHealth.vue'
+import VirtualRows from '@/components/pipeline/builder/VirtualRows.vue'
 import { isItemActive } from '@/app/helpers/item.helper'
-import { STATUS_FILTER_OPTIONS, usePipelineItemFilter } from '@/composables/usePipelineItemFilter'
+import { usePipelineItemFilter } from '@/composables/usePipelineItemFilter'
+import { usePipelineItemHealth } from '@/composables/usePipelineItemHealth'
 
 const store = usePipelineBuildStore()
 const canEdit = computed(() => store.permissions.canEdit)
 
+const itemFilter = usePipelineItemFilter()
 const {
 	search: searchQuery,
-	hostFilter: selectedHostFilter,
-	typeFilter,
-	statusFilter,
+	healthLoading,
+	filterKey,
 	resetFilters,
-	hostOptions: hostFilterOptions,
-	typeOptions,
 	filteredItems,
 	getItemName,
 	getItemHostName
-} = usePipelineItemFilter()
+} = itemFilter
+const { setVisibleItems, getItemHealth } = usePipelineItemHealth()
 const selectedItemIds = ref<string[]>([])
 const selectedIdSet = computed(() => new Set(selectedItemIds.value.map((id) => id.toLowerCase())))
 const itemModals = ref<InstanceType<typeof ItemActionModals> | null>(null)
@@ -174,18 +177,10 @@ function handleApply() {
 					variant="outline"
 				/>
 
-				<div class="flex items-center gap-2">
-					<AppInputSelect
-						v-if="hostFilterOptions.length > 2"
-						v-model="selectedHostFilter"
-						:options="hostFilterOptions"
-						label-key="label"
-						value-key="value"
-						placeholder="All Hosts"
-					/>
-					<AppInputSelect v-model="typeFilter" :options="typeOptions" />
-					<AppInputSelect v-model="statusFilter" :options="STATUS_FILTER_OPTIONS" />
-				</div>
+				<ItemFilters
+					:filter="itemFilter"
+					:show-hosts="(store.pipelineDetail?.host_ids?.length || 0) > 1"
+				/>
 			</div>
 
 			<!-- Selection Stats Bar -->
@@ -221,85 +216,84 @@ function handleApply() {
 				</span>
 			</div>
 
-			<!-- Items List Container -->
+			<!-- Loading and Empty States -->
 			<div
-				class="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 min-h-[220px] max-h-[380px]"
+				v-if="store.loadingItems || filteredItems.length === 0"
+				class="h-[380px] min-h-[180px] p-10 flex flex-col items-center justify-center text-center gap-2"
 			>
-				<!-- Loading State -->
-				<div v-if="store.loadingItems" class="p-8 text-center text-xs text-slate-400">
-					Loading pipeline items...
-				</div>
-
-				<!-- Empty State -->
-				<div
-					v-else-if="filteredItems.length === 0"
-					class="p-10 flex flex-col items-center justify-center text-center gap-2"
+				<span
+					v-if="store.loadingItems || healthLoading"
+					class="text-xs text-muted-foreground"
 				>
+					Loading pipeline items...
+				</span>
+				<template v-else>
 					<span class="text-sm font-semibold text-slate-700 dark:text-slate-300">
 						No items found
 					</span>
 					<span class="text-xs text-slate-400 max-w-sm">
 						There are no items matching this criteria for the current pipeline hosts.
 					</span>
-				</div>
-
-				<!-- Item Rows -->
-				<div
-					v-for="item in filteredItems"
-					v-else
-					:key="getItemId(item)"
-					class="flex items-center justify-between px-6 py-2.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-					data-testid="edge-item-row"
-					@click="itemModals?.openDetail(getItemId(item))"
-				>
-					<div class="flex items-center gap-3 min-w-0">
-						<!-- The padding makes the checkbox easier to hit than the row around it. -->
-						<div
-							class="-m-2 p-2"
-							:class="canEdit ? 'cursor-pointer' : 'cursor-default'"
-							data-testid="edge-item-check"
-							@click.stop="toggleItem(item)"
-						>
-							<UiCheckbox
-								:checked="isItemChecked(item)"
-								:disabled="!canEdit"
-								:aria-label="`Select ${getItemName(item)}`"
-							/>
-						</div>
-						<div class="flex flex-col min-w-0">
-							<span
-								class="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate"
-							>
-								{{ getItemName(item) }}
-							</span>
-							<span class="text-[11px] text-slate-400 truncate">
-								Host: {{ getItemHostName(item) || '-' }}
-							</span>
-						</div>
-					</div>
-
-					<div class="flex items-center gap-2 shrink-0">
-						<!-- Item Type Badge -->
-						<span
-							v-if="item.type"
-							class="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-						>
-							{{ item.type }}
-						</span>
-
-						<!-- Status Dot -->
-						<span
-							class="w-2 h-2 rounded-full"
-							:class="
-								isItemActive(item)
-									? 'bg-emerald-500'
-									: 'bg-slate-300 dark:bg-slate-600'
-							"
-							:title="isItemActive(item) ? 'Active' : 'Inactive'"
-						/>
-					</div>
-				</div>
+				</template>
 			</div>
+
+			<!-- Item Rows -->
+			<VirtualRows
+				v-else
+				:items="filteredItems"
+				:item-height="52"
+				:get-key="getItemId"
+				:reset-key="filterKey"
+				class="h-[380px] min-h-[180px]"
+				@visible="setVisibleItems"
+			>
+				<template #default="{ item }">
+					<div
+						class="h-full flex items-center justify-between gap-3 px-6 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+						data-testid="edge-item-row"
+						@click="itemModals?.openDetail(getItemId(item))"
+					>
+						<div class="flex items-center gap-3 min-w-0">
+							<!-- The padding makes the checkbox easier to hit than the row around it. -->
+							<div
+								class="-m-2 p-2"
+								:class="canEdit ? 'cursor-pointer' : 'cursor-default'"
+								data-testid="edge-item-check"
+								@click.stop="toggleItem(item)"
+							>
+								<UiCheckbox
+									:checked="isItemChecked(item)"
+									:disabled="!canEdit"
+									:aria-label="`Select ${getItemName(item)}`"
+								/>
+							</div>
+							<div class="flex flex-col min-w-0">
+								<span
+									class="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate"
+								>
+									{{ getItemName(item) }}
+								</span>
+								<span class="text-[11px] text-slate-400 truncate">
+									Host: {{ getItemHostName(item) || '-' }}
+								</span>
+							</div>
+						</div>
+
+						<div class="flex flex-col items-end gap-1 shrink-0">
+							<div class="flex items-center gap-1.5">
+								<span
+									v-if="item.type"
+									class="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+								>
+									{{ item.type }}
+								</span>
+								<ActiveBadge :active="isItemActive(item)" />
+							</div>
+							<ItemHealth :health="getItemHealth(item)" />
+						</div>
+					</div>
+				</template>
+			</VirtualRows>
 
 			<!-- Footer -->
 			<div

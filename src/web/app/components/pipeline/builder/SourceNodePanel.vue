@@ -6,21 +6,21 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import AppInputSelect from '@/components/app/input/AppInputSelect.vue'
+import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
 import AppInputText from '@/components/app/input/AppInputText.vue'
 import HostModalDetail from '@/components/configuration/host/ModalDetail.vue'
+import ActiveBadge from '@/components/pipeline/builder/ActiveBadge.vue'
 import ItemActionModals from '@/components/pipeline/builder/ItemActionModals.vue'
+import ItemFilters from '@/components/pipeline/builder/ItemFilters.vue'
+import ItemHealth from '@/components/pipeline/builder/ItemHealth.vue'
 import VirtualRows from '@/components/pipeline/builder/VirtualRows.vue'
 import { isItemActive } from '@/app/helpers/item.helper'
 import { Badge as UiBadge } from '@/components/ui/badge'
 import { Button as UiButton } from '@/components/ui/button'
 import { Checkbox as UiCheckbox } from '@/components/ui/checkbox'
 import UiIcon from '@/components/ui/icon/Icon.vue'
-import {
-	FILTER_ALL,
-	STATUS_FILTER_OPTIONS,
-	usePipelineItemFilter
-} from '@/composables/usePipelineItemFilter'
+import { STATUS_FILTER_OPTIONS, usePipelineItemFilter } from '@/composables/usePipelineItemFilter'
+import { usePipelineItemHealth } from '@/composables/usePipelineItemHealth'
 import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
 import type { IHost } from '@@/shared/types/host.type'
 
@@ -40,7 +40,7 @@ watch(openSection, (section) => {
 
 const hostIds = computed(() => store.pipelineDetail?.host_ids || [])
 const hostSearch = ref('')
-const hostStatus = ref(FILTER_ALL)
+const hostStatus = ref('')
 const detailHost = ref<IHost | null>(null)
 
 const filteredHosts = computed(() => {
@@ -52,25 +52,25 @@ const filteredHosts = computed(() => {
 		})
 		.filter(({ name, host }) => {
 			if (query && !name.toLowerCase().includes(query)) return false
-			if (hostStatus.value === FILTER_ALL) return true
+			if (!hostStatus.value) return true
 			return host && (Number(host.adm_status) === 1) === (hostStatus.value === 'active')
 		})
 })
 
+const itemFilter = usePipelineItemFilter()
 const {
 	search: itemSearch,
-	hostFilter: itemHost,
-	typeFilter: itemType,
-	statusFilter: itemStatus,
-	hostOptions,
-	typeOptions,
+	healthLoading,
+	activeFilterCount,
 	filteredItems,
 	filterKey: itemFilterKey,
 	getItemName,
 	getItemHostName
-} = usePipelineItemFilter()
+} = itemFilter
+const { setVisibleItems, getItemHealth } = usePipelineItemHealth()
 
 const itemModals = ref<InstanceType<typeof ItemActionModals> | null>(null)
+const showItemFilters = ref(false)
 const selecting = ref(false)
 const selectedIds = ref(new Set<string>())
 
@@ -113,7 +113,7 @@ function onItemClick(itemId: string) {
 
 <template>
 	<!-- The minimum height keeps the open list usable on short screens, where the drawer scrolls. -->
-	<div class="flex-1 min-h-[400px] flex flex-col gap-3">
+	<div class="flex-1 min-h-[360px] flex flex-col gap-3">
 		<section
 			class="border border-border rounded-lg overflow-hidden flex flex-col"
 			:class="openSection === 'hosts' ? 'flex-1 min-h-0' : 'shrink-0'"
@@ -155,7 +155,12 @@ function onItemClick(itemId: string) {
 							/>
 						</div>
 						<div class="w-36 shrink-0">
-							<AppInputSelect v-model="hostStatus" :options="STATUS_FILTER_OPTIONS" />
+							<AppInputAutocomplete
+								v-model="hostStatus"
+								:options="STATUS_FILTER_OPTIONS"
+								placeholder="All Statuses"
+								clearable
+							/>
 						</div>
 					</div>
 					<span
@@ -191,24 +196,13 @@ function onItemClick(itemId: string) {
 							data-testid="source-host-row"
 							@click="row.host && (detailHost = row.host)"
 						>
-							<span
-								class="w-2 h-2 rounded-full shrink-0"
-								:class="
-									Number(row.host?.adm_status) === 1
-										? 'bg-emerald-500'
-										: 'bg-slate-300 dark:bg-slate-600'
-								"
-								:title="
-									!row.host
-										? 'Status not loaded'
-										: Number(row.host.adm_status) === 1
-											? 'Active'
-											: 'Inactive'
-								"
-							/>
 							<span class="flex-1 text-xs font-medium text-foreground truncate">
 								{{ row.name }}
 							</span>
+							<ActiveBadge
+								v-if="row.host"
+								:active="Number(row.host.adm_status) === 1"
+							/>
 							<UiIcon
 								v-if="row.host"
 								name="chevron-right"
@@ -245,25 +239,34 @@ function onItemClick(itemId: string) {
 
 			<div v-if="openSection === 'items'" class="flex-1 min-h-0 bg-card flex flex-col">
 				<div class="p-3 flex flex-col gap-2 border-b border-border">
-					<AppInputText
-						v-model="itemSearch"
-						pre-icon="magnify"
-						placeholder="Search items by name..."
-					/>
 					<div class="flex items-center gap-2">
-						<AppInputSelect
-							v-if="hostIds.length > 1"
-							v-model="itemHost"
-							:options="hostOptions"
-							class="min-w-0"
-						/>
-						<AppInputSelect v-model="itemType" :options="typeOptions" class="min-w-0" />
-						<AppInputSelect
-							v-model="itemStatus"
-							:options="STATUS_FILTER_OPTIONS"
-							class="min-w-0"
-						/>
+						<div class="flex-1">
+							<AppInputText
+								v-model="itemSearch"
+								pre-icon="magnify"
+								placeholder="Search items by name..."
+							/>
+						</div>
+						<!-- Kept out of the way, as four filters leave little room for the list. -->
+						<UiButton
+							variant="outline"
+							class="h-9 shrink-0 text-xs"
+							:aria-expanded="showItemFilters"
+							data-testid="toggle-item-filters"
+							@click="showItemFilters = !showItemFilters"
+						>
+							Filters{{ activeFilterCount > 0 ? ` (${activeFilterCount})` : '' }}
+							<UiIcon
+								:name="showItemFilters ? 'chevron-up' : 'chevron-down'"
+								size="14px"
+							/>
+						</UiButton>
 					</div>
+					<ItemFilters
+						:filter="itemFilter"
+						:show-hosts="hostIds.length > 1"
+						:collapsed="!showItemFilters"
+					/>
 
 					<div class="flex items-center justify-between gap-2 min-h-7">
 						<template v-if="selecting">
@@ -310,7 +313,11 @@ function onItemClick(itemId: string) {
 					v-if="filteredItems.length === 0"
 					class="text-xs text-muted-foreground text-center py-6 italic"
 				>
-					{{ store.loadingItems ? 'Loading items...' : 'No associated items found.' }}
+					{{
+						store.loadingItems || healthLoading
+							? 'Loading items...'
+							: 'No associated items found.'
+					}}
 				</div>
 				<VirtualRows
 					v-else
@@ -319,6 +326,7 @@ function onItemClick(itemId: string) {
 					:get-key="(item) => item.item_id"
 					:reset-key="itemFilterKey"
 					class="flex-1 min-h-0"
+					@visible="setVisibleItems"
 				>
 					<template #default="{ item }">
 						<div
@@ -336,30 +344,29 @@ function onItemClick(itemId: string) {
 								@click.stop
 								@update:model-value="toggleItem(item.item_id)"
 							/>
-							<div class="flex-1 flex flex-col min-w-0">
-								<span class="text-xs font-medium text-foreground truncate">
-									{{ getItemName(item) }}
-								</span>
-								<span class="text-[10px] text-muted-foreground truncate">
-									{{ getItemHostName(item) }}
-								</span>
+							<div class="flex-1 flex flex-col gap-1 min-w-0">
+								<div class="flex items-center gap-1.5">
+									<span
+										class="flex-1 text-xs font-medium text-foreground truncate"
+									>
+										{{ getItemName(item) }}
+									</span>
+									<UiBadge
+										v-if="item.type"
+										variant="secondary"
+										class="px-1.5 py-0.5 text-[10px] font-normal shrink-0"
+									>
+										{{ item.type }}
+									</UiBadge>
+									<ActiveBadge :active="isItemActive(item)" />
+								</div>
+								<div class="flex items-center gap-2">
+									<span class="flex-1 text-[10px] text-muted-foreground truncate">
+										{{ getItemHostName(item) }}
+									</span>
+									<ItemHealth :health="getItemHealth(item)" />
+								</div>
 							</div>
-							<UiBadge
-								v-if="item.type"
-								variant="secondary"
-								class="px-1.5 py-0.5 text-[10px] font-normal shrink-0"
-							>
-								{{ item.type }}
-							</UiBadge>
-							<span
-								class="w-2 h-2 rounded-full shrink-0"
-								:class="
-									isItemActive(item)
-										? 'bg-emerald-500'
-										: 'bg-slate-300 dark:bg-slate-600'
-								"
-								:title="isItemActive(item) ? 'Active' : 'Inactive'"
-							/>
 						</div>
 					</template>
 				</VirtualRows>

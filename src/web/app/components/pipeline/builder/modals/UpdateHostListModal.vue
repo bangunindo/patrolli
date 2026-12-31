@@ -7,11 +7,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { watchDebounced } from '@vueuse/core'
-import AppInputSelect from '@/components/app/input/AppInputSelect.vue'
+import AppFilterLabels from '@/components/app/AppFilterLabels.vue'
+import AppInputAutocomplete from '@/components/app/input/AppInputAutocomplete.vue'
 import HostModalDetail from '@/components/configuration/host/ModalDetail.vue'
+import ActiveBadge from '@/components/pipeline/builder/ActiveBadge.vue'
 import VirtualRows from '@/components/pipeline/builder/VirtualRows.vue'
 import { Alert as UiAlert, AlertDescription as UiAlertDescription } from '@/components/ui/alert'
-import { Badge as UiBadge } from '@/components/ui/badge'
 import { Button as UiButton } from '@/components/ui/button'
 import { Checkbox as UiCheckbox } from '@/components/ui/checkbox'
 import {
@@ -29,8 +30,10 @@ import {
 	TabsList as UiTabsList,
 	TabsTrigger as UiTabsTrigger
 } from '@/components/ui/tabs'
-import { FILTER_ALL, STATUS_FILTER_OPTIONS } from '@/composables/usePipelineItemFilter'
-import { usePipelineBuildStore } from '@/stores/pipeline.builder.store'
+import { STATUS_FILTER_OPTIONS } from '@/composables/usePipelineItemFilter'
+import { parsePrimitiveJsonObjectEntries } from '@/composables/useUrlFilterSync'
+import { useHostsStore } from '@/stores/hosts.store'
+import { usePipelineBuildStore, type HostSelectorFilters } from '@/stores/pipeline.builder.store'
 import type { IHost } from '@@/shared/types/host.type'
 
 type HostTab = 'current' | 'remove' | 'add'
@@ -49,10 +52,13 @@ const TABS: Array<{ value: HostTab; label: string }> = [
 const MIN_ADDABLE_ROWS = 20
 
 const store = usePipelineBuildStore()
+const hostsStore = useHostsStore()
 
 const activeTab = ref<HostTab>('current')
 const search = ref('')
-const statusFilter = ref(FILTER_ALL)
+const statusFilter = ref('')
+const labelsFilter = ref<string>()
+const templateFilter = ref<string[]>([])
 const selected = ref(new Set<string>())
 const reviewOpen = ref(false)
 const resolvingAll = ref(false)
@@ -73,14 +79,32 @@ function toRow(id: string): HostRow {
 	return { id, name: host?.name || id, host }
 }
 
-const admStatusFilter = computed(() =>
-	statusFilter.value === FILTER_ALL ? undefined : statusFilter.value === 'active' ? 1 : 0
-)
+const hostFilters = computed<HostSelectorFilters>(() => ({
+	...(statusFilter.value ? { adm_status: statusFilter.value === 'active' ? 1 : 0 } : {}),
+	...(labelsFilter.value ? { labels: labelsFilter.value } : {}),
+	...(templateFilter.value.length > 0 ? { template_ids: templateFilter.value } : {})
+}))
+const hostFiltersKey = computed(() => JSON.stringify(hostFilters.value))
 const serverSearchPending = computed(
 	() =>
 		search.value.trim() !== store.hostsSearchQuery ||
-		admStatusFilter.value !== store.hostsStatusFilter
+		hostFiltersKey.value !== JSON.stringify(store.hostsFilters)
 )
+
+const labelEntries = computed(() => parsePrimitiveJsonObjectEntries(labelsFilter.value))
+
+/** Matches like the server: every label, any of the templates. */
+function matchesFilters(host: IHost | undefined): boolean {
+	const { adm_status, labels, template_ids } = hostFilters.value
+	if (adm_status === undefined && !labels && !template_ids) return true
+	if (!host) return false
+	return (
+		(adm_status === undefined || Number(host.adm_status) === adm_status) &&
+		labelEntries.value.every(([key, value]) => host.labels?.[key] === value) &&
+		(!template_ids ||
+			Boolean(host.templates?.some((t) => template_ids.includes(t.template_id))))
+	)
+}
 
 const currentRows = computed(() => currentIds.value.map(toRow))
 const rows = computed<HostRow[]>(() => {
@@ -90,11 +114,8 @@ const rows = computed<HostRow[]>(() => {
 			.map((host: IHost) => toRow(host.host_id))
 	}
 	const query = search.value.trim().toLowerCase()
-	const status = admStatusFilter.value
 	return currentRows.value.filter(
-		({ name, host }) =>
-			(!query || name.toLowerCase().includes(query)) &&
-			(status === undefined || (host && Number(host.adm_status) === status))
+		({ name, host }) => (!query || name.toLowerCase().includes(query)) && matchesFilters(host)
 	)
 })
 
@@ -119,8 +140,18 @@ const removesEveryHost = computed(
 )
 
 const listKey = computed(() =>
-	[activeTab.value, search.value.trim(), statusFilter.value].join('\0')
+	[activeTab.value, search.value.trim(), hostFiltersKey.value].join('\0')
 )
+
+// After an update, the changed hosts no longer belong to the tab they were selected in.
+watch(currentIdSet, () => {
+	selected.value = new Set(selectedIds.value)
+})
+
+function searchTemplates(query = '') {
+	const clusterUrls = store.clusterUrl ? [store.clusterUrl] : undefined
+	void hostsStore.fetchFilterTemplates(clusterUrls, query, templateFilter.value)
+}
 
 function clearErrors() {
 	localError.value = null
@@ -136,7 +167,9 @@ function clearSelection() {
 function resetView(tab: HostTab) {
 	activeTab.value = tab
 	search.value = ''
-	statusFilter.value = FILTER_ALL
+	statusFilter.value = ''
+	labelsFilter.value = undefined
+	templateFilter.value = []
 	localError.value = null
 	clearSelection()
 }
@@ -147,7 +180,9 @@ watch(
 		reviewOpen.value = false
 		detailHost.value = null
 		resetView('current')
-		if (open) void store.ensurePipelineHostsLoaded()
+		if (!open) return
+		void store.ensurePipelineHostsLoaded()
+		searchTemplates()
 	},
 	{ immediate: true }
 )
@@ -164,11 +199,11 @@ function changeTab(tab: string | number) {
 
 function searchAddableHosts() {
 	if (!isOpen.value || activeTab.value !== 'add' || !serverSearchPending.value) return
-	void store.searchSelectorHosts(search.value, admStatusFilter.value)
+	void store.searchSelectorHosts(search.value, hostFilters.value)
 }
 
 watchDebounced(search, searchAddableHosts, { debounce: 300 })
-watch(statusFilter, searchAddableHosts)
+watch(hostFiltersKey, searchAddableHosts)
 
 // Core cannot leave out the pipeline's own hosts, so a page can contain nothing to add.
 let lastAutoLoadCount = -1
@@ -208,10 +243,7 @@ async function selectAll() {
 		const seq = selectionSeq
 		resolvingAll.value = true
 		try {
-			const allIds = await store.resolveAllSelectorHostIds(
-				search.value,
-				admStatusFilter.value
-			)
+			const allIds = await store.resolveAllSelectorHostIds(search.value, hostFilters.value)
 			if (seq !== selectionSeq) return
 			ids = allIds.filter((id) => !currentIdSet.value.has(id))
 		} catch (err: any) {
@@ -277,7 +309,12 @@ function closeReview() {
 			</UiDialogHeader>
 
 			<div class="px-5 pt-4 pb-3 border-b border-border flex flex-col gap-3">
-				<UiTabs :model-value="activeTab" @update:model-value="changeTab">
+				<!-- Focus returns to the first tab after a review, which must not switch to it. -->
+				<UiTabs
+					:model-value="activeTab"
+					activation-mode="manual"
+					@update:model-value="changeTab"
+				>
 					<UiTabsList class="w-full">
 						<UiTabsTrigger
 							v-for="tab in TABS"
@@ -291,28 +328,48 @@ function closeReview() {
 					</UiTabsList>
 				</UiTabs>
 
-				<div class="flex items-center gap-2">
-					<div class="relative flex-1">
-						<UiIcon
-							name="magnify"
-							size="14px"
-							class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-						/>
-						<UiInput
-							v-model="search"
-							type="text"
-							placeholder="Search hosts by name..."
-							class="h-9 pl-8 text-xs"
-							:disabled="isBusy"
-						/>
-					</div>
-					<div class="w-40 shrink-0">
-						<AppInputSelect
-							v-model="statusFilter"
-							:options="STATUS_FILTER_OPTIONS"
-							:disabled="isBusy"
-						/>
-					</div>
+				<div class="relative">
+					<UiIcon
+						name="magnify"
+						size="14px"
+						class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+					/>
+					<UiInput
+						v-model="search"
+						type="text"
+						placeholder="Search hosts by name..."
+						class="h-9 pl-8 text-xs"
+						:disabled="isBusy"
+					/>
+				</div>
+				<div class="grid grid-cols-3 gap-2">
+					<AppInputAutocomplete
+						v-model="statusFilter"
+						:options="STATUS_FILTER_OPTIONS"
+						placeholder="All Statuses"
+						:disabled="isBusy"
+						clearable
+						data-testid="filter-status"
+					/>
+					<AppFilterLabels
+						v-model="labelsFilter"
+						placeholder="All Labels"
+						:disabled="isBusy"
+						data-testid="filter-labels"
+					/>
+					<AppInputAutocomplete
+						v-model="templateFilter"
+						:options="hostsStore.selection.filterTemplates"
+						:loading="hostsStore.loading.filterTemplates"
+						placeholder="All Templates"
+						:disabled="isBusy"
+						multiple
+						:max-visible-tags="1"
+						remote
+						clearable
+						data-testid="filter-templates"
+						@search="searchTemplates"
+					/>
 				</div>
 
 				<UiAlert v-if="displayError" variant="destructive" class="py-2 px-3">
@@ -390,13 +447,7 @@ function closeReview() {
 						<span class="flex-1 min-w-0 text-xs font-medium text-foreground truncate">
 							{{ row.name }}
 						</span>
-						<UiBadge
-							v-if="row.host"
-							variant="outline"
-							class="text-[10px] font-normal shrink-0"
-						>
-							{{ Number(row.host.adm_status) === 1 ? 'Active' : 'Inactive' }}
-						</UiBadge>
+						<ActiveBadge v-if="row.host" :active="Number(row.host.adm_status) === 1" />
 						<UiIcon
 							v-if="activeTab === 'current' && row.host"
 							name="chevron-right"

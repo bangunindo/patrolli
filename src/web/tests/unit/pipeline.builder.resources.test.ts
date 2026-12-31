@@ -575,7 +575,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 			{ suppressErrorStatuses: [409] }
 		)
 		expect(getItemsSpy).toHaveBeenCalled()
-		expect(store.hostSelectorModalOpen).toBe(false)
+		expect(store.hostSelectorModalOpen).toBe(true)
 		expect(store.pipelineDetail?.host_ids).toEqual(['host-1', 'host-2'])
 		expect(store.nodes[0].data.hostCount).toBe(2)
 		expect(store.nodes[0].data.hosts).toEqual(['Router Core', 'Firewall Edge'])
@@ -1044,7 +1044,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 		expect(store.nodes[0].data.item_count).toBe(149)
 	})
 
-	it('skips PUT request and closes modal on no-op host and sink selection apply', async () => {
+	it('skips PUT request on no-op host and sink selection apply and closes only the sinks', async () => {
 		const store = seedStore()
 		const updateSpy = vi.spyOn(pipelinesApi, 'updatePipeline')
 
@@ -1052,7 +1052,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 		const hostOk = await store.applyPipelineHosts(['host-1'])
 		expect(hostOk).toBe(true)
 		expect(updateSpy).not.toHaveBeenCalled()
-		expect(store.hostSelectorModalOpen).toBe(false)
+		expect(store.hostSelectorModalOpen).toBe(true)
 
 		store.sinkSelectorModalOpen = true
 		const sinkOk = await store.applyPipelineSinks(['sink-1'])
@@ -1614,10 +1614,10 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 			global: {
 				stubs: {
 					AppInputText: true,
-					AppInputSelect: {
+					AppInputAutocomplete: {
 						props: ['options'],
 						template:
-							'<select data-testid="host-filter"><option v-for="o in options" :key="o.value" :value="o.value">{{ o.label }}</option></select>'
+							'<select><option v-for="o in options" :key="o.value" :value="o.value">{{ o.label }}</option></select>'
 					},
 					UiIcon: true
 				}
@@ -1625,7 +1625,7 @@ describe('Pipeline Builder Existing Host & Sink Selection', () => {
 		})
 
 		const optionTexts = edgeModalWrapper
-			.findAll('[data-testid="host-filter"] option')
+			.findAll('[data-testid="filter-host"] option')
 			.map((o) => o.text())
 		expect(optionTexts).toContain('Router Core')
 		expect(optionTexts).toContain('Remote Switch')
